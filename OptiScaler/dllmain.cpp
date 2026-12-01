@@ -1948,8 +1948,16 @@ static void CheckQuirks(bool isNvidia)
     //     LOG_INFO("Factory wrapping enabled due to delayed ReShade + FG");
     // }
 
+    // Special K hooks DXGI first and our FG swapchain wrapper sits above its wrapper (DxgiFactoryHooks::HookToFactory),
+    // so both can run; still experimental, [Plugins] SpecialKWithFG=true keeps it loaded
     if (Config::Instance()->LoadSpecialK.value_or_default() && State::Instance().activeFgInput != FGInput::NoFG &&
-        State::Instance().activeFgInput != FGInput::NvngxFG)
+        State::Instance().activeFgInput != FGInput::NvngxFG && Config::Instance()->SpecialKWithFG.value_or_default())
+    {
+        State::Instance().detectedQuirks.push_back("FG Inputs are enabled, LoadSpecialK kept (SpecialKWithFG)");
+        LOG_INFO("FG Inputs are enabled, LoadSpecialK kept by SpecialKWithFG (experimental)");
+    }
+    else if (Config::Instance()->LoadSpecialK.value_or_default() && State::Instance().activeFgInput != FGInput::NoFG &&
+             State::Instance().activeFgInput != FGInput::NvngxFG)
     {
         Config::Instance()->LoadSpecialK.set_volatile_value(false);
         State::Instance().detectedQuirks.push_back("FG Inputs are enabled, LoadSpecialK disabled");

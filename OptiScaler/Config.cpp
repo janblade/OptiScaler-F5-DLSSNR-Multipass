@@ -426,6 +426,32 @@ bool Config::Reload(std::filesystem::path iniPath)
             }
 
             FramerateFrameCapOnly.set_from_config(readBool("Framerate", "FrameCapOnly"));
+
+            DeJitterEnabled.set_from_config(readBool("Framerate", "DeJitter"));
+            if (auto value = readInt("Framerate", "DeJitterStrength"); value.has_value())
+                DeJitterStrength.set_from_config(smoothing::config::Strength(*value));
+            if (auto value = readInt("Framerate", "DeJitterMaxDeltaUs"); value.has_value())
+                DeJitterMaxDeltaUs.set_from_config(*value < 0
+                                                       ? smoothing::config::kDefaultMaxDeltaUs
+                                                       : smoothing::config::MaxDeltaUs(static_cast<uint32_t>(*value)));
+        }
+
+        // Smoothing
+        {
+            PostRenderBufferEnabled.set_from_config(readBool("Smoothing", "PostRenderBuffer"));
+            if (auto value = readInt("Smoothing", "BufferLevel"); value.has_value())
+                BufferLevel.set_from_config(static_cast<int>(smoothing::ClampLevel(*value)));
+            else
+            {
+                // Legacy fallback only when one of the old keys is actually present. A stock ini with no
+                // BufferLevel must keep the lowest level, not silently select Medium from the defaults.
+                const auto depth = readInt("Smoothing", "BufferDepth");
+                const auto maxMs = readFloat("Smoothing", "BufferMaxLatencyMs");
+                if (depth.has_value() || maxMs.has_value())
+                    BufferLevel.set_from_config(static_cast<int>(
+                        smoothing::LevelFromLegacy(depth.value_or(smoothing::config::kDefaultBufferDepth),
+                                                   maxMs.value_or(smoothing::config::kDefaultBufferLatencyMs))));
+            }
         }
 
         // FSR Common
@@ -2626,6 +2652,19 @@ bool Config::SaveIni()
         ini.SetValue("DlssNr", "NativeLowLatency", native::lowlatency::LegacySettingText(input));
         ini.SetValue("Framerate", "FrameCapOnly",
                      GetBoolValue(Instance()->FramerateFrameCapOnly.value_for_config()).c_str());
+        ini.SetValue("Framerate", "DeJitter", GetBoolValue(Instance()->DeJitterEnabled.value_for_config()).c_str());
+        ini.SetValue("Framerate", "DeJitterStrength",
+                     GetIntValue(Instance()->DeJitterStrength.value_for_config()).c_str());
+        ini.SetValue("Framerate", "DeJitterMaxDeltaUs",
+                     GetIntValue(Instance()->DeJitterMaxDeltaUs.value_for_config()).c_str());
+    }
+
+    // Smoothing
+    {
+        ini.SetValue("Smoothing", "PostRenderBuffer",
+                     GetBoolValue(Instance()->PostRenderBufferEnabled.value_for_config()).c_str());
+        ini.SetValue("Smoothing", "BufferLevel", GetIntValue(Instance()->BufferLevel.value_for_config()).c_str());
+        // The PR0 legacy keys are input-only fallback; not written back.
     }
 
     // Output Scaling

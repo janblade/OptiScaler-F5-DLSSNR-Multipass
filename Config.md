@@ -452,3 +452,37 @@ CompareKey=auto
 ```
 
 The old `ForceHDR=true` is read as `Enabled=true`; `SkipColorSpace` is gone.
+
+### Smoothing settings
+
+Both options live on the Framerate page, "Smoothing", and default to `auto` (off). DeJitter adds no latency. The post-render buffer adds latency by design and is experimental (D3D12 only).
+
+```ini
+[Framerate]
+; Smooth the interval the FPS limiter waits, using the median of recent game frames.
+; No extra latency. Only works while OptiScaler owns the FPS cap: no effect when Reflex limits
+; or without FramerateLimit.
+; Can change the pacing Reflex expects.
+; The Framerate page shows the live interval and the reason when nothing is applied.
+DeJitter=auto
+; 1 = 8 frames, 2 = 16 frames, 3 = 32 frames
+DeJitterStrength=auto
+; 0 to 5000 us of maximum deviation from the requested FPS cap
+DeJitterMaxDeltaUs=auto
+
+[Smoothing]
+; Experimental, D3D12 only: hold the finished frame briefly by delaying the flip, then present it
+; on a smoothed cadence. Adds latency by design and cancels Reflex/XeLL/Anti-Lag/LatencyFlex.
+; Not for competitive play. Disabled with frame generation; takes precedence over DeJitter.
+; The wait is skipped when the game is already late, so a slow frame is never held back.
+PostRenderBuffer=auto
+; Hold budget as a multiple of the frame time: 0 = Low (1/8 frame), 1 = Medium (1/2 frame),
+; 2 = High (1 frame), 3 = Ultra (2 frames). Hard-capped at 50 ms.
+; High and Ultra add one or two frames of hold and can lower the game's FPS: the menu warns when
+; either is selected. Use Low or Medium if the FPS drops.
+BufferLevel=auto
+; Legacy input-only fallback when BufferLevel is missing; not written back to the ini:
+; BufferDepth=1..3 frames, BufferMaxLatencyMs=0..33.3 ms.
+
+```
+

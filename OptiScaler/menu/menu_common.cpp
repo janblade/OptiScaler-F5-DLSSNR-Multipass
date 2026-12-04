@@ -17,6 +17,8 @@
 #include <dlssnr/DlssNr_VulkanRoute.h>
 #include <native/VirtualUpscalerDriver.h>
 #include <native/NativeLowLatency.h>
+#include <low_latency/input/OutputRule.h>
+#include <smoothing/PostRenderBufferRuntime.h>
 #include <native/NativeDriverDx11.h>
 #include <native/NativeDriverDx12.h>
 #include <native/NativeDriverVk.h>
@@ -2880,6 +2882,32 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
 
             if (config->FpsOverlayType.value_or_default() >= FpsOverlay_ReflexTimings)
             {
+                if (InputCommon::deJitterIntervalUs() != 0)
+                {
+                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "Smoothing: DeJitter (%u us)",
+                                       InputCommon::deJitterIntervalUs());
+                    const std::string warning = InputCommon::deJitterWarning();
+                    if (!warning.empty())
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.8f, 0.f, 1.f));
+                        ImGui::TextWrapped("%s", warning.c_str());
+                        ImGui::PopStyleColor();
+                    }
+                }
+
+                if (PostRenderBuffer().Active())
+                {
+                    ImGui::TextColored(ImVec4(0.4f, 0.8f, 1.f, 1.f), "Smoothing: Buffer (%.1f ms)",
+                                       PostRenderBuffer().LastHoldMs());
+                    const std::string warning = PostRenderBuffer().Warning();
+                    if (!warning.empty())
+                    {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.8f, 0.f, 1.f));
+                        ImGui::TextWrapped("%s", warning.c_str());
+                        ImGui::PopStyleColor();
+                    }
+                }
+
                 constexpr auto delayBetweenPollsMs = 500;
                 static auto previousPoll = 0.0;
                 static bool gotData = false;
@@ -7508,6 +7536,80 @@ void MenuCommon::RenderFramerateSettings(RenderMenuContext& ctx)
                 _limitFps = frameCap;
                 config->FramerateLimit = _limitFps;
             }
+        }
+
+        // Smoothing ---------------------
+        SeparatorWithHelpMarker("Smoothing",
+                                "Two independent options for a steadier frame cadence, both off by default.\n"
+                                "DeJitter smooths the FPS limit's wait without adding latency.\n"
+                                "The post-render buffer waits before presenting and adds latency by design.\n"
+                                "Each option has its own control and note below.");
+
+        bool deJitter = config->DeJitterEnabled.value_or_default();
+        if (ImGui::Checkbox("DeJitter##smoothing", &deJitter))
+            config->DeJitterEnabled = deJitter;
+        ShowHelpMarker("Use the median of recent game frames for the FPS limit's wait, instead of a fixed interval.\n"
+                       "No extra latency. Inactive while Reflex controls the cap, and without an FPS Limit.\n"
+                       "Can change the pacing Reflex expects: turn it off for competitive play if input feel changes.");
+
+        int strength = smoothing::config::Strength(config->DeJitterStrength.value_or_default());
+        ImGui::PushItemWidth(105.0f * menuResScale);
+        ImGui::BeginDisabled(!deJitter);
+        if (ImGui::SliderInt("Window##dejitter", &strength, smoothing::config::kStrengthMin,
+                             smoothing::config::kStrengthMax, "%d", ImGuiSliderFlags_AlwaysClamp))
+            config->DeJitterStrength = smoothing::config::Strength(strength);
+        ImGui::EndDisabled();
+        ImGui::PopItemWidth();
+
+        // The runtime owns the decision: show exactly what it published, never a second one here.
+        {
+            const std::string warning = InputCommon::deJitterWarning();
+            if (!warning.empty())
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.8f, 0.f, 1.f));
+                ImGui::TextWrapped("%s", warning.c_str());
+                ImGui::PopStyleColor();
+            }
+
+            if (InputCommon::deJitterActive())
+                ImGui::Text("Interval: %u us", InputCommon::deJitterIntervalUs());
+        }
+
+        // Post-render buffer (experimental) ---------------------
+        SeparatorWithHelpMarker("Post-render buffer",
+                                "Waits for the previous frame's cadence before presenting, so short CPU spikes\n"
+                                "do not show up as jitter. Adds latency by design: not for competitive play\n"
+                                "or with frame generation. The wait is capped at 50 ms and skipped when the\n"
+                                "game is already late. D3D12 only, experimental, off by default.");
+
+        bool buffer = config->PostRenderBufferEnabled.value_or_default();
+        if (ImGui::Checkbox("Enabled##post_render_buffer", &buffer))
+            config->PostRenderBufferEnabled = buffer;
+
+        int level = static_cast<int>(smoothing::ClampLevel(config->BufferLevel.value_or_default()));
+        ImGui::PushItemWidth(105.0f * menuResScale);
+        ImGui::BeginDisabled(!buffer);
+        static const char* levelNames[] = { "Low", "Medium", "High", "Ultra" };
+        if (ImGui::Combo("Level##buffer", &level, levelNames, 4))
+            config->BufferLevel = level;
+        ImGui::EndDisabled();
+        ImGui::PopItemWidth();
+
+        if (level >= static_cast<int>(smoothing::BufferLevel::High))
+            ImGui::TextColored(ImVec4(1.f, 0.8f, 0.f, 1.f),
+                               "High buffer levels hold one or two frames and can lower your FPS.\n"
+                               "Use Low or Medium if the FPS drops.");
+
+        {
+            const std::string warning = PostRenderBuffer().Warning();
+            if (!warning.empty())
+            {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.8f, 0.f, 1.f));
+                ImGui::TextWrapped("%s", warning.c_str());
+                ImGui::PopStyleColor();
+            }
+            if (PostRenderBuffer().Active())
+                ImGui::Text("Hold: %.1f ms", PostRenderBuffer().LastHoldMs());
         }
     }
 }

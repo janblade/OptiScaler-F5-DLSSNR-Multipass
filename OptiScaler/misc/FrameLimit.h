@@ -1,6 +1,8 @@
 #pragma once
 #include "SysUtils.h"
 
+#include <cstdint>
+
 class FrameLimit
 {
     static uint64_t get_timestamp();
@@ -9,6 +11,13 @@ class FrameLimit
     static int combined_sleep(int64_t ns);
 
   public:
+    // DeJitter's smoothed wait, in microseconds; 0 uses the nominal cap. The limiter is the single owner of the
+    // wait, so the low latency output must not receive a second interval.
+    static void SetSmoothedIntervalUs(uint32_t intervalUs);
+
+    // The game's own frame time (between the ends of this limiter's waits), in microseconds. 0 when no cap is active.
+    static uint32_t LastGameFrameUs();
+
     // The cap counts shown frames: `shownPerRendered` is how many frame generation shows per frame the game renders (1 when
     // it generates none)
     static void sleep(uint32_t shownPerRendered = 1);

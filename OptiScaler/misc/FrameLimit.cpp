@@ -6,6 +6,21 @@
 #include "State.h"
 // #include "hooks/D3D11Hooks.h"
 
+#include <atomic>
+
+namespace
+{
+std::atomic<uint32_t> smoothedIntervalUs { 0 };
+std::atomic<uint32_t> lastGameFrameUs { 0 };
+} // namespace
+
+void FrameLimit::SetSmoothedIntervalUs(uint32_t intervalUs)
+{
+    smoothedIntervalUs.store(intervalUs, std::memory_order_relaxed);
+}
+
+uint32_t FrameLimit::LastGameFrameUs() { return lastGameFrameUs.load(std::memory_order_relaxed); }
+
 // Nanoseconds on the performance counter: a clock Windows never sets back or forward (FrameLimitClock.h)
 inline uint64_t FrameLimit::get_timestamp()
 {
@@ -101,7 +116,9 @@ void FrameLimit::sleep(uint32_t shownPerRendered)
 {
     if (auto fpsCap = CapFps(); fpsCap > 0.0f)
     {
-        uint64_t min_interval_us = std::clamp((uint64_t) (1'000'000 / fpsCap), 0ULL, 100'000'000ULL);
+        const auto smoothed = smoothedIntervalUs.load(std::memory_order_relaxed);
+        uint64_t min_interval_us = smoothed != 0 ? smoothed : (uint64_t) (1'000'000 / fpsCap);
+        min_interval_us = std::clamp(min_interval_us, 0ULL, 100'000'000ULL);
 
         if (shownPerRendered > 1)
             min_interval_us *= shownPerRendered;
@@ -109,6 +126,10 @@ void FrameLimit::sleep(uint32_t shownPerRendered)
         static uint64_t previous_frame_time = 0;
         uint64_t current_time = get_timestamp();
         uint64_t frame_time = current_time - previous_frame_time;
+
+        // The time since the previous wait ended is the game's own work, without any limiter sleep.
+        lastGameFrameUs.store(static_cast<uint32_t>(std::min<uint64_t>(frame_time / 1000, 0xFFFFFFFFULL)),
+                              std::memory_order_relaxed);
         if (frame_time < 1000 * min_interval_us)
         {
             static bool errorLogged = false;

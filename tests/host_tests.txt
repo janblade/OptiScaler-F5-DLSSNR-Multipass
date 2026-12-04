@@ -5,7 +5,10 @@
 # see which other tests already pass and can be added.
 
 baba_sharpen_gpu
+buffer_level_smoke
 deferred_module_scan_smoke
+dejitter_interval_smoke
+dejitter_runtime_smoke
 di_filter_smoke
 drs_caller_rule_smoke
 dxvk_output_order_smoke
@@ -98,6 +101,7 @@ overlay_sensor_parsers_smoke
 path_under_smoke
 plugins_view_smoke
 plugin_registry_smoke
+post_render_schedule_smoke
 present_rate_meter_smoke
 reframework_compat_smoke
 relative_path_rule_smoke
@@ -105,6 +109,8 @@ retired_features_smoke
 sdr_to_hdr_plan_smoke
 sdr_to_hdr_rules_smoke
 sharpen_deferred_barriers_gpu
+smoothing_arbitration_smoke
+smoothing_config_clamp_smoke
 status_page_rules_smoke
 swapchain_create_rule_smoke
 ue_low_latency_input_smoke

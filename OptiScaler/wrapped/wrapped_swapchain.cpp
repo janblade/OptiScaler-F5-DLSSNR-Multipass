@@ -25,6 +25,10 @@
 
 #include <misc/FrameLimit.h>
 #include <misc/DeferredRelease.h>
+#include <smoothing/PostRenderBufferRuntime.h>
+
+#include <thread>
+#include <chrono>
 
 #include <d3d11.h>
 #include <d3d12.h>
@@ -1382,6 +1386,30 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present(UINT SyncInterval, UIN
     if (_real == nullptr)
         return DXGI_ERROR_DEVICE_REMOVED;
 
+    // Post-render buffer: D3D12 only, no interop, and outside _localMutex (a wait under it would block other
+    // swap chain calls). Off by default; the runtime returns 0 unless the player enabled it and arbitration allows it.
+    if ((Flags & DXGI_PRESENT_TEST) == 0)
+    {
+        auto& state = State::Instance();
+        ID3D12Device* dx12Device = nullptr;
+        const bool d3d12 =
+            _device != nullptr &&
+            SUCCEEDED(_device->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dx12Device)));
+        if (dx12Device != nullptr)
+            dx12Device->Release();
+
+        if (d3d12 && state.swapchainApi == API::DX12 && state.swapchainInteropApi == SwapchainInteropApi::None &&
+            !IdentifyGpu::getPrimaryGpu().usesDxvk && (IsCurrentSwapchain(this) || state.currentSwapchain == nullptr))
+        {
+            // Util::GetTimestamp() is a nanosecond wall clock; the scheduler works in microseconds.
+            const uint64_t holdUs = PostRenderBuffer().HoldBeforePresentUs(Util::GetTimestamp() / 1000);
+            if (const std::string warning = PostRenderBuffer().PendingWarningLog(); !warning.empty())
+                LOG_INFO("Post-render buffer: {}", warning);
+            if (holdUs > 0)
+                std::this_thread::sleep_for(std::chrono::microseconds(holdUs));
+        }
+    }
+
 #ifdef USE_LOCAL_MUTEX
     OwnedLockGuard lock(_localMutex, 4);
 #endif
@@ -1404,6 +1432,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present(UINT SyncInterval, UIN
         // bridge and the D3D11 bridge present on chains that are not registered the same way, they stay current
         const bool isCurrent = IsCurrentSwapchain(this) || State::Instance().currentSwapchain == nullptr ||
                                State::Instance().swapchainInteropApi != SwapchainInteropApi::None;
+
         result = LocalPresent(_real, SyncInterval, Flags, nullptr, _device, _handle, _uwp, Proxy(), &_display,
                               _upgraded, isCurrent);
         // OptiScaler's frame limiter waits inside LocalPresent, between the present and the low latency Sleep
@@ -1812,6 +1841,28 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present1(UINT SyncInterval, UI
 {
     if (_real1 == nullptr)
         return DXGI_ERROR_DEVICE_REMOVED;
+
+    // Same D3D12-only hold as Present, outside the swap chain mutex.
+    if ((Flags & DXGI_PRESENT_TEST) == 0)
+    {
+        auto& state = State::Instance();
+        ID3D12Device* dx12Device = nullptr;
+        const bool d3d12 =
+            _device != nullptr &&
+            SUCCEEDED(_device->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dx12Device)));
+        if (dx12Device != nullptr)
+            dx12Device->Release();
+
+        if (d3d12 && state.swapchainApi == API::DX12 && state.swapchainInteropApi == SwapchainInteropApi::None &&
+            !IdentifyGpu::getPrimaryGpu().usesDxvk && (IsCurrentSwapchain(this) || state.currentSwapchain == nullptr))
+        {
+            const uint64_t holdUs = PostRenderBuffer().HoldBeforePresentUs(Util::GetTimestamp() / 1000);
+            if (const std::string warning = PostRenderBuffer().PendingWarningLog(); !warning.empty())
+                LOG_INFO("Post-render buffer: {}", warning);
+            if (holdUs > 0)
+                std::this_thread::sleep_for(std::chrono::microseconds(holdUs));
+        }
+    }
 
 #ifdef USE_LOCAL_MUTEX
     OwnedLockGuard lock(_localMutex, 5);

@@ -19,6 +19,7 @@
 #include <low_latency/low_latency_tech/ll_reflex_nvapi_vk.h>
 #include <low_latency/low_latency_tech/ll_antilag_vk.h>
 #include <low_latency/low_latency_tech/ll_fps_limiter.h>
+#include <low_latency/low_latency_tech/dejitter_runtime.h>
 #include <hooks/Vulkan_Hooks.h>
 #ifdef LOW_LATENCY_INPUTS
 #include <inputs/FG/XeFG_Inputs_Dx12.h>
@@ -1488,6 +1489,9 @@ SleepMode InputCommon::shaped_sleep_mode(lloutput::Role role)
     out.low_latency_boost = shaped.boost;
     out.minimum_interval_us = shaped.minimumIntervalUs;
     out.use_markers_to_optimize = shaped.useMarkersToOptimize;
+
+    // DeJitter never writes here: that would be a second frame cap next to FrameLimit::sleep. The smoothed
+    // interval lives in FrameLimit, which is the only owner of the wait when the cap is ours.
     return out;
 }
 
@@ -1681,6 +1685,39 @@ void InputCommon::update()
     if (fps_limit_interval_us.exchange(inputInterval) != inputInterval && !outputPending && current_tech != nullptr)
     {
         apply_sleep_mode(current_tech.get());
+    }
+
+    // DeJitter: one sample per game frame, never per generated present. The limiter owns the wait only when the
+    // low latency output does not hold the cap; in that case Reflex/driver keeps its own, and DeJitter is inert.
+    {
+        DeJitterRuntime::FrameInputs dj;
+        dj.enabled = config->DeJitterEnabled.value_or_default();
+        dj.strength = smoothing::config::Strength(config->DeJitterStrength.value_or_default());
+        dj.maxDeltaUs = smoothing::config::MaxDeltaUs(config->DeJitterMaxDeltaUs.value_or_default());
+        dj.capFps = FrameLimit::CapFps();
+        dj.capIsOurs = !cap.outputHoldsCap && !streamlineSource;
+        dj.lowLatencyActive = current_tech != nullptr && activeOutput != LowLatencyMode::None &&
+                              activeOutput != LowLatencyMode::FpsLimiter;
+        dj.postRenderBuffer = config->PostRenderBufferEnabled.value_or_default();
+        // The same gate the buffer runtime uses: on an unsupported swapchain, or with frame generation,
+        // the buffer cannot win the arbitration, so DeJitter stays available.
+        dj.bufferAvailable = State::Instance().swapchainApi == API::DX12 &&
+                             State::Instance().swapchainInteropApi == SwapchainInteropApi::None &&
+                             !IdentifyGpu::getPrimaryGpu().usesDxvk;
+        dj.frameGeneration = (config->IsFGEnabled() && State::Instance().activeFgOutput != FGOutput::NoFG) ||
+                             State::Instance().dlssgInputGameRequest.load(std::memory_order_relaxed).enabled;
+        // FrameLimit measures the game's own frame time; feeding a post-wait timestamp would make the
+        // median chase its own sleep. Publishing the interval back to FrameLimit makes the toggle immediate.
+        FrameLimit::SetSmoothedIntervalUs(deJitterRuntime.OnGameFrameTime(FrameLimit::LastGameFrameUs(), dj));
+
+        static std::string lastDeJitterWarning;
+        const std::string warning = deJitterRuntime.Warning();
+        if (warning != lastDeJitterWarning)
+        {
+            if (!warning.empty())
+                LOG_INFO("DeJitter: {}", warning);
+            lastDeJitterWarning = warning;
+        }
     }
 
     // Who keeps the cap, said whenever it or the cap changes (the limiter's changes reach no sleep mode)

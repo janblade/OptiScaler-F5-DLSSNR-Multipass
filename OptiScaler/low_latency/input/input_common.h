@@ -3,6 +3,7 @@
 #include <xell.h>
 
 #include <low_latency/low_latency_tech/low_latency_tech.h>
+#include <low_latency/low_latency_tech/dejitter_runtime.h>
 #include <Config.h>
 #include <nvapi/NvApiTypes.h>
 
@@ -79,6 +80,8 @@ class InputCommon
     inline static std::array<SleepMode, static_cast<size_t>(LowLatencyInput::_)> sleep_mode_copies {};
     inline static std::mutex sleep_copy_mutex {};
     inline static std::atomic_uint32_t fps_limit_interval_us = 0; // OptiScaler's FPS limit for the output, 0 = none
+    // DeJitter's measured interval for the limiter, 0 = inactive. Fed once per game frame in update().
+    inline static DeJitterRuntime deJitterRuntime {};
     // The present each input last reported the game's own frame generation on (async markers), 0 = never
     inline static std::atomic_uint64_t present_count = 0;
     inline static std::array<std::atomic_uint64_t, static_cast<size_t>(LowLatencyInput::_)> last_fg_present {};
@@ -216,6 +219,10 @@ class InputCommon
     static bool get_timing_data(TimingData& timingDataOut);
     static uint64_t get_last_present_start_frame_id() { return last_present_start_frame_id; };
     static LowLatencyMode active_output() { return activeOutput; }
+    // DeJitter's last smoothed interval in microseconds, 0 when it is not active (menu readout).
+    static uint32_t deJitterIntervalUs() { return deJitterRuntime.IntervalUs(); }
+    static bool deJitterActive() { return deJitterRuntime.Active(); }
+    static std::string deJitterWarning() { return deJitterRuntime.Warning(); }
 
     // The active input's API, the swapchain's without one
     static API uses_api();

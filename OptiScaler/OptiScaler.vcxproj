@@ -644,6 +644,13 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="menu\MenuLifetimeRule.h" />
     <ClInclude Include="misc\Quirks.h" />
     <ClInclude Include="OwnedMutex.h" />
+    <ClInclude Include="low_latency\low_latency_tech\dejitter_interval.h" />
+    <ClInclude Include="low_latency\low_latency_tech\dejitter_runtime.h" />
+    <ClInclude Include="smoothing\Arbitration.h" />
+    <ClInclude Include="smoothing\BufferLevel.h" />
+    <ClInclude Include="smoothing\PostRenderBufferRuntime.h" />
+    <ClInclude Include="smoothing\PresentScheduler.h" />
+    <ClInclude Include="smoothing\SmoothingConfig.h" />
     <ClInclude Include="proxies\D3D12_Proxy.h" />
     <ClInclude Include="proxies\Dxgi_Proxy.h" />
     <ClInclude Include="proxies\IGDExt_Proxy.h" />

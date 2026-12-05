@@ -7777,6 +7777,17 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
                            "jagged edges and bright specks alone\n\n"
                            "Sharpness 0.5 is the ReShade shader's default");
 
+            ImGui::SameLine(0.0f, 6.0f);
+
+            if (ImGui::RadioButton("OptiSharpen", &sharpnessShader, (int32_t) SharpenShader::OptiSharpen))
+            {
+                Config::Instance()->SharpnessShader = SharpenShader::OptiSharpen;
+            }
+
+            ShowHelpMarker("OptiSharpen: Small neural network trained for OptiScaler.\n"
+                           "Only changes the luma, works the same in SDR, scRGB, and HDR\n"
+                           "(Natural-T10 hc=2 and Crisp-T05F hc=2, fp32 and fp16 packed)");
+
             ImGui::Spacing();
 
             // Only means something while Neural Rendering runs after the upscaler, on D3D12
@@ -7815,7 +7826,58 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
 
             const auto activeShader = Config::Instance()->SharpnessShader.value_or_default();
 
-            if (activeShader == SharpenShader::BabaNeural)
+            if (activeShader == SharpenShader::OptiSharpen)
+            {
+                if (config->OptiSharpenDebugView.value_or_default() != 0)
+                    ImGui::TextColored(StatusWarn(), "OptiSharpen debug view is on");
+
+                if (auto ch = ScopedCollapsingHeader("OptiSharpen Parameters"); ch.IsHeaderOpen())
+                {
+                    ScopedIndent indent {};
+                    ImGui::Spacing();
+
+                    const char* optiModels[] = { "Natural (fp32)", "Crisp (fp32)", "Natural (fp16 packed)",
+                                                 "Crisp (fp16 packed)" };
+                    int optiModel = std::clamp(config->OptiSharpenModel.value_or_default(), 0, 3);
+
+                    if (ImGui::Combo("Model", &optiModel, optiModels, IM_ARRAYSIZE(optiModels)))
+                        config->OptiSharpenModel = optiModel;
+
+                    ShowHelpMarker("Natural: balanced detail with hc=2 HDR protection\n"
+                                   "Crisp: stronger fine detail (Crisp-T05F)\n"
+                                   "fp16 packed: faster packed half-precision path on DX12/Vulkan");
+
+                    const char* optiViews[] = { "Normal", "Sharpening map", "Change magnitude" };
+                    int optiView = std::clamp(config->OptiSharpenDebugView.value_or_default(), 0, 2);
+
+                    if (ImGui::Combo("Debug View", &optiView, optiViews, IM_ARRAYSIZE(optiViews)))
+                        config->OptiSharpenDebugView = optiView;
+
+                    ShowHelpMarker("Normal: the sharpened picture\n"
+                                   "Sharpening map: relative luma change around 0.5 grey\n"
+                                   "Change magnitude: |relative luma change| x 4");
+
+                    constexpr bool optiClampDefault = false;
+                    if (bool clamp = config->DAClampOutput.value_or(optiClampDefault);
+                        ImGui::Checkbox("Clamp Output", &clamp))
+                    {
+                        if (clamp == optiClampDefault)
+                            config->DAClampOutput.reset();
+                        else
+                            config->DAClampOutput = clamp;
+                    }
+
+                    ShowHelpMarker("On: clamps the final image to the [0, 1] range\n"
+                                   "Off (default): preserves HDR / wide-gamut values");
+
+                    if (ImGui::Button("Reset OptiSharpen Values"))
+                    {
+                        config->OptiSharpenModel.reset();
+                        config->OptiSharpenDebugView.reset();
+                    }
+                }
+            }
+            else if (activeShader == SharpenShader::BabaNeural)
             {
                 if (config->BabaDebugView.value_or_default() != 0)
                     ImGui::TextColored(StatusWarn(), "Neural (BaBa) debug view is on");
@@ -7990,7 +8052,8 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
                 ImGui::BeginDisabled(!config->MotionSharpnessEnabled.value_or_default());
 
                 if (Config::Instance()->SharpnessShader.value_or_default() == SharpenShader::RCAS ||
-                    Config::Instance()->SharpnessShader.value_or_default() == SharpenShader::BabaNeural)
+                    Config::Instance()->SharpnessShader.value_or_default() == SharpenShader::BabaNeural ||
+                    Config::Instance()->SharpnessShader.value_or_default() == SharpenShader::OptiSharpen)
                 {
                     if (bool overrideMSDebug = config->MotionSharpnessDebug.value_or_default();
                         ImGui::Checkbox("MAS Debug", &overrideMSDebug))

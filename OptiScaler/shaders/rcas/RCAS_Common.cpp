@@ -41,6 +41,9 @@ void RCAS_Common::SetTimedShader(SharpenShader InShader)
     case SharpenShader::BabaNeural:
         name = "Neural (BaBa)";
         break;
+    case SharpenShader::OptiSharpen:
+        name = "OptiSharpen";
+        break;
     default:
         break;
     }
@@ -98,6 +101,52 @@ void RCAS_Common::FillMotionConstants(InternalConstantsBaba& OutConstants, const
     OutConstants.MvScaleY = InConstants.MvScaleY;
 
     // No motion texture, nothing to read the motion from
+    OutConstants.DynamicSharpenEnabled = (Config::Instance()->MotionSharpnessEnabled.value_or_default() &&
+                                          OutConstants.MotionWidth > 0 && OutConstants.MotionHeight > 0)
+                                             ? 1
+                                             : 0;
+    OutConstants.Debug = Config::Instance()->MotionSharpnessDebug.value_or_default() ? 1 : 0;
+    OutConstants.MotionSharpness = Config::Instance()->MotionSharpness.value_or_default();
+    OutConstants.MotionThreshold = Config::Instance()->MotionThreshold.value_or_default();
+    OutConstants.MotionScaleLimit = Config::Instance()->MotionScaleLimit.value_or_default();
+
+    OutConstants.DisplaySizeMV =
+        (OutConstants.MotionWidth == OutConstants.OutputWidth && OutConstants.MotionHeight == OutConstants.OutputHeight)
+            ? 1
+            : 0;
+}
+
+const char* RCAS_Common::OptiVariantName(int InVariant)
+{
+    switch (InVariant)
+    {
+    case 0:
+        return "Natural fp32";
+    case 1:
+        return "Crisp fp32";
+    case 2:
+        return "Natural fp16 packed";
+    case 3:
+        return "Crisp fp16 packed";
+    default:
+        return "Natural fp32";
+    }
+}
+
+void RCAS_Common::FillMotionConstantsOpti(InternalConstantsBaba& OutConstants, const RcasConstants& InConstants)
+{
+    OutConstants.Sharpness = InConstants.Sharpness * 2.0f;
+    OutConstants.EdgeResponse = 0.0f;
+    OutConstants.Model = std::clamp(Config::Instance()->OptiSharpenModel.value_or_default(), 0, 3) & 1;
+    OutConstants.ViewMode = std::clamp(Config::Instance()->OptiSharpenDebugView.value_or_default(), 0, 2);
+
+    // OptiSharpen is scale-equivariant across SDR, scRGB, linear HDR, and pre-tonemap
+    OutConstants.HdrInput = 0;
+    OutConstants.ClampOutput = Config::Instance()->DAClampOutput.value_or(false) ? 1 : 0;
+
+    OutConstants.MvScaleX = InConstants.MvScaleX;
+    OutConstants.MvScaleY = InConstants.MvScaleY;
+
     OutConstants.DynamicSharpenEnabled = (Config::Instance()->MotionSharpnessEnabled.value_or_default() &&
                                           OutConstants.MotionWidth > 0 && OutConstants.MotionHeight > 0)
                                              ? 1

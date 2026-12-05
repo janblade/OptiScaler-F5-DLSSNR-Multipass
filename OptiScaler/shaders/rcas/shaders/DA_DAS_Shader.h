@@ -435,7 +435,8 @@ float3 ApplyDirectionalSharpen(float3 centerColor, float3 upColor, float3 leftCo
     // -------------------------------------------------------------------------
 
     float crossAvgY = (uY + dY + lY + rY) * 0.25;
-    float isoDetail = (cY - crossAvgY) / max(crossAvgY, 1e-4);
+    float isoDetail = (cY - crossAvgY) / max(crossAvgY, 1e-4);)"
+R"(
     isoDetail = clamp(isoDetail, -4.0, 4.0);
 
     float rampRange = smoothstep(0.10, 0.45, relativeRange);

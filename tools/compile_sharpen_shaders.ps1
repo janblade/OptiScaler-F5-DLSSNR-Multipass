@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $PreDir = Join-Path $PSScriptRoot "..\OptiScaler\shaders\rcas\precompile"
 
 if (!$OutputDirectory) { $OutputDirectory = $PreDir }
-New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+$OutputDirectory = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 
 function Write-CHeader([string]$BinPath, [string]$HeaderPath, [string]$VarName) {
     $bytes = [System.IO.File]::ReadAllBytes($BinPath)

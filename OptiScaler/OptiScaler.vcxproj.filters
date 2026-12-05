@@ -558,6 +558,8 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="native\FpsLog.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="native\GpuStageTiming.h">
       <Filter>Header Files</Filter>
     </ClInclude>

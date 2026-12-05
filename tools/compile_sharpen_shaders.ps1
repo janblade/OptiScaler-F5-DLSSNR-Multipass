@@ -47,7 +47,7 @@ foreach ($s in $StandardShaders) {
     Write-CHeader $cso (Join-Path $OutputDirectory "$($s.Prefix).h") "$($s.Var)_cso"
     Write-CHeader $cso11 (Join-Path $OutputDirectory "$($s.Prefix)_Dx11.h") "$($s.Var)_cso"
 
-    & $Dxc -nologo -T cs_6_0 -E CSMain -D VK_MODE -spirv -fspv-use-unknown-image-format -fspv-target-env=vulkan1.1 -O3 -Fo $spv $src
+    & $Dxc -nologo -T cs_6_0 -E CSMain -D VK_MODE -spirv -fspv-use-unknown-image-format '-fspv-target-env=vulkan1.1' -O3 -Fo $spv $src
     if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed for $src" }
     Write-CHeader $spv (Join-Path $OutputDirectory "$($s.Prefix)_Vk.h") "$($s.Var)_spv"
 }
@@ -69,7 +69,7 @@ foreach ($v in $OptiVariants) {
     if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed for $src" }
     Write-CHeader $cso (Join-Path $OutputDirectory "$($v.Stem)_Shader.h") "$($v.Stem)_cso"
 
-    & $Dxc -nologo -T cs_6_0 -E CSMain -D VK_MODE -D "OPTI_MODEL=$($v.Model)" -spirv -fspv-use-unknown-image-format -fspv-target-env=vulkan1.1 -O3 -Fo $spv $src
+    & $Dxc -nologo -T cs_6_0 -E CSMain -D VK_MODE -D "OPTI_MODEL=$($v.Model)" -spirv -fspv-use-unknown-image-format '-fspv-target-env=vulkan1.1' -O3 -Fo $spv $src
     if ($LASTEXITCODE -ne 0) { throw "Shader compilation failed for $src" }
     Write-CHeader $spv (Join-Path $OutputDirectory "$($v.Stem)_Shader_Vk.h") "$($v.Stem)_spv"
 

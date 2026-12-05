@@ -858,4 +858,3 @@ void CSMain(uint3 DTid : SV_DispatchThreadID, uint3 GTid : SV_GroupThreadID, uin
 
     Dest[p] = float4(outColor, source.a);
 }
-

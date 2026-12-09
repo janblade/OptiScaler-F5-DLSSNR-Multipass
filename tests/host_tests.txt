@@ -5,6 +5,10 @@
 # see which other tests already pass and can be added.
 
 baba_sharpen_gpu
+compact_rules_smoke
+theme_rules_smoke
+theme_style_smoke /IOptiScaler\include
+theme_full_smoke
 deferred_module_scan_smoke
 di_filter_smoke
 drs_caller_rule_smoke
@@ -106,6 +110,8 @@ nr_kernel_weights_pick_smoke
 nr_weights_convert_smoke
 nr_engine_rules_smoke
 nr_engine_lists_smoke
+nr_engine_motion_smoke
+nr_engine_motion_warp
 nr_engine_router_smoke
 nr_engine_state_smoke
 opti_sharpen_gpu
@@ -117,6 +123,8 @@ present_rate_meter_smoke
 reframework_compat_smoke
 relative_path_rule_smoke
 retired_features_smoke
+rml_colour_smoke
+rml_shape_mesh_smoke
 sdr_to_hdr_plan_smoke
 sdr_to_hdr_rules_smoke
 sharpen_deferred_barriers_gpu

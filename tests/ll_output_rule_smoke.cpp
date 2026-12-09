@@ -539,6 +539,13 @@ int main()
         in.xefgShownPerRendered = 1;
         CHECK(CapForGame(in).fps == 75.0f);
         in.xellCountsShown = true;
+        // ... f5low above XeLL's 3 generated frames tells it 3 (XL26): it counts 4 per rendered frame (5x: 15 x 4)
+        in.xellCountShort = true;
+        in.xefgShownPerRendered = 5;
+        CHECK(CapForGame(in).outputHoldsCap);
+        CHECK(CapForGame(in).fps == 60.0f);
+        in.xellCountShort = false;
+        in.xefgShownPerRendered = 1;
         in.xellHoldsCap = false;
         CHECK(!CapForGame(in).outputHoldsCap);
 

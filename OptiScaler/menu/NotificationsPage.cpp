@@ -2,6 +2,7 @@
 #include "NotificationsPage.h"
 
 #include "menu_common.h"
+#include "rml/ThemedWidgets.h"
 #include <imgui/ImGuiNotify.hpp>
 #include <misc/NotificationHistory.h>
 
@@ -19,13 +20,13 @@ ImVec4 ColorOf(uint8_t type)
     switch (static_cast<ImGuiToastType>(type))
     {
     case ImGuiToastType::Success:
-        return kGreen;
+        return MenuStyle::Ok(kGreen);
     case ImGuiToastType::Warning:
-        return kAmber;
+        return MenuStyle::Warn(kAmber);
     case ImGuiToastType::Error:
-        return kRed;
+        return MenuStyle::Error(kRed);
     case ImGuiToastType::Info:
-        return kBlue;
+        return MenuStyle::Accent(kBlue);
     default:
         return ImGui::GetStyleColorVec4(ImGuiCol_Text);
     }
@@ -71,7 +72,7 @@ void NotificationsPage::Render()
     ImGui::TextDisabled("%zu listed, %llu shown in total", entries.size(),
                         (unsigned long long) NotificationHistory::Total());
 
-    if (ImGui::Button("Clear"))
+    if (Ui::Button("Clear"))
         NotificationHistory::Clear();
 
     ImGui::Spacing();

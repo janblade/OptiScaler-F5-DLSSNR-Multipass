@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    RmlUi 6.3 (MIT) with its SVG plugin, lunasvg 3.5.0 and plutovg (MIT), as one static library for the Compact view
+    (menu/rml) and tools/theme_preview. The sources are the submodules external/RmlUi and external/lunasvg, unmodified.
+    No Lua, no Lottie, no debugger. Themes come from strangers, so an SVG never loads the PC's fonts, and an image link
+    inside one never opens a file: lunasvg's file loader is renamed to the stub in svg_no_files.c.
+  -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{b61d0c5e-42f7-4c0b-9a35-7d18e2c4f903}</ProjectGuid>
+    <RootNamespace>rmlui_static</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'!='Debug'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <TargetName>rmlui_static</TargetName>
+    <OutDir>$(SolutionDir)x64\$(Configuration)\rmlui\</OutDir>
+    <IntDir>$(SolutionDir)x64\$(Configuration)\rmlui_obj\</IntDir>
+    <Ext>$(MSBuildThisFileDirectory)..\..\..\external\</Ext>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <LanguageStandard_C>stdc11</LanguageStandard_C>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <DebugInformationFormat>None</DebugInformationFormat>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>NOMINMAX;_CRT_SECURE_NO_WARNINGS;RMLUI_STATIC_LIB;RMLUI_FONT_ENGINE_FREETYPE;RMLUI_SVG_PLUGIN;RMLUI_VERSION="6.3";LUNASVG_BUILD;LUNASVG_BUILD_STATIC;LUNASVG_DISABLE_LOAD_SYSTEM_FONTS;PLUTOVG_BUILD;PLUTOVG_BUILD_STATIC;PLUTOVG_DISABLE_FONT_FACE_CACHE_LOAD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(Ext)RmlUi\Include;$(Ext)lunasvg\include;$(Ext)lunasvg\plutovg\include;$(Ext)freetype;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <Optimization>MinSpace</Optimization>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="$(Ext)RmlUi\Source\Core\*.cpp" />
+    <ClCompile Include="$(Ext)RmlUi\Source\Core\Elements\*.cpp" />
+    <ClCompile Include="$(Ext)RmlUi\Source\Core\Layout\*.cpp" />
+    <ClCompile Include="$(Ext)RmlUi\Source\Core\FontEngineDefault\*.cpp" />
+    <ClCompile Include="$(Ext)RmlUi\Source\SVG\*.cpp" />
+    <ClCompile Include="$(Ext)lunasvg\source\*.cpp">
+      <PreprocessorDefinitions>plutovg_surface_load_from_image_file=optiscaler_svg_no_files;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="$(Ext)lunasvg\plutovg\source\*.c">
+      <PreprocessorDefinitions>STBI_MALLOC=optiscaler_stb_malloc;STBI_REALLOC=optiscaler_stb_realloc;STBI_FREE=free;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ForcedIncludeFiles>$(MSBuildThisFileDirectory)stb_limits.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+    </ClCompile>
+    <ClCompile Include="svg_no_files.c" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

@@ -1,0 +1,11 @@
+// Files the Compact view needs at run time, for OptiScaler.dll and tools/theme_preview (read by CompactView.cpp)
+COMPACT_PANEL RCDATA "panel.rml"
+COMPACT_SIDE RCDATA "side.rml"
+COMPACT_FULL RCDATA "full.rml"
+COMPACT_PARTS RCDATA "parts.rml"
+COMPACT_BASE RCDATA "base.rcss"
+COMPACT_RESET RCDATA "reset.svg"
+COMPACT_ARROW RCDATA "arrow.svg"
+COMPACT_CLOSE RCDATA "close.svg"
+COMPACT_FORWARD RCDATA "forward.svg"
+COMPACT_TECH RCDATA "../../../themes/tech/theme.rcss"

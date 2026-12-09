@@ -16,6 +16,7 @@ static int g_warns = 0, g_errors = 0;
 
 #include "../OptiScaler/dlssnr/DlssNr_Engine.h"
 
+#include <atomic>
 #include <cstdio>
 #include <fstream>
 
@@ -32,6 +33,46 @@ static int failures = 0;
             ++failures;                                                                                                \
         }                                                                                                              \
     } while (0)
+
+// A stand-in for the plugin (Engine::TestLoader): enough exports for the state to reach "verified". `g_stubHasB` says
+// whether it has the Model B export; `g_holdLoader` keeps the load waiting (at most two seconds) so a test can look at
+// the state while the worker is still running.
+static bool g_stubHasB = true;
+static std::atomic<bool> g_holdLoader { false };
+static bool g_stubCreateOk = false;      // StubCreate hands back a feature
+static bool g_stubConfigureBFails = false; // the Model B configure says no
+static bool g_stubEvalFails = false;
+static int g_stubFeature = 0;
+static void* __cdecl StubCreate(const wchar_t*, const wchar_t*, ID3D12Device*, ID3D12GraphicsCommandList*, void*,
+                                unsigned, unsigned, int, float, int, float, float, float, int, int)
+{
+    return g_stubCreateOk ? (void*) &g_stubFeature : nullptr;
+}
+static int __cdecl StubEval(ID3D12GraphicsCommandList*, void*, void*, ID3D12Resource*, ID3D12Resource*, ID3D12Resource*,
+                            ID3D12Resource*, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned,
+                            unsigned, unsigned, unsigned, int, int, float, int, float, float, float, int, float, float)
+{
+    return g_stubEvalFails ? 0 : 1;
+}
+static void __cdecl StubRelease(void*) {}
+static int StubConfigure(const wchar_t*, int) { return 1; }
+static int StubConfigureB(const wchar_t*, int) { return g_stubConfigureBFails ? 0 : 1; }
+static void StubSetReuse(int) {}
+static void StubReleaseDevice(ID3D12Device*) {}
+static bool StubLoader(const fs::path&, EngineRouter::Plugin& plugin, std::string&)
+{
+    for (int i = 0; i < 200 && g_holdLoader.load(); ++i)
+        Sleep(10);
+    plugin.create = StubCreate;
+    plugin.evaluate = StubEval;
+    plugin.release = StubRelease;
+    plugin.configure = StubConfigure;
+    plugin.configureB = g_stubHasB ? StubConfigureB : nullptr;
+    plugin.setReuse = StubSetReuse;
+    plugin.releaseDevice = StubReleaseDevice;
+    plugin.id = 77;
+    return true;
+}
 
 static std::string Hex(uint32_t v)
 {
@@ -121,6 +162,162 @@ int main()
     Engine::OnLatch(int8Name, root, ""); // another set while the first may still be reading
     Engine::Shutdown();
     CHECK(!Engine::Checking());
+
+    // Model B files (INT8 sets): checked apart from Model A's, in the set's own folder. A damaged or missing one is
+    // Preset B's fault alone; a set without the keys is checked exactly as before.
+    {
+        const std::string abName = "INT8 A+B";
+        fs::create_directories(root / abName / "modelB", ec);
+        fs::create_directories(os / "nvfp4" / "int8", ec);
+        const auto put = [&](const fs::path& file, const std::string& text)
+        {
+            std::ofstream out(file, std::ios::binary);
+            out << text;
+        };
+        put(os / "nvfp4" / "int8" / "b.bin", content);
+        put(root / abName / "modelB" / "modelB_i8.plan", content);
+        put(root / abName / "modelB" / "int8_set3.bin", content);
+        put(root / abName / "modelB" / "int8_set3.txt", content);
+        put(root / abName / "set.txt",
+            "format=2\r\nname=" + abName + "\r\nengine=int8\r\nengine_dll=nr_engine.dll\r\n"
+            "files_from=nvfp4\r\nhost_version=v0.10.3.2\r\nweights.Original=1\r\n"
+            "file.1=int8/b.bin|" + std::to_string(content.size()) + "|" + Hex(crc) + "\r\n"
+            "model_b=3\r\n"
+            "fileb.1=modelB/modelB_i8.plan|" + std::to_string(content.size()) + "|" + Hex(crc) + "\r\n"
+            "fileb.2=modelB/int8_set3.bin|" + std::to_string(content.size()) + "|" + Hex(crc) + "\r\n"
+            "fileb.3=modelB/int8_set3.txt|" + std::to_string(content.size()) + "|" + Hex(crc) + "\r\n");
+        Engine::SetAdapter("NVIDIA GeForce RTX 5070 Ti", 0x10DE);
+        Engine::Shutdown();
+        Engine::OnLatch(abName, root, "");
+        WaitForCheck();
+        // all files fine, no plugin to load here: Model A's files and Model B's both passed
+        CHECK(Engine::Input().damagedFile.empty() && Engine::Input().modelBFile.empty() && Engine::Input().dllFailed);
+        CHECK(Engine::Input().totalBytes == 4 * content.size());
+        // one of Model B's files is damaged: Preset B's line names it, Model A's check is not touched
+        put(root / abName / "modelB" / "int8_set3.bin", "twelve bytez");
+        Engine::OnLatch(abName, root, "", true);
+        WaitForCheck();
+        CHECK(Engine::Input().damagedFile.empty() && Engine::Input().modelBFile == "int8_set3.bin");
+        CHECK(Engine::NeedsRetry());
+        // missing: the same
+        fs::remove(root / abName / "modelB" / "int8_set3.bin", ec);
+        Engine::OnLatch(abName, root, "", true);
+        WaitForCheck();
+        CHECK(Engine::Input().damagedFile.empty() && Engine::Input().modelBFile == "int8_set3.bin");
+        // Model A's file damaged: Model A's line, Model B is not looked at
+        put(os / "nvfp4" / "int8" / "b.bin", "twelve bytez");
+        Engine::OnLatch(abName, root, "", true);
+        WaitForCheck();
+        CHECK(Engine::Input().damagedFile == "b.bin" && Engine::Input().modelBFile.empty());
+        // the same files in a set without the Model B keys: nothing about Model B anywhere
+        put(os / "nvfp4" / "int8" / "b.bin", content);
+        put(root / abName / "modelB" / "int8_set3.bin", content);
+        writeSet(int8Name, "int8", "weights.Original=1\r\n", "int8/b.bin");
+        Engine::OnLatch(int8Name, root, "");
+        WaitForCheck();
+        CHECK(Engine::Input().modelBFile.empty() && !Engine::Input().modelBReady);
+        CHECK(Engine::Input().totalBytes == content.size());
+        CHECK(Engine::KeyPart() == "|e=0"); // no plugin here: not verified
+        // Default and the legacy 3 follow the DLL's version, told from outside
+        Engine::SetModelDll(true);
+        CHECK(Engine::Route().DllHasSmall());
+        Engine::SetModelDll(false);
+        CHECK(!Engine::Route().DllHasSmall());
+
+        // With a stand-in plugin the state reaches "verified": what Model B does to it
+        Engine::TestLoader() = StubLoader;
+        const auto settle = [&](bool again)
+        {
+            Engine::OnLatch(abName, root, "", again);
+            WaitForCheck();
+        };
+        settle(true);
+        CHECK(Engine::Input().modelBReady && Engine::Input().modelBFile.empty() && !Engine::Input().modelBOld);
+        CHECK(Engine::Route().PassRunsOnEngine(1) && Engine::Route().PassRunsOnEngine(2) &&
+              !Engine::Route().PassRunsOnEngine(0));
+        CHECK(Engine::KeyPart() == "|e=1b");
+        Engine::SetModelDll(true); // Default on a DLL with the small network: another key, the passes are built again
+        CHECK(Engine::KeyPart() == "|e=1bs" && Engine::Route().PassRunsOnEngine(0));
+        Engine::SetModelDll(false);
+        CHECK(Engine::KeyPart() == "|e=1b");
+        // A Model B create that really fails (the plugin refuses its folder): its own key, Model A keeps running; Try again
+        // puts the key back
+        {
+            g_stubCreateOk = true;
+            g_stubConfigureBFails = true;
+            void* none = Engine::Route().Create(L"s", L"d", nullptr, nullptr, nullptr, 64, 64, 2, 1.f, 0, 1.f, 0.f, -1.f,
+                                                1, 1);
+            g_stubConfigureBFails = false;
+            CHECK(none == nullptr && Engine::Route().ModelBFailed() && !Engine::Route().FailedEarlier());
+            CHECK(Engine::KeyPart() == "|e=1bf" && Engine::Input().modelBDidFail && Engine::NeedsRetry());
+            Engine::Route().Retry();
+            CHECK(Engine::KeyPart() == "|e=1b" && !Engine::Input().modelBDidFail);
+            // ... and one that fails at evaluate
+            void* feature = Engine::Route().Create(L"s", L"d", nullptr, nullptr, nullptr, 64, 64, 2, 1.f, 0, 1.f, 0.f,
+                                                   -1.f, 1, 1);
+            CHECK(feature != nullptr && Engine::Route().Owns(feature) && Engine::KeyPart() == "|e=1b");
+            g_stubEvalFails = true;
+            CHECK(Engine::Route().Evaluate(nullptr, feature, nullptr, nullptr, nullptr, nullptr, nullptr, 64, 64, 64, 64,
+                                           64, 64, 0, 0, 0, 0, 0, 0, 1.f, 0, 1.f, 0.f, -1.f, 1, 1.f, 1.f) == 0);
+            g_stubEvalFails = false;
+            CHECK(Engine::Route().ModelBFailed() && !Engine::Route().FailedEarlier() &&
+                  Engine::KeyPart() == "|e=1bf" && Engine::NeedsRetry());
+            Engine::Route().Release(feature);
+            Engine::Route().Retry();
+            g_stubCreateOk = false;
+            CHECK(Engine::KeyPart() == "|e=1b");
+        }
+        // a Model B create that failed: its own key (and back with Try again)
+        Engine::Route().NoteFailure("x"); // the whole engine failed: Base
+        CHECK(Engine::KeyPart() == "|e=0");
+        settle(true);
+        CHECK(Engine::KeyPart() == "|e=1b" && Engine::Route().ModelBReady());
+        // Model B's file damaged at the same size, Model A's files already checked: the check runs on the worker, not
+        // on the render thread inside OnLatch (a 229 MB CRC there is a stall)
+        Sleep(30);
+        put(root / abName / "modelB" / "int8_set3.bin", "twelve bytez");
+        g_holdLoader = true;
+        const ULONGLONG t0 = GetTickCount64();
+        Engine::OnLatch(abName, root, "", true);
+        CHECK(GetTickCount64() - t0 < 500 && Engine::Checking());
+        g_holdLoader = false;
+        WaitForCheck();
+        // verified with Model A, Preset B on the DLL, Try again offered, and the key without Model B
+        CHECK(Engine::Input().damagedFile.empty() && Engine::Input().modelBFile == "int8_set3.bin" &&
+              !Engine::Input().modelBReady && !Engine::Input().dllFailed);
+        CHECK(Engine::Route().PassRunsOnEngine(1) && !Engine::Route().PassRunsOnEngine(2));
+        CHECK(Engine::NeedsRetry() && Engine::KeyPart() == "|e=1");
+        // the file is put back and the player tries again: Model B is back
+        Sleep(30);
+        put(root / abName / "modelB" / "int8_set3.bin", content);
+        Engine::Retry();
+        WaitForCheck();
+        CHECK(Engine::Input().modelBFile.empty() && Engine::Input().modelBReady && Engine::KeyPart() == "|e=1b");
+        CHECK(!Engine::NeedsRetry());
+        // a plugin without the Model B export: its own reason, not damage, and no retry (looking again does not help)
+        g_stubHasB = false;
+        settle(true);
+        CHECK(Engine::Input().modelBOld && Engine::Input().modelBFile.empty() && !Engine::Input().modelBReady);
+        CHECK(!Engine::NeedsRetry() && Engine::KeyPart() == "|e=1" && Engine::Route().PassRunsOnEngine(1) &&
+              !Engine::Route().PassRunsOnEngine(2));
+        g_stubHasB = true;
+        settle(true);
+        CHECK(Engine::Input().modelBReady && !Engine::Input().modelBOld);
+        // Model B lines with a fault leave the set valid without Model B, and the log says so once
+        {
+            const int warnsBefore = g_warns;
+            const std::string text = "format=2\r\nname=" + abName + "\r\nengine=int8\r\nengine_dll=nr_engine.dll\r\n"
+                                     "files_from=nvfp4\r\nhost_version=v0.10.3.2\r\nweights.Original=1\r\n"
+                                     "file.1=int8/b.bin|" + std::to_string(content.size()) + "|" + Hex(crc) + "\r\n"
+                                     "model_b=3\r\nfileb.1=modelB/modelB_i8.plan|1|0\r\n";
+            put(root / abName / "set.txt", text);
+            settle(true);
+            CHECK(g_warns == warnsBefore + 1 && !Engine::Input().modelBReady && Engine::Input().modelBFile.empty() &&
+                  Engine::Input().damagedFile.empty() && !Engine::LatchedHasModelB() && Engine::KeyPart() == "|e=1");
+        }
+        Engine::TestLoader() = nullptr;
+        fs::remove_all(os / "nvfp4" / "int8", ec); // the page's list below expects the INT8 folder to be another version
+    }
 
     // The page's list: the card's reason first, the folder's after, none when it can run
     Engine::SetAdapter("NVIDIA GeForce RTX 5070 Ti", 0x10DE);

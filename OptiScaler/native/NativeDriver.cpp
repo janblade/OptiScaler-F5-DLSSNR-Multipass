@@ -4,6 +4,7 @@
 #include "VirtualUpscalerDriver.h"
 
 #include <Config.h>
+#include <menu/rml/ThemedWidgets.h>
 #include <dlssnr/DlssNrFeature_Dx12.h>
 #include <dlssnr/DlssNr_NativeMode.h>
 #include <dlssnr/DlssNr_OpticalMotion.h>
@@ -852,7 +853,7 @@ void NativeDriver::DrawFlowTuning()
     const Profile shown = native::motion::ProfileOffered(current) ? current : Profile::Default;
     ImGui::SetNextItemWidth(220.0f);
 
-    if (ImGui::BeginCombo("Motion profile##motionprofile", native::motion::ProfileMenuName(shown)))
+    if (Ui::BeginCombo("Motion profile##motionprofile", native::motion::ProfileMenuName(shown)))
     {
         for (const Profile profile : native::motion::kAllProfiles)
         {
@@ -875,7 +876,7 @@ void NativeDriver::DrawFlowTuning()
 
     bool fill = config->DlssNrNativeMotionFill.value_or_default();
 
-    if (ImGui::Checkbox("Fill motion that cannot be matched##motionfill", &fill))
+    if (Ui::Checkbox("Fill motion that cannot be matched##motionfill", &fill))
     {
         config->DlssNrNativeMotionFill = fill;
         ApplyMotionFill();
@@ -931,7 +932,7 @@ void NativeDriver::DrawFlowTuning()
             config->DlssNrNativeDepthOffsetY = std::clamp(offset[1], -10000.0f, 10000.0f);
         }
 
-        if (ImGui::Button("Reset alignment##depthalignreset"))
+        if (Ui::Button("Reset alignment##depthalignreset"))
         {
             config->DlssNrNativeDepthScaleX = 1.0f;
             config->DlssNrNativeDepthScaleY = 1.0f;
@@ -945,7 +946,7 @@ void NativeDriver::DrawFlowTuning()
 
         bool linearize = config->DlssNrNativeDepthLinearize.value_or_default();
 
-        if (ImGui::Checkbox("Linearized depth in the view##depthlinear", &linearize))
+        if (Ui::Checkbox("Linearized depth in the view##depthlinear", &linearize))
             config->DlssNrNativeDepthLinearize = linearize;
 
         float multiplier = config->DlssNrNativeDepthMultiplier.value_or_default();
@@ -982,74 +983,74 @@ void NativeDriver::DrawFlowTuning()
     ImGui::SetNextItemWidth(160.0f);
     // AlwaysClamp: a typed value stays in the knob's range, so Custom reads back what ran
     constexpr ImGuiSliderFlags clampTyped = ImGuiSliderFlags_AlwaysClamp;
-    ImGui::SliderInt("Smoothing radius (0 = off)##flowsmooth", &tune.smoothRadius, 0, 4, "%d", clampTyped);
+    Ui::SliderInt("Smoothing radius (0 = off)##flowsmooth", &tune.smoothRadius, 0, 4, "%d", clampTyped);
     ImGui::SetNextItemWidth(160.0f);
-    ImGui::SliderInt("Search radius##flowsearch", &tune.radius, 1, 3, "%d", clampTyped);
+    Ui::SliderInt("Search radius##flowsearch", &tune.radius, 1, 3, "%d", clampTyped);
     ImGui::SetNextItemWidth(160.0f);
-    ImGui::SliderInt("Coarse cells as candidates##flowcells", &tune.coarseCells, 1, 9, "%d", clampTyped);
-    ImGui::Checkbox("Last frame's flow as a candidate##flowhistory", &tune.useHistory);
-    ImGui::Checkbox("Match within a surface (uses depth)##flowdepth", &tune.depthMatching);
+    Ui::SliderInt("Coarse cells as candidates##flowcells", &tune.coarseCells, 1, 9, "%d", clampTyped);
+    Ui::Checkbox("Last frame's flow as a candidate##flowhistory", &tune.useHistory);
+    Ui::Checkbox("Match within a surface (uses depth)##flowdepth", &tune.depthMatching);
 
-    ImGui::Checkbox("Sharp motion at outlines (uses depth)##flowguidesurface", &guides.guideSurface);
+    Ui::Checkbox("Sharp motion at outlines (uses depth)##flowguidesurface", &guides.guideSurface);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Each pixel at the outline of a character or object takes its own surface's motion, "
                                 "not a blend with what's behind it. Frame generation draws fewer see-through edges.");
-    ImGui::Checkbox("Background motion behind moving things (uses depth)##flowuncover", &guides.uncoverBackground);
+    Ui::Checkbox("Background motion behind moving things (uses depth)##flowuncover", &guides.uncoverBackground);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Background that comes out from behind a character (on a camera turn, or as it "
                                 "walks) moves with the background, instead of a guess. Frame generation smears less "
                                 "behind it.");
-    ImGui::Checkbox("Match within what looks alike##flowlook", &tune.lookWeights);
+    Ui::Checkbox("Match within what looks alike##flowlook", &tune.lookWeights);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Matches motion only against neighbours of similar brightness, so a moving edge "
                                 "doesn't drag its motion onto what's beside it.");
-    ImGui::Checkbox("Camera motion where the picture is flat##flowglobal", &tune.globalCandidate);
+    Ui::Checkbox("Camera motion where the picture is flat##flowglobal", &tune.globalCandidate);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Gives flat areas (walls, sky) the whole picture's motion. Off: they get none.");
     ImGui::SetNextItemWidth(160.0f);
-    ImGui::SliderInt("Frames unchanged before it counts as still (0 = off)##flowstill", &tune.stillFrames, 0, 60, "%d",
-                     clampTyped);
+    Ui::SliderInt("Frames unchanged before it counts as still (0 = off)##flowstill", &tune.stillFrames, 0, 60, "%d",
+                  clampTyped);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "After this many unchanged frames, an area (a HUD panel) stays still while the "
                                 "picture pans. Higher: waits longer. 0: off.");
     ImGui::SetNextItemWidth(160.0f);
-    ImGui::SliderFloat("Still: largest change allowed##flowstilleps", &tune.stillEpsilon, 0.0005f, 0.05f, "%.4f",
-                       ImGuiSliderFlags_Logarithmic | clampTyped);
+    Ui::SliderFloat("Still: largest change allowed##flowstilleps", &tune.stillEpsilon, 0.0005f, 0.05f, "%.4f",
+                    ImGuiSliderFlags_Logarithmic | clampTyped);
     ImGui::SetNextItemWidth(160.0f);
-    ImGui::SliderFloat("Still: what the camera must win by##flowstillmargin", &tune.stillMargin, 0.0f, 0.2f, "%.3f",
-                       clampTyped);
-    ImGui::Checkbox("Cheaper sub-pixel refinement##flowinverse", &tune.inverseRefinement);
+    Ui::SliderFloat("Still: what the camera must win by##flowstillmargin", &tune.stillMargin, 0.0f, 0.2f, "%.3f",
+                    clampTyped);
+    Ui::Checkbox("Cheaper sub-pixel refinement##flowinverse", &tune.inverseRefinement);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Faster motion refinement; less exact on thin lines and grain.");
-    ImGui::Checkbox("Perceptual luma (HDR and SDR)##flowluma", &tune.perceptualLuma);
+    Ui::Checkbox("Perceptual luma (HDR and SDR)##flowluma", &tune.perceptualLuma);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Matches motion on perceived lightness, so dark detail counts like bright (HDR and "
                                 "SDR). Off: the older method.");
     bool preferStill = tune.zeroMargin > 0.0f;
 
-    if (ImGui::Checkbox("Prefer no motion in flat ground (experimental)##flowzero", &preferStill))
+    if (Ui::Checkbox("Prefer no motion in flat ground (experimental)##flowzero", &preferStill))
         tune.zeroMargin = preferStill ? 0.001f : 0.0f;
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Keeps flat areas still when no motion fits almost as well. Holds HUD panels still, "
                                 "but plain walls may not follow the camera. Off by default.");
-    ImGui::Checkbox("Find a hard cut on its own frame##flowscene", &tune.sceneCutDetector);
+    Ui::Checkbox("Find a hard cut on its own frame##flowscene", &tune.sceneCutDetector);
 
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", "Detects camera cuts on the frame they happen, so old motion isn't trusted across "
                                 "them. Fades and exposure changes don't count.");
     ImGui::SetNextItemWidth(160.0f);
-    ImGui::SliderFloat("Confidence knee##flowknee", &tune.confidenceKnee, 0.0005f, 0.05f, "%.4f",
-                       ImGuiSliderFlags_Logarithmic);
+    Ui::SliderFloat("Confidence knee##flowknee", &tune.confidenceKnee, 0.0005f, 0.05f, "%.4f",
+                    ImGuiSliderFlags_Logarithmic);
 
-    if (ImGui::Button("Close to the earlier build##flowold"))
+    if (Ui::Button("Close to the earlier build##flowold"))
     {
         tune.smoothRadius = 0;
         tune.radius = 2;
@@ -1059,7 +1060,7 @@ void NativeDriver::DrawFlowTuning()
 
     ImGui::SameLine();
 
-    if (ImGui::Button("Defaults##flowdefaults"))
+    if (Ui::Button("Defaults##flowdefaults"))
     {
         native::motion::ApplyProfile(Profile::Default, {}, tune, guides);
         ApplyMotionFill();
@@ -1094,7 +1095,7 @@ void NativeDriver::DrawTrustViewCombo()
 
     ImGui::SetNextItemWidth(220.0f);
 
-    if (ImGui::Combo("Show##trustview", &view, kViews, IM_ARRAYSIZE(kViews)))
+    if (Ui::Combo("Show##trustview", &view, kViews, IM_ARRAYSIZE(kViews)))
         _producer->Trust()->Tuning().debugView = view;
 }
 

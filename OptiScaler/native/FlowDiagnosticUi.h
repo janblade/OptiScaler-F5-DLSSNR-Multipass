@@ -10,6 +10,7 @@
 
 #include <Config.h>
 #include <menu/menu_overlay_base.h>
+#include <menu/rml/ThemedWidgets.h>
 
 #include <imgui/imgui.h>
 
@@ -58,7 +59,7 @@ class FlowDiagnosticUi
         int view = View();
         ImGui::SetNextItemWidth(300.0f);
 
-        if (ImGui::Combo("Debug view##f5flowdebug", &view, FlowDebugViews::kNames, FlowDebugViews::kCount))
+        if (Ui::Combo("Debug view##f5flowdebug", &view, FlowDebugViews::kNames, FlowDebugViews::kCount))
             _view.store(FlowDebugViews::Clamp(view), std::memory_order_release);
 
         ImGui::TextWrapped("%s", FlowDebugViews::Legend(view));
@@ -71,12 +72,12 @@ class FlowDiagnosticUi
             return;
         }
 
-        if (ImGui::Button("Enlarge##f5flowenlarge"))
+        if (Ui::Button("Enlarge##f5flowenlarge"))
             _display.store(Display::Enlarged, std::memory_order_release);
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Full screen##f5flowfull"))
+        if (Ui::Button("Full screen##f5flowfull"))
             _display.store(Display::FullScreen, std::memory_order_release);
 
         auto* producer = driver.Producer();
@@ -84,20 +85,20 @@ class FlowDiagnosticUi
         if (view == 0 && producer != nullptr && ImGui::TreeNode("Arrow appearance##f5lowarrows"))
         {
             auto& arrows = producer->Flow()->DebugTuning();
-            ImGui::SliderFloat("Grid spacing (px)##arrowgrid", &arrows.spacing, 16.0f, 128.0f, "%.0f");
-            ImGui::SliderFloat("Length gain##arrowgain", &arrows.gain, 0.25f, 8.0f, "%.2f");
-            ImGui::SliderFloat("Minimum motion (px/frame)##arrowminimum", &arrows.minimumMotion, 0.05f, 4.0f, "%.2f");
-            ImGui::SliderFloat("Line width##arrowwidth", &arrows.thickness, 0.5f, 3.0f, "%.2f");
-            ImGui::SliderFloat("Arrow opacity##arrowopacity", &arrows.opacity, 0.0f, 1.0f, "%.2f");
-            ImGui::SliderFloat("Grid opacity##arrowgridopacity", &arrows.gridOpacity, 0.0f, 0.5f, "%.2f");
-            ImGui::Checkbox("Show the game's picture##arrowbackground", &arrows.background);
+            Ui::SliderFloat("Grid spacing (px)##arrowgrid", &arrows.spacing, 16.0f, 128.0f, "%.0f");
+            Ui::SliderFloat("Length gain##arrowgain", &arrows.gain, 0.25f, 8.0f, "%.2f");
+            Ui::SliderFloat("Minimum motion (px/frame)##arrowminimum", &arrows.minimumMotion, 0.05f, 4.0f, "%.2f");
+            Ui::SliderFloat("Line width##arrowwidth", &arrows.thickness, 0.5f, 3.0f, "%.2f");
+            Ui::SliderFloat("Arrow opacity##arrowopacity", &arrows.opacity, 0.0f, 1.0f, "%.2f");
+            Ui::SliderFloat("Grid opacity##arrowgridopacity", &arrows.gridOpacity, 0.0f, 0.5f, "%.2f");
+            Ui::Checkbox("Show the game's picture##arrowbackground", &arrows.background);
 
             if (arrows.background)
                 ImGui::TextDisabled(
                     "The picture as the motion estimate saw it, before Neural Rendering. Off, the arrows "
                     "draw over the finished picture.");
 
-            if (ImGui::Button("Reset arrow appearance##arrowdefaults"))
+            if (Ui::Button("Reset arrow appearance##arrowdefaults"))
             {
                 const auto look = arrows;
                 arrows = OpticalFlowDx12::DebugSettings {};

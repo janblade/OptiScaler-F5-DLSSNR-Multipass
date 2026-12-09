@@ -28,6 +28,11 @@
 // per rendered frame. Here it is a lookup on the feature handle.
 class Config;
 
+namespace CompactView
+{
+struct State;
+}
+
 namespace DlssNr
 {
 inline constexpr unsigned int MaxPassCount = 30;
@@ -91,6 +96,18 @@ void GameFeatureStatus(unsigned& standingAside, unsigned& ownModels);
 
 // The settings panel, drawn inside OptiScaler's menu.
 void RenderMenu(::Config* config, float menuResScale, MenuPages::Page page);
+
+// The Neural Rendering part of the Compact view: the same settings, limits and status line as the pages.
+void FillCompactView(::Config* config, CompactView::State& view);
+
+// The Compact view's Intensity: skin and non-skin detail / lighting, both to this value
+void SetDetailStrength(::Config* config, float value);
+void SetEnabled(::Config* config, bool enabled);
+
+// "NR Pass at": 0 after Super Resolution, 1 before it, 2 on the finished picture
+void SetPlacement(::Config* config, int placement);
+// The line of the menu's header (menu/HeaderBanner.h) without drawing it
+HeaderBanner::Line HeaderLine(::Config* config, HeaderBanner::Feature feature, bool upscalerFiles);
 
 // Whether the Kernels page shows in the navigation: the forwarder has the kernel set exports and there is a set (or
 // one is chosen). Reads the folder at most every two seconds.

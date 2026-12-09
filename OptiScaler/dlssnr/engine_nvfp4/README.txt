@@ -2,8 +2,9 @@ nr_engine: the NVFP4, INT8 and FP8 Neural Rendering engines as one plugin DLL
 ==========================================================================
 
 What it is
-  A third party's host (wilsjo/, GPL-3.0, copied unmodified, see SOURCE.txt) plus our shim (shim.cpp, vit_reuse.h). The host
-  records one whole Model A pass on the caller's command list from kernels and weights the player supplies. One build,
+  A third party's host (wilsjo/, GPL-3.0, copied with a few small edits of ours, see SOURCE.txt) plus our shim (shim.cpp,
+  vit_reuse.h). The host records one whole Model A pass (INT8: or one Model B pass, from the plan and records of a set that
+  has Model B) on the caller's command list from kernels and weights the player supplies. One build,
   nr_engine.vcxproj, for all three kinds; every set folder carries its own copy of the DLL (the 4-bit layers cannot be
   switched off again in a loaded copy, so a copy keeps one kind).
     NVFP4  "nvfp4" folder (host4, swin4, split4, vit4, prepost4, modelA, ffn_v2.cubin, net4_set10/11.txt). RTX 50 only.
@@ -25,6 +26,10 @@ Exports (C, __cdecl)
                                             host_version=... only loads a DLL that answers the same
   nr_engine_configure(packDir, weightSet)   pack folder and weight set for the next create (NVFP4 0/10/11, INT8 1-4,
                                             FP8 5, 6)
+  nr_engine_configure_b(folderB, weightSet) INT8 only: the folder with Model B's plan (modelB_i8.plan) and records
+                                            (int8_set<N>.bin/.txt, which must carry a blendweight line) and its weights number
+                                            (1-7). The next create with preset 2 runs Model B; preset 1 (any other) runs
+                                            Model A. A DLL without this export is a set without Model B.
   nr_engine_owns(feature)                   1 when this DLL made the feature (route evaluate / release by it)
   nr_engine_set_driver_query(query)         the driver's own nvapi_QueryInterface where the process hooks it (before the first create)
   nr_engine_release_device(device)          after the last feature of a device is released and the GPU is done with it

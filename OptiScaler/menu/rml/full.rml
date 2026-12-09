@@ -1,0 +1,9 @@
+<rml>
+<head><title>OptiScaler</title></head>
+<body class="full">
+  <div id="deco-1"></div><div id="deco-2"></div><div id="deco-3"></div><div id="deco-4"></div>
+  <div id="full-nav" class="pane"></div><div id="full-page" class="pane"></div><div id="full-foot" class="pane"></div><div id="full-notice" class="pane"></div>
+  <div id="title"><span id="title-text">F5</span><span id="title-info"></span><span id="title-mark"></span></div>
+  <div id="full-content"></div>
+</body>
+</rml>

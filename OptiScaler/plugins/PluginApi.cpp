@@ -4,6 +4,7 @@
 
 #include "Config.h"
 #include "menu/menu_common.h"
+#include "menu/rml/ThemedWidgets.h"
 #include "misc/CustomProviders.h"
 
 #include <imgui/imgui_internal.h>
@@ -281,11 +282,11 @@ void Api_TextColored(float r, float g, float b, float a, const char* text)
     WrappedText(text, &color);
 }
 
-bool Api_Button(const char* label) { return _draw != nullptr && label != nullptr && ImGui::Button(label); }
+bool Api_Button(const char* label) { return _draw != nullptr && label != nullptr && Ui::Button(label); }
 
 bool Api_Checkbox(const char* label, bool* value)
 {
-    return _draw != nullptr && label != nullptr && value != nullptr && ImGui::Checkbox(label, value);
+    return _draw != nullptr && label != nullptr && value != nullptr && Ui::Checkbox(label, value);
 }
 
 bool Api_SliderFloat(const char* label, float* value, float min, float max, const char* format)
@@ -293,8 +294,7 @@ bool Api_SliderFloat(const char* label, float* value, float min, float max, cons
     if (_draw == nullptr || label == nullptr || value == nullptr)
         return false;
 
-    return ImGui::SliderFloat(label, value, min, max, format != nullptr ? format : "%.3f",
-                              ImGuiSliderFlags_AlwaysClamp);
+    return Ui::SliderFloat(label, value, min, max, format != nullptr ? format : "%.3f", ImGuiSliderFlags_AlwaysClamp);
 }
 
 bool Api_SliderInt(const char* label, int32_t* value, int32_t min, int32_t max, const char* format)
@@ -302,7 +302,7 @@ bool Api_SliderInt(const char* label, int32_t* value, int32_t min, int32_t max, 
     if (_draw == nullptr || label == nullptr || value == nullptr)
         return false;
 
-    return ImGui::SliderInt(label, value, min, max, format != nullptr ? format : "%d", ImGuiSliderFlags_AlwaysClamp);
+    return Ui::SliderInt(label, value, min, max, format != nullptr ? format : "%d", ImGuiSliderFlags_AlwaysClamp);
 }
 
 bool Api_ItemDeactivatedAfterEdit() { return _draw != nullptr && ImGui::IsItemDeactivatedAfterEdit(); }
@@ -317,7 +317,7 @@ bool Api_Combo(const char* label, int32_t* current, const char* const* items, in
     const char* preview = validIndex ? items[*current] : "";
     bool changed = false;
 
-    if (ImGui::BeginCombo(label, preview))
+    if (Ui::BeginCombo(label, preview))
     {
         for (int32_t i = 0; i < itemCount; i++)
         {
@@ -350,7 +350,7 @@ bool Api_InputText(const char* label, char* buffer, size_t bufferSize)
     if (_draw == nullptr || label == nullptr || buffer == nullptr || bufferSize == 0)
         return false;
 
-    return ImGui::InputText(label, buffer, bufferSize);
+    return Ui::InputText(label, buffer, bufferSize);
 }
 
 bool Api_ColorEdit(const char* label, float* rgba, bool withAlpha)
@@ -659,7 +659,8 @@ void PluginApi::DrawTab(size_t index, float menuScale, ImVec4 (*colorMap)(const 
 
     if (tab->faulted)
     {
-        ImGui::TextColored(colorMap(ImVec4(1.0f, 0.4f, 0.4f, 1.0f)), "%s",
+        const ImVec4 red(1.0f, 0.4f, 0.4f, 1.0f);
+        ImGui::TextColored(MenuStyle::Themed() ? MenuStyle::Error(red) : colorMap(red), "%s",
                            "This plugin crashed while drawing its tab and was disabled.\nCheck the log for details.");
         return;
     }

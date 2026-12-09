@@ -12,6 +12,7 @@
 #include <dlssnr/DlssNr_LutCustom.h>
 #include <dlssnr/DlssNr_LutSpaces.h>
 #include <dlssnr/DlssNr_WeightsRules.h>
+#include <menu/rml/ThemeRules.h>
 #include <shaders/dlssnr/DlssNr_ProxyCurve.h>
 
 #include <SimpleIni.h>
@@ -664,6 +665,17 @@ bool Config::Reload(std::filesystem::path iniPath)
 
             if (auto setting = readFloat("Menu", "MenuHeight"); setting.has_value())
                 MenuHeight.set_from_config(std::clamp(setting.value(), 100.0f, 8000.0f));
+
+            CompactMenu.set_from_config(readBool("Menu", "CompactMenu"));
+
+            // A folder name only: an ini from someone else must not point the menu at another path
+            auto compactTheme = readString("Menu", "CompactTheme");
+
+            if (compactTheme.has_value() && !ThemeRules::ValidFolderName(*compactTheme))
+                compactTheme.reset();
+
+            CompactTheme.set_from_config(compactTheme);
+            ThemeFullMenu.set_from_config(readBool("Menu", "ThemeFullMenu"));
 
             MenuPage.set_from_config(readString("Menu", "MenuPage", true));
 
@@ -1584,6 +1596,7 @@ void Config::ReadDlssNr()
                                            : 1.0f;
     }
     DlssNrPostLutStackEnabled.set_from_config(readBool("DlssNr", "PostLutStackEnabled"));
+    DlssNrPostLutStackStrength.set_from_config(readFloat("DlssNr", "PostLutStackStrength"));
     DlssNrPostLutExposure.set_from_config(readFloat("DlssNr", "PostLutExposure"));
     DlssNrPostLutBrightness.set_from_config(readFloat("DlssNr", "PostLutBrightness"));
     DlssNrPostLutGamma.set_from_config(readFloat("DlssNr", "PostLutGamma"));
@@ -1930,6 +1943,8 @@ static void WriteDlssNr(Config& c, CSimpleIniA& out)
     out.SetValue("DlssNr", "PostLutEnabled3", GetBoolValue(c.DlssNrPostLutEnabled[2].value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutEnabled4", GetBoolValue(c.DlssNrPostLutEnabled[3].value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutStackEnabled", GetBoolValue(c.DlssNrPostLutStackEnabled.value_for_config()).c_str());
+    out.SetValue("DlssNr", "PostLutStackStrength",
+                 GetFloatValue(c.DlssNrPostLutStackStrength.value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutExposure", GetFloatValue(c.DlssNrPostLutExposure.value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutBrightness", GetFloatValue(c.DlssNrPostLutBrightness.value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutGamma", GetFloatValue(c.DlssNrPostLutGamma.value_for_config()).c_str());
@@ -2250,6 +2265,7 @@ size_t Config::ApplyDlssNrSection(const DlssNrProfiles::Section& section)
         NR_PROFILE_FIELD("PostLutEnabled3", DlssNrPostLutEnabled[2]),
         NR_PROFILE_FIELD("PostLutEnabled4", DlssNrPostLutEnabled[3]),
         NR_PROFILE_FIELD("PostLutStackEnabled", DlssNrPostLutStackEnabled),
+        NR_PROFILE_FIELD("PostLutStackStrength", DlssNrPostLutStackStrength),
         NR_PROFILE_FIELD("PostLutExposure", DlssNrPostLutExposure),
         NR_PROFILE_FIELD("PostLutBrightness", DlssNrPostLutBrightness),
         NR_PROFILE_FIELD("PostLutGamma", DlssNrPostLutGamma),
@@ -2897,6 +2913,9 @@ bool Config::SaveIni()
         ini.SetValue("Menu", "Scale", GetFloatValue(Instance()->MenuScale).c_str());
         ini.SetValue("Menu", "MenuWidth", GetFloatValue(Instance()->MenuWidth.value_for_config()).c_str());
         ini.SetValue("Menu", "MenuHeight", GetFloatValue(Instance()->MenuHeight.value_for_config()).c_str());
+        ini.SetValue("Menu", "CompactMenu", GetBoolValue(Instance()->CompactMenu.value_for_config()).c_str());
+        ini.SetValue("Menu", "CompactTheme", Instance()->CompactTheme.value_for_config_or("auto").c_str());
+        ini.SetValue("Menu", "ThemeFullMenu", GetBoolValue(Instance()->ThemeFullMenu.value_for_config()).c_str());
         ini.SetValue("Menu", "MenuPage", Instance()->MenuPage.value_for_config_or("auto").c_str());
         ini.SetValue("Menu", "OverlayMenu", GetBoolValue(Instance()->OverlayMenu.value_for_config()).c_str());
 

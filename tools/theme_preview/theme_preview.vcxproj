@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Shows Compact view themes without a game (see main.cpp). Same menu/rml sources as OptiScaler.dll. -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <ProjectGuid>{5f0a7b91-3c6e-4d28-8e57-c1b9a4d6027e}</ProjectGuid>
+    <RootNamespace>theme_preview</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'!='Debug'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)x64\$(Configuration)\theme_preview\</OutDir>
+    <IntDir>$(SolutionDir)x64\$(Configuration)\theme_preview_obj\</IntDir>
+    <Src>$(MSBuildThisFileDirectory)..\..\OptiScaler\</Src>
+    <Ext>$(MSBuildThisFileDirectory)..\..\external\</Ext>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <WarningLevel>Level3</WarningLevel>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>NOMINMAX;_CRT_SECURE_NO_WARNINGS;RMLUI_STATIC_LIB;PLUTOVG_BUILD_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(Src);$(Src)include;$(Src)include\imgui;$(Ext)RmlUi\Include;$(Ext)lunasvg\plutovg\include;$(Ext)freetype;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalLibraryDirectories>$(Ext)freetype;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>d3d11.lib;dxgi.lib;d3dcompiler.lib;freetype.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalOptions>/ignore:4099 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="$(Src)menu\rml\*.cpp" />
+    <ClCompile Include="$(Src)include\imgui\imgui.cpp" />
+    <ClCompile Include="$(Src)include\imgui\imgui_draw.cpp" />
+    <ClCompile Include="$(Src)include\imgui\imgui_tables.cpp" />
+    <ClCompile Include="$(Src)include\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="$(Src)include\imgui\misc\freetype\imgui_freetype.cpp" />
+    <ClCompile Include="$(Src)include\imgui\imgui_impl_dx11.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="$(Src)menu\rml\compact_view.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(Src)menu\rml\rmlui_static.vcxproj">
+      <Project>{b61d0c5e-42f7-4c0b-9a35-7d18e2c4f903}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

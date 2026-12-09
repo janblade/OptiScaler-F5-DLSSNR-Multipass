@@ -366,6 +366,7 @@ struct GameCapInputs
     bool blocked = false;              // Input Off
     uint32_t xefgShownPerRendered = 1; // native::lowlatency::XefgShownPerRendered
     bool xellCountsShown = true;       // XeFG's XeLL counts shown frames (XeFGProxy::XellCountsShownFrames)
+    bool xellCountShort = false;       // XeLL is told fewer generated frames than are shown (XeFGProxy::XellCountShort)
     bool driverMultipliesCap = false;  // DLSS-G behind XeFG's API (XeFGProxy::DriverMultipliesReflexCap)
     bool vkF5Low = false; // F5Low on a native Vulkan swapchain: its shown frames are not known to the driver
     uint8_t dlssgFramesToGenerate = 0; // the game's DLSS FG, seen from its async markers
@@ -450,8 +451,8 @@ constexpr GameCap CapForGame(const GameCapInputs& in)
         if (!(in.side == XefgLatency::Reflex && in.realNvapi && in.driverMultipliesCap))
             fps = native::lowlatency::CapPerRenderedFrame(fps, in.xefgShownPerRendered);
     }
-    else if (in.xefgOutput && in.xellHoldsCap && !in.xellCountsShown) // XeFG's XeLL counts the game's own frames (XL23)
-        fps = native::lowlatency::CapPerRenderedFrame(fps, in.xefgShownPerRendered);
+    else if (in.xefgOutput && in.xellHoldsCap) // in the frames XeFG's XeLL counts (XL23, XL26)
+        fps = native::lowlatency::XellCapFps(fps, in.xefgShownPerRendered, in.xellCountsShown, in.xellCountShort);
     else if (in.dlssgFramesToGenerate > 0 && !in.realNvapi && !in.outputIsXell && !in.driverReflexVk)
         fps /= (float) (in.dlssgFramesToGenerate + 1);
 

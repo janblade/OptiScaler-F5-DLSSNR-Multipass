@@ -553,6 +553,9 @@ class Config
     CustomOptional<bool> DlssNrPostLutEnabled[kPostLutLayers] { true, true, true, true };
     // The whole stack on/off: off is every layer off, each layer's own setting kept.
     CustomOptional<bool> DlssNrPostLutStackEnabled { true };
+    // The whole stack's strength, adjustments included: a blend from the ungraded picture to the finished grade, in the
+    // pass (DlssNr::PostLutStackStrength). 0..1.
+    CustomOptional<float> DlssNrPostLutStackStrength { 1.0f };
     // Picture adjustments (PR #370, dlssnr/DlssNr_LutCustom.h): one more layer after the files, made from these
     // controls. 0 is neutral for each; all at 0 is no layer at all. Exposure in EV (-3..+3), the rest -1..+1.
     CustomOptional<float> DlssNrPostLutExposure { 0.0f };
@@ -1165,6 +1168,9 @@ class Config
     CustomOptional<float, NoDefault> MenuScale;
     CustomOptional<float, NoDefault> MenuWidth; // Main window size in pixels at Menu Scale 1.0
     CustomOptional<float, NoDefault> MenuHeight;
+    CustomOptional<bool> CompactMenu { false };
+    CustomOptional<std::string, NoDefault> CompactTheme; // folder in OptiScaler\themes; none = built-in Tech
+    CustomOptional<bool> ThemeFullMenu { false };        // the full menu takes the Compact view theme's colours too
     CustomOptional<std::string, NoDefault> MenuPage; // Last page open in the main window, see menu/MenuPages.h
     // One toast per session pointing to the Optical F5Low page, see DlssNr::UpdateF5LowHint
     CustomOptional<bool> F5LowHint { true };

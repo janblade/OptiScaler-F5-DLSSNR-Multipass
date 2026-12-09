@@ -30,6 +30,8 @@ struct Input
     double shownFps = 0.0;               // frames on screen per second; 0 = not measured yet
     const char* blockedReason = nullptr; // why the output cannot run now (it turns itself off); null = nothing
     bool followsGame = false;            // Active follows the game's DLSS FG setting
+    bool xellOnly = false;               // Force XeLL: the output is there for its low latency alone
+    bool gameGenerates = false;          // NvngxFG input: the game's own DLSS FG setting decides, there is no output
     const char* offReason = nullptr; // why generation is off when it is not Dynamic MFG (F5Low on Vulkan); null = DMFG
 };
 
@@ -43,6 +45,13 @@ inline Status Describe(const Input& in)
 {
     const std::string name = in.outputLabel != nullptr ? in.outputLabel : "";
 
+    if (in.xellOnly)
+        return { Tone::Neutral, "XeLL only, no frame generation" };
+    if (in.gameGenerates && in.generating)
+        return { Tone::Good, "Generating " + std::to_string((in.interpolated > 0 ? in.interpolated : 0) + 1) +
+                                 "X (the game's DLSS FG setting)" };
+    if (in.gameGenerates)
+        return { Tone::Neutral, "Not generating (follows the game's DLSS FG setting)" };
     if (in.output == FGOutput::NoFG)
         return { Tone::Neutral, "Frame generation off" };
     if (!in.inputSelected)

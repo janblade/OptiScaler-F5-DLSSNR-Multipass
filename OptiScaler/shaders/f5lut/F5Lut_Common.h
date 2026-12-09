@@ -66,7 +66,8 @@ class F5Lut_Common
         DlssNrLutConstants constants {};
         constants.Width = width;
         constants.Height = height;
-        constants.Strength = _chain.strength; // a single layer's own; a baked stack holds its strengths
+        // the chain's: a single layer's own; a baked stack holds its strengths
+        constants.Strength = _chain.strength * DlssNr::PostLutStackStrength(*Config::Instance());
         constants.DomainMinR = lut.domainMin[0];
         constants.DomainMinG = lut.domainMin[1];
         constants.DomainMinB = lut.domainMin[2];

@@ -217,13 +217,14 @@ static void CreateVulkanObjects(VkDevice device, VkPhysicalDevice pd, VkInstance
         VkDescriptorPoolSize sampler_pool_size = {};
         sampler_pool_size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         // 8 required by ImGui 1.92, plus one per swap chain image for the Optical F5Low debug view's copy
-        // (native/DebugPreviewVk.h, at most 16)
-        sampler_pool_size.descriptorCount = 8 + 16;
+        // (native/DebugPreviewVk.h, at most 16), plus the Compact view's textures (RmlRender::kMaxAllTextures)
+        constexpr uint32_t descriptors = 8 + 16 + 96;
+        sampler_pool_size.descriptorCount = descriptors;
 
         VkDescriptorPoolCreateInfo desc_pool_info = {};
         desc_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         desc_pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-        desc_pool_info.maxSets = 8 + 16;
+        desc_pool_info.maxSets = descriptors;
         desc_pool_info.poolSizeCount = 1;
         desc_pool_info.pPoolSizes = &sampler_pool_size;
 

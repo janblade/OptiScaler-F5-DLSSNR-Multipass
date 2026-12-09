@@ -1,0 +1,48 @@
+<rml>
+<head><title>OptiScaler</title></head>
+<body data-model="panel">
+  <div id="deco-1"></div><div id="deco-2"></div><div id="deco-3"></div><div id="deco-4"></div>
+  <div id="title"><span id="title-text">F5</span><span id="title-mark"></span></div>
+  <div id="fps">
+    <span id="fps-real" class="num">{{real_fps}}</span><span class="unit">real</span>
+    <span id="fps-arrow" data-if="generating"></span>
+    <span id="fps-shown" class="num" data-if="generating">{{shown_fps}}</span><span class="unit" data-if="generating">shown fps</span>
+  </div>
+
+  <div class="group" id="nr">
+    <div class="head"><span class="mark"></span><span class="name">Neural Rendering</span><span class="rule"></span><button class="btn more" data-class-on="more == 1" data-event-click="toggle_more(1)">More</button></div>
+    <div class="row"><button class="check" data-class-on="nr_on" data-attr-tip="nr_tip" data-event-click="toggle_nr"><span class="box"><span class="tick"></span></span><span class="text">Enable Neural Rendering</span></button></div>
+    <div class="status" data-class-ok="nr_tone == 1" data-class-warn="nr_tone == 2" data-class-error="nr_tone == 3">{{nr_status}}</div>
+    <div data-if="nr_on">
+      <div class="row" id="run-at"><span class="label">Run at</span><span class="choices" data-class-off="!run_at_can"><button class="btn choice" data-class-on="run_at == 0" data-attr-tip="run_at_tip" data-event-click="pick_run_at(0)">After SR</button><button class="btn choice" data-class-on="run_at == 1" data-attr-tip="run_at_tip" data-event-click="pick_run_at(1)">Before SR</button><button class="btn choice" data-class-on="run_at == 2" data-attr-tip="run_at_tip" data-event-click="pick_run_at(2)">Finished</button></span></div>
+      <div class="row"><span class="label">{{preset_label}}</span><select class="field" data-value="preset" data-attr-tip="preset_tip"><option data-for="p, i : presets" data-attr-value="i">{{p}}</option></select></div>
+      <div class="row" id="style"><span class="label">{{style_label}}</span><span class="choices"><button class="btn choice" data-class-on="style == 0" data-attr-tip="style_tip" data-event-click="pick_style(0)">Standard</button><button class="btn choice" data-class-on="style == 1" data-attr-tip="style_tip" data-event-click="pick_style(1)">Natural</button><button class="btn choice" data-class-on="style == 2" data-attr-tip="style_tip" data-event-click="pick_style(2)">Cinematic</button></span></div>
+      <div class="row"><span class="label">Intensity</span><input type="range" class="field" min="0" max="2" step="0.01" data-value="intensity" data-attr-tip="intensity_tip"/><span class="value num">{{intensity | format(2)}}</span><button class="reset" tip="Reset" data-event-click="reset(0)"></button></div>
+      <div class="row"><span class="label">{{resolution_label}}</span><input type="range" class="field" min="25" max="200" step="1" data-value="resolution" data-attrif-disabled="resolution_auto" data-attr-tip="resolution_tip"/><span class="value num">{{resolution | format(0)}}%</span><button class="reset" tip="Reset" data-class-off="resolution_auto" data-event-click="reset(1)"></button></div>
+    </div>
+  </div>
+
+  <div class="group" id="lut">
+    <div class="head"><span class="mark"></span><span class="name">F5LUT</span><span class="rule"></span><button class="btn more" data-class-on="more == 4" data-event-click="toggle_more(4)">More</button></div>
+    <div class="row"><button class="check" data-class-on="luts_on" data-attr-tip="lut_tip" data-event-click="toggle_luts"><span class="box"><span class="tick"></span></span><span class="text">LUTs</span></button><input type="range" class="field" min="0" max="1" step="0.01" data-value="lut_strength" data-attrif-disabled="!luts_on" data-attr-tip="lut_strength_tip"/><span class="value num">{{lut_strength | format(2)}}</span><button class="reset" tip="Reset" data-event-click="reset(3)"></button></div>
+    <div id="lut-names"><span class="status" id="lut-name" data-class-warn="lut_tone == 2">{{lut_name}}</span><span class="status" id="lut-rest">{{lut_rest}}</span></div>
+  </div>
+
+  <div class="group" id="fg">
+    <div class="head"><span class="mark"></span><span class="name">Frame generation</span><span class="rule"></span><button class="btn more" data-class-on="more == 2" data-event-click="toggle_more(2)">More</button></div>
+    <div class="row"><button class="check short" data-class-on="fg_on" data-class-off="!fg_can_switch" data-attr-tip="fg_tip" data-event-click="toggle_fg"><span class="box"><span class="tick"></span></span><span class="text">On</span></button><span data-if="multipliers.size > 0" class="label">{{multiplier_label}}</span><span class="choices"><button class="btn choice" tip="Frames shown for each real one." data-for="m : multipliers" data-class-on="m == multiplier" data-event-click="pick_multiplier(m)">{{m}}X</button></span></div>
+    <div class="status" data-class-ok="fg_tone == 1" data-class-warn="fg_tone == 2" data-class-error="fg_tone == 3">{{fg_status}}</div>
+  </div>
+
+  <div class="group" id="limit">
+    <div class="head"><span class="mark"></span><span class="name">FPS limit</span><span class="rule"></span><button class="btn more" data-class-on="more == 3" data-event-click="toggle_more(3)">More</button></div>
+    <div class="row"><input type="range" class="field wide" min="0" data-attr-max="fps_limit_max" step="1" data-value="fps_limit" tip="The most frames shown per second. Counts generated frames too. 0 is off."/><span class="value num">{{fps_limit_text}}</span><button class="reset" tip="Reset" data-event-click="reset(2)"></button></div>
+    <div class="status note" data-if="cap_line != ''">{{cap_line}}</div>
+  </div>
+
+  <div id="bottom"><button class="btn" id="full" data-event-click="command(0)">Full menu</button><span class="space"></span><button class="btn" id="save" tip="Save Settings" data-event-click="command(1)">Save</button><button class="btn" id="close" data-event-click="command(2)">Close</button></div>
+  <div id="notice" class="warn" data-if="notice != ''">{{notice}}</div>
+  <!-- The theme's colours, read by the menu (CompactView::LoadColours) -->
+  <span id="c-bg"></span><span id="c-text"></span><span id="c-dim"></span><span id="c-accent"></span><span id="c-accent-text"></span><span id="c-track"></span><span id="c-line"></span><span id="c-edge"></span><span id="c-ok"></span><span id="c-warn"></span><span id="c-error"></span>
+</body>
+</rml>

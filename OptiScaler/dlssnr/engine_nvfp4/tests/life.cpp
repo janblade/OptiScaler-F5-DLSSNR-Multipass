@@ -8,6 +8,8 @@
 //   run      one picture (--in a DX10 .dds, or synthetic) through one feature for --frames frames: GPU time per
 //            evaluation, the last output (--out raw RGB floats) and its CRC32 (run it in several processes to see that
 //            the output does not change). --kind 0|1|2 tells a plugin NVFP4 / INT8 / FP8 (nr_engine_set_kind).
+//   ab       --only a|b|ab --packb <Model B folder> --setb N: Model A and Model B of an INT8 plugin alone or together,
+//            several rounds, output CRC32 of each (B in dB to --ref), GPU time per feature.
 //   multi    --plugins "dll|pack|kind|set;..." several plugin DLLs (one copy each) alive in one process.
 //   sets     --os <OptiScaler folder> --sets "NVFP4 (RTX 50)=Original;INT8 (RTX 30+)=2xPass" the set folders of a
 //   package through
@@ -60,6 +62,7 @@ Evaluate eval;
 void(__cdecl* release)(void*);
 const char*(__cdecl* error)();
 int(__cdecl* configure)(const wchar_t*, int);
+int(__cdecl* configureB)(const wchar_t*, int);
 void(__cdecl* setReuse)(int);
 void(__cdecl* releaseDevice)(ID3D12Device*);
 const char*(__cdecl* status)();
@@ -83,6 +86,7 @@ bool Load(const wchar_t* path)
     release = (decltype(release)) P("dlssnr_call_release");
     error = (decltype(error)) P("dlssnr_call_error");
     configure = (decltype(configure)) P("nr_engine_configure");
+    configureB = (decltype(configureB)) P("nr_engine_configure_b");
     setReuse = (decltype(setReuse)) P("nr_engine_set_reuse");
     releaseDevice = (decltype(releaseDevice)) P("nr_engine_release_device");
     status = (decltype(status)) P("nr_engine_status");
@@ -99,6 +103,7 @@ bool Load(const wchar_t* path)
 
 static std::string gArena;
 static bool gVerbose = false;
+static std::wstring gRef; // --ref: the picture to compare the output of --mode run with
 static void LogLine(const char* l)
 {
     if (gVerbose)
@@ -1228,8 +1233,10 @@ static int ModeMapped(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int 
     return (!fails && !bad && db > 30.0) ? 0 : 1;
 }
 
-// crop: the same motion in a full texture and in a rectangle of a bigger one (copied out with
-// DlssNr::CopyMotionRegion, the commands the pipeline records): the engine's picture must be bit-identical
+// crop: the same motion in a full texture, in a rectangle of a bigger one, and in a rectangle from 0,0 of a bigger one
+// (the packed motion of Compress screen edges), each copied out with DlssNr::CopyMotionRegion, the commands the
+// pipeline records: the engine's picture must be bit-identical. (The conversion of other formats to RG32F is a shader
+// of the host's own, not run here.)
 static int ModeCrop(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int frames)
 {
     using namespace DlssNr::EngineRouter;
@@ -1242,21 +1249,59 @@ static int ModeCrop(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fr
         rg[0] = ToHalf(3.f * std::sin(x * 0.013f) + 1.5f);
         rg[1] = ToHalf(2.f * std::cos(y * 0.011f) - 0.5f);
     };
-    std::vector<uint8_t> full((size_t) w * h * 4), big((size_t) bw * bh * 4);
+    std::vector<uint8_t> full((size_t) w * h * 4);
     for (UINT y = 0; y < h; ++y)
         for (UINT x = 0; x < w; ++x)
             motionAt(x, y, (uint16_t*) &full[((size_t) y * w + x) * 4]);
+    auto bigAt = [&](UINT ox, UINT oy)
+    {
+        std::vector<uint8_t> big((size_t) bw * bh * 4);
+        for (UINT y = 0; y < bh; ++y)
+            for (UINT x = 0; x < bw; ++x)
+            {
+                uint16_t* rg = (uint16_t*) &big[((size_t) y * bw + x) * 4];
+                if (x >= ox && x < ox + w && y >= oy && y < oy + h)
+                    motionAt(x - ox, y - oy, rg);
+                else
+                {
+                    rg[0] = ToHalf(40.f); // outside the rectangle: a value that would ruin the picture if it leaked in
+                    rg[1] = ToHalf(-40.f);
+                }
+            }
+        return big;
+    };
+    const auto big = bigAt(bx, by), packedBig = bigAt(0, 0);
+    // the packed motion of Compress screen edges is RG32F: the same values, from 0,0 of a bigger texture
+    std::vector<uint8_t> packed32((size_t) bw * bh * 8);
+    for (size_t i = 0; i < (size_t) bw * bh; ++i)
+    {
+        const float xy[2] = { FromHalf(((const uint16_t*) packedBig.data())[i * 2]),
+                              FromHalf(((const uint16_t*) packedBig.data())[i * 2 + 1]) };
+        std::memcpy(&packed32[i * 8], xy, 8);
+    }
+    // a motion rectangle smaller than the picture (2/3 of it, RG32F): packed from 0,0 of a bigger texture, and the same
+    // values in a texture of exactly its size
+    const UINT sw = w * 2 / 3, sh = h * 2 / 3;
+    std::vector<uint8_t> smallExact((size_t) sw * sh * 8), smallBig((size_t) bw * bh * 8, 0);
     for (UINT y = 0; y < bh; ++y)
         for (UINT x = 0; x < bw; ++x)
         {
-            uint16_t* rg = (uint16_t*) &big[((size_t) y * bw + x) * 4];
-            if (x >= bx && x < bx + w && y >= by && y < by + h)
-                motionAt(x - bx, y - by, rg);
-            else
-            {
-                rg[0] = ToHalf(40.f); // outside the rectangle: a value that would ruin the picture if it leaked in
-                rg[1] = ToHalf(-40.f);
-            }
+            uint16_t half[2];
+            motionAt(x, y, half);
+            const float xy[2] = { FromHalf(half[0]), FromHalf(half[1]) };
+            if (x < sw && y < sh)
+                std::memcpy(&smallExact[((size_t) y * sw + x) * 8], xy, 8);
+            const float leak[2] = { x < sw && y < sh ? xy[0] : 40.f, x < sw && y < sh ? xy[1] : -40.f };
+            std::memcpy(&smallBig[((size_t) y * bw + x) * 8], leak, 8);
+        }
+    // another motion over the whole picture: the control, it has to change the picture
+    std::vector<uint8_t> other((size_t) w * h * 4);
+    for (UINT y = 0; y < h; ++y)
+        for (UINT x = 0; x < w; ++x)
+        {
+            uint16_t* rg = (uint16_t*) &other[((size_t) y * w + x) * 4];
+            rg[0] = ToHalf(-4.f * std::cos(y * 0.02f) - 2.f);
+            rg[1] = ToHalf(5.f * std::sin(x * 0.017f) + 3.f);
         }
     Router router;
     SetupRouter(router, set);
@@ -1269,8 +1314,29 @@ static int ModeCrop(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fr
     Upload(g, fullTex.Get(), full, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     auto bigTex = Tex(g, bw, bh, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
     Upload(g, bigTex.Get(), big, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto packedTex = Tex(g, bw, bh, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, packedTex.Get(), packedBig, D3D12_RESOURCE_STATE_COPY_DEST,
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto packed32Tex =
+        Tex(g, bw, bh, DXGI_FORMAT_R32G32_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, packed32Tex.Get(), packed32, D3D12_RESOURCE_STATE_COPY_DEST,
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto otherTex = Tex(g, w, h, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, otherTex.Get(), other, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto smallExactTex =
+        Tex(g, sw, sh, DXGI_FORMAT_R32G32_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, smallExactTex.Get(), smallExact, D3D12_RESOURCE_STATE_COPY_DEST,
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto smallBigTex =
+        Tex(g, bw, bh, DXGI_FORMAT_R32G32_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, smallBigTex.Get(), smallBig, D3D12_RESOURCE_STATE_COPY_DEST,
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto croppedSmall = Tex(g, sw, sh, DXGI_FORMAT_R32G32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     auto cropped = Tex(g, w, h, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    auto cropped32 = Tex(g, w, h, DXGI_FORMAT_R32G32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     {
         // born in UAV state; it lives where the engine reads it
         ComPtr<ID3D12CommandAllocator> a;
@@ -1279,12 +1345,18 @@ static int ModeCrop(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fr
         CHECK(g.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a.Get(), nullptr, IID_PPV_ARGS(&l)));
         Barrier(l.Get(), cropped.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Barrier(l.Get(), cropped32.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Barrier(l.Get(), croppedSmall.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         l->Close();
         ID3D12CommandList* c[] = { l.Get() };
         g.q->ExecuteCommandLists(1, c);
         g.WaitFor(g.Signal());
     }
-    auto run = [&](bool useCrop) -> std::vector<uint8_t>
+    // 0 full, 1 rectangle at bx,by, 2 packed from 0,0, 3 packed RG32F from 0,0, 4 another motion (control), 5 a 2/3
+    // size RG32F rectangle from 0,0 of a bigger texture, 6 the same values in a texture of exactly that size
+    auto run = [&](int source) -> std::vector<uint8_t>
     {
         auto output = Tex(g, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -1305,13 +1377,29 @@ static int ModeCrop(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fr
             CHECK(
                 g.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, fr.a.Get(), nullptr, IID_PPV_ARGS(&fr.l)));
             ID3D12Resource* m = fullTex.Get();
-            if (useCrop)
+            const UINT mw = source >= 5 ? sw : w, mh = source >= 5 ? sh : h;
+            if (source == 4)
+                m = otherTex.Get();
+            else if (source == 6)
+                m = smallExactTex.Get();
+            else if (source == 5)
             {
-                DlssNr::CopyMotionRegion(fr.l.Get(), bigTex.Get(), cropped.Get(), bx, by, w, h);
+                DlssNr::CopyMotionRegion(fr.l.Get(), smallBigTex.Get(), croppedSmall.Get(), 0, 0, sw, sh);
+                m = croppedSmall.Get();
+            }
+            else if (source == 3)
+            {
+                DlssNr::CopyMotionRegion(fr.l.Get(), packed32Tex.Get(), cropped32.Get(), 0, 0, w, h);
+                m = cropped32.Get();
+            }
+            else if (source != 0)
+            {
+                DlssNr::CopyMotionRegion(fr.l.Get(), source == 1 ? bigTex.Get() : packedTex.Get(), cropped.Get(),
+                                         source == 1 ? bx : 0, source == 1 ? by : 0, w, h);
                 m = cropped.Get();
             }
             router.SetHints({ 2, f, false });
-            router.Evaluate(fr.l.Get(), feat, nullptr, colour.Get(), nullptr, m, output.Get(), w, h, w, h, w, h, 0, 0,
+            router.Evaluate(fr.l.Get(), feat, nullptr, colour.Get(), nullptr, m, output.Get(), w, h, w, h, mw, mh, 0, 0,
                             0, 0, 0, f == 1 ? 1 : 0, 1.f, 0, 1.f, 0.f, -1.f, 1, 1.f, 1.f);
             fr.l->Close();
             ID3D12CommandList* c[] = { fr.l.Get() };
@@ -1328,16 +1416,27 @@ static int ModeCrop(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fr
             Eng::releaseDevice(owned.device);
         return out;
     };
-    const auto a = run(false), b = run(true), c2 = run(false);
+    const auto a = run(0), b = run(1), p = run(2), p32 = run(3), ctl = run(4), sm = run(5), smExact = run(6),
+               c2 = run(0);
     const UINT64 bad = g.Errors(true);
     const bool deterministic = !a.empty() && Fnv(a) == Fnv(c2);
-    const bool same = !a.empty() && Fnv(a) == Fnv(b);
-    printf("full texture %016llx | crop of %ux%u at %u,%u %016llx | full again %016llx\n", (unsigned long long) Fnv(a),
-           bw, bh, bx, by, (unsigned long long) Fnv(b), (unsigned long long) Fnv(c2));
-    printf("RESULT crop: crop %s the full texture; full runs are %s; debug-layer errors %llu => %s\n",
-           same ? "equals" : "DIFFERS from", deterministic ? "repeatable" : "NOT repeatable", bad,
-           (same && deterministic && !bad) ? "PASS" : "FAIL");
-    return (same && deterministic && !bad) ? 0 : 1;
+    const bool same = !a.empty() && Fnv(a) == Fnv(b) && Fnv(a) == Fnv(p) && Fnv(a) == Fnv(p32);
+    // the control: a different motion must give a different picture, or this test could not tell a copy from nothing
+    const bool controlDiffers = !ctl.empty() && Fnv(ctl) != Fnv(a);
+    // a motion smaller than the picture: the rectangle of a bigger texture gives what a texture of its own size gives
+    const bool smallSame = !sm.empty() && Fnv(sm) == Fnv(smExact);
+    printf("full texture %016llx | crop of %ux%u at %u,%u %016llx | packed from 0,0 %016llx | packed RG32F %016llx | "
+           "another motion %016llx | 2/3 rectangle %016llx vs exact size %016llx | full again %016llx\n",
+           (unsigned long long) Fnv(a), bw, bh, bx, by, (unsigned long long) Fnv(b), (unsigned long long) Fnv(p),
+           (unsigned long long) Fnv(p32), (unsigned long long) Fnv(ctl), (unsigned long long) Fnv(sm),
+           (unsigned long long) Fnv(smExact), (unsigned long long) Fnv(c2));
+    printf("RESULT crop: crop and packed %s the full texture; another motion %s; 2/3 rectangle %s the exact-size one; "
+           "full runs "
+           "are %s; debug-layer errors %llu => %s\n",
+           same ? "equal" : "DIFFER from", controlDiffers ? "differs" : "does NOT differ",
+           smallSame ? "equals" : "DIFFERS from", deterministic ? "repeatable" : "NOT repeatable", bad,
+           (same && smallSame && deterministic && controlDiffers && !bad) ? "PASS" : "FAIL");
+    return (same && smallSame && deterministic && controlDiffers && !bad) ? 0 : 1;
 }
 
 // fail: a real engine evaluation refused (the evaluation's size differs from the feature's): that frame is reported as
@@ -1586,6 +1685,33 @@ static int ModeRun(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fra
         fwrite(outRgb.data(), 4, outRgb.size(), f);
         fclose(f);
     }
+    if (!gRef.empty())
+    {
+        std::vector<float> ref(outRgb.size());
+        FILE* f = nullptr;
+        _wfopen_s(&f, gRef.c_str(), L"rb");
+        const bool whole = f && fread(ref.data(), 4, ref.size(), f) == ref.size();
+        if (f)
+            fclose(f);
+        double sum = 0, worst = 0;
+        size_t notNumbers = 0;
+        for (size_t i = 0; i < ref.size(); ++i)
+        {
+            if (!std::isfinite(outRgb[i]))
+            {
+                ++notNumbers;
+                continue;
+            }
+            const double d = std::clamp(outRgb[i], 0.f, 1.f) - std::clamp(ref[i], 0.f, 1.f);
+            sum += d * d;
+            worst = std::max(worst, std::abs(d));
+        }
+        if (whole)
+            printf("PICTURE: %.1f dB to the reference, largest difference %.4f, bad values %zu\n",
+                   -10 * std::log10(std::max(sum / (double) ref.size(), 1e-12)), worst, notNumbers);
+        else
+            printf("PICTURE: the reference file could not be read\n");
+    }
     // times
     uint64_t* ts = nullptr;
     t.readback->Map(0, nullptr, (void**) &ts);
@@ -1612,6 +1738,209 @@ static int ModeRun(Gpu& g, const wchar_t* pack, int set, UINT w, UINT h, int fra
            "debug-layer errors %llu\n",
            w, h, set, frames, med, sorted.front(), crc, bad);
     return bad ? 1 : 0;
+}
+
+// ---- ab: Model A and Model B (the INT8 engine's two networks) alone and together
+// --only a|b|ab picks the features; --pack/--set are Model A's, --packb/--setb Model B's folder and weights number.
+// Each round creates the chosen features on one device, runs --frames evaluations of each (A then B inside one frame
+// loop, one command list each), reads the last outputs back (CRC32 of each, B against --ref in dB), releases both
+// behind a fence and releases the device. The CRC32 of every round must be the same.
+static int(__cdecl* gConfigureB)(const wchar_t*, int) = nullptr;
+
+struct AbFeature
+{
+    const char* name;
+    void* feat = nullptr;
+    ComPtr<ID3D12Resource> output;
+    Timer timer;
+    std::vector<double> ms;
+};
+
+static void ReadBackRaw(Gpu& g, ID3D12Resource* output, UINT w, UINT h, std::vector<float>& rgb, uint32_t& crc)
+{
+    D3D12_RESOURCE_DESC d = output->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp;
+    UINT rows;
+    UINT64 rowBytes, total;
+    g.dev->GetCopyableFootprints(&d, 0, 1, 0, &fp, &rows, &rowBytes, &total);
+    auto rb = Buf(g, total, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    ComPtr<ID3D12CommandAllocator> a;
+    ComPtr<ID3D12GraphicsCommandList> l;
+    CHECK(g.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)));
+    CHECK(g.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a.Get(), nullptr, IID_PPV_ARGS(&l)));
+    Barrier(l.Get(), output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION dst {}, src {};
+    dst.pResource = rb.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint = fp;
+    src.pResource = output;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    l->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    Barrier(l.Get(), output, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    l->Close();
+    ID3D12CommandList* c[] = { l.Get() };
+    g.q->ExecuteCommandLists(1, c);
+    g.WaitFor(g.Signal());
+    uint8_t* p = nullptr;
+    rb->Map(0, nullptr, (void**) &p);
+    crc = 0xFFFFFFFFu;
+    rgb.assign((size_t) w * h * 3, 0.f);
+    for (UINT y = 0; y < h; ++y)
+    {
+        crc = Crc32(p + (size_t) fp.Footprint.RowPitch * y, (size_t) w * 8, crc);
+        for (UINT x = 0; x < w; ++x)
+            Unpack(p + (size_t) fp.Footprint.RowPitch * y, x, DXGI_FORMAT_R16G16B16A16_FLOAT,
+                   &rgb[((size_t) y * w + x) * 3]);
+    }
+    rb->Unmap(0, nullptr);
+    crc ^= 0xFFFFFFFFu;
+}
+
+static double DbTo(const std::vector<float>& a, const std::vector<float>& ref)
+{
+    double sum = 0;
+    for (size_t i = 0; i < ref.size() && i < a.size(); ++i)
+    {
+        const double d = std::clamp(a[i], 0.f, 1.f) - std::clamp(ref[i], 0.f, 1.f);
+        sum += d * d;
+    }
+    return -10 * std::log10(std::max(sum / (double) ref.size(), 1e-12));
+}
+
+static int ModeAb(Gpu& g, const wchar_t* pack, int set, const std::wstring& packB, int setB, UINT w, UINT h, int rounds,
+                  int frames, const std::wstring& dds, const std::wstring& only, const std::wstring& outFile)
+{
+    const bool wantA = only.find(L'a') != std::wstring::npos, wantB = only.find(L'b') != std::wstring::npos;
+    if (!wantA && !wantB)
+    {
+        printf("--only a, b or ab\n");
+        return 1;
+    }
+    std::vector<float> pic;
+    LoadPicture(dds, w, h, pic);
+    auto colour =
+        Tex(g, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, colour.Get(), Pack(pic, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT), D3D12_RESOURCE_STATE_COPY_DEST,
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    auto motion = Tex(g, w, h, DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+    Upload(g, motion.Get(), std::vector<uint8_t>((size_t) w * h * 4, 0), D3D12_RESOURCE_STATE_COPY_DEST,
+           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    std::vector<float> ref;
+    if (!gRef.empty())
+    {
+        ref.resize((size_t) w * h * 3);
+        FILE* f = nullptr;
+        _wfopen_s(&f, gRef.c_str(), L"rb");
+        if (!f || fread(ref.data(), 4, ref.size(), f) != ref.size())
+            ref.clear();
+        if (f)
+            fclose(f);
+    }
+    std::vector<uint32_t> firstCrc(2, 0);
+    bool stable = true;
+    for (int round = 1; round <= rounds; ++round)
+    {
+        AbFeature feats[2] = { { "Model A" }, { "Model B" } };
+        for (int which = 0; which < 2; ++which)
+        {
+            if (which == 0 ? !wantA : !wantB)
+                continue;
+            AbFeature& f = feats[which];
+            // the router tells the pack folder (the kernels) for either model, Model B's folder on top
+            const bool ok = Eng::configure(pack, set) != 0 &&
+                            (which == 0 || (gConfigureB && gConfigureB(packB.c_str(), setB) != 0));
+            if (!ok)
+            {
+                printf("%s configure failed: %s\n", f.name, Eng::error());
+                return 1;
+            }
+            f.output = Tex(g, w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            f.feat = Eng::create(nullptr, nullptr, g.dev.Get(), nullptr, nullptr, w, h, which == 0 ? 1 : 2, 1.f, 0, 1.f,
+                                 0.f, -1.f, 1, 1);
+            if (!f.feat)
+            {
+                printf("%s create failed: %s\n", f.name, Eng::error());
+                return 1;
+            }
+            f.timer.Init(g, (UINT) frames);
+        }
+        std::vector<ComPtr<ID3D12CommandAllocator>> keep;
+        for (int fr = 1; fr <= frames; ++fr)
+            for (AbFeature& f : feats)
+            {
+                if (!f.feat)
+                    continue;
+                ComPtr<ID3D12CommandAllocator> a;
+                ComPtr<ID3D12GraphicsCommandList> l;
+                CHECK(g.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)));
+                CHECK(g.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, a.Get(), nullptr, IID_PPV_ARGS(&l)));
+                l->EndQuery(f.timer.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT) (fr - 1) * 2);
+                Eng::setReuse(0);
+                if (!Eng::eval(l.Get(), f.feat, nullptr, colour.Get(), nullptr, motion.Get(), f.output.Get(), w, h, w,
+                               h, w, h, 0, 0, 0, 0, 0, fr == 1 ? 1 : 0, 1.f, 0, 1.f, 0.f, -1.f, 1, 1.f, 1.f))
+                {
+                    printf("%s frame %d failed: %s\n", f.name, fr, Eng::error());
+                    return 1;
+                }
+                l->EndQuery(f.timer.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, (UINT) (fr - 1) * 2 + 1);
+                if (fr == frames)
+                    l->ResolveQueryData(f.timer.heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, f.timer.count,
+                                        f.timer.readback.Get(), 0);
+                l->Close();
+                ID3D12CommandList* c[] = { l.Get() };
+                g.q->ExecuteCommandLists(1, c);
+                g.WaitFor(g.Signal());
+                keep.push_back(a);
+            }
+        UINT64 freq = 0;
+        g.q->GetTimestampFrequency(&freq);
+        for (int which = 0; which < 2; ++which)
+        {
+            AbFeature& f = feats[which];
+            if (!f.feat)
+                continue;
+            uint64_t* ts = nullptr;
+            f.timer.readback->Map(0, nullptr, (void**) &ts);
+            for (int fr = 0; fr < frames; ++fr)
+                f.ms.push_back((double) (ts[fr * 2 + 1] - ts[fr * 2]) * 1000.0 / (double) freq);
+            f.timer.readback->Unmap(0, nullptr);
+            std::vector<double> sorted(f.ms.begin() + std::min(3, frames - 1), f.ms.end());
+            std::sort(sorted.begin(), sorted.end());
+            std::vector<float> rgb;
+            uint32_t crc = 0;
+            ReadBackRaw(g, f.output.Get(), w, h, rgb, crc);
+            if (round == 1)
+                firstCrc[which] = crc;
+            else if (crc != firstCrc[which])
+                stable = false;
+            char db[64] = "";
+            if (which == 1 && !ref.empty())
+                snprintf(db, sizeof db, ", %.1f dB to the reference", DbTo(rgb, ref));
+            printf("round %d %s: median GPU ms (frames 4..) %.3f, output crc32 %08X%s\n", round, f.name,
+                   sorted[sorted.size() / 2], crc, db);
+            if (!outFile.empty() && round == 1)
+            {
+                FILE* o = nullptr;
+                _wfopen_s(&o, (outFile + (which == 0 ? L".a.rgbf" : L".b.rgbf")).c_str(), L"wb");
+                if (o)
+                {
+                    fwrite(rgb.data(), 4, rgb.size(), o);
+                    fclose(o);
+                }
+            }
+        }
+        // both released behind the fence the caller waited on, then the device's objects
+        for (AbFeature& f : feats)
+            if (f.feat)
+                Eng::release(f.feat);
+        Eng::releaseDevice(g.dev.Get());
+    }
+    const UINT64 bad = g.Errors(true);
+    printf("RESULT ab (%ls): %dx%d rounds %d frames %d; output crc32 stable over rounds: %s; D3D12 debug-layer errors "
+           "%llu\n",
+           only.c_str(), (int) w, (int) h, rounds, frames, stable ? "yes" : "NO", bad);
+    return (bad || !stable) ? 1 : 0;
 }
 
 // Several plugin DLLs in one process, each with its own copy and kind: features of all of them alive at the same time,
@@ -1803,9 +2132,9 @@ static bool PrepareSet(const std::filesystem::path& os, const std::string& name,
         say("refused");
         return false;
     }
-    st.gpuRefusal = GpuRefusal(gpuName, m.kind, 0x10DE);
+    st.gpuRefusal = GpuRefusal(gpuName, m.kind, 0x10DE, HasRtx20Code(m));
     st.filesFrom = m.filesFrom;
-    st.hostVersion = m.hostVersion;
+    st.filesVersion = m.filesVersion;
     out.number = WeightsNumber(m, weights);
     out.kind = (int) m.kind;
     const auto probe = ProbeFilesFrom(os, m, out.number);
@@ -1906,7 +2235,8 @@ int wmain(int argc, wchar_t** argv)
 {
     std::wstring engine, pack, mode = L"life";
     int set = 0, rounds = 10, frames = 16, reuse = 2, kind = 0;
-    std::wstring dds, outFile, csv, plugins, osFolder, sets;
+    std::wstring dds, outFile, csv, plugins, osFolder, sets, packB, only = L"ab";
+    int setB = 0;
     UINT w = 2560, h = 1440;
     bool debug = true;
     for (int i = 1; i < argc; ++i)
@@ -1935,6 +2265,8 @@ int wmain(int argc, wchar_t** argv)
             dds = nx();
         else if (a == L"--out")
             outFile = nx();
+        else if (a == L"--ref")
+            gRef = nx();
         else if (a == L"--csv")
             csv = nx();
         else if (a == L"--plugins")
@@ -1943,6 +2275,12 @@ int wmain(int argc, wchar_t** argv)
             osFolder = nx();
         else if (a == L"--sets")
             sets = nx();
+        else if (a == L"--packb")
+            packB = nx();
+        else if (a == L"--setb")
+            setB = _wtoi(nx().c_str());
+        else if (a == L"--only")
+            only = nx();
         else if (a == L"--nodebug")
             debug = false;
         else if (a == L"--verbose")
@@ -1996,7 +2334,9 @@ int wmain(int argc, wchar_t** argv)
         fprintf(stderr, "this plugin has no nr_engine_set_kind\n");
         return 3;
     }
+    gConfigureB = Eng::configureB;
     int rc = mode == L"ctx"       ? ModeCtx(g)
+             : mode == L"ab"      ? ModeAb(g, pack.c_str(), set, packB, setB, w, h, rounds, frames, dds, only, outFile)
              : mode == L"run"     ? ModeRun(g, pack.c_str(), set, w, h, frames, dds, outFile, csv)
              : mode == L"formats" ? ModeFormats(g, pack.c_str(), set, w, h, frames)
              : mode == L"router"  ? ModeRouter(g, pack.c_str(), set, w, h, rounds, frames)

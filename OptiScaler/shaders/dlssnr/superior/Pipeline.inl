@@ -562,7 +562,7 @@ Constants Shaping(const Config& cfg, unsigned first, unsigned completed,
     c.ResidualBlend = .015f;
     c.ResidualScale = 3.0f;
     c.ResidualConfidenceSensitivity = 1.0f;
-    const auto gains = DlssNr::SuperiorScaling::BlockGains(cfg, first, completed, scales, g_nr.superiorMainOnlyGains);
+    const auto gains = DlssNr::SuperiorScaling::BlockGains(cfg, first, completed, scales, SuperiorGainRuntime(cfg));
     Fields::SetBandGains(c, gains.high, gains.low);
     Fields::SetInterPassLowField(c, true);
     c.DirectResolveFlags = DlssNr::SuperiorScaling::ShaderFlag;

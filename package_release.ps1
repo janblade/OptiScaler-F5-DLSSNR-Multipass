@@ -279,6 +279,9 @@ foreach ($d in @("Licenses", "OptiScaler")) {
     Copy-Item -LiteralPath $source -Destination "$stage\$d" -Recurse -Force
 }
 
+# The Compact view's themes. A player's own theme folders are not in the package, so an update leaves them alone.
+Copy-Item -LiteralPath "$root\themes" -Destination "$stage\OptiScaler\themes" -Recurse -Force
+
 Copy-Item $forwarder "$stage\nvngx.dll_dlssnr.dll" -Force
 Copy-Item -LiteralPath "$root\docs" -Destination "$stage\docs" -Recurse -Force
 New-Item -ItemType Directory -Path "$stage\redist\streamline" -Force | Out-Null

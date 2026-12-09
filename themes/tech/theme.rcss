@@ -1,0 +1,70 @@
+/* Tech: cut corners, block gauges, fixed-width numbers. */
+
+/* 1. Colours */
+body {
+    --bg: #0b0e10;
+    --text: #dfe6e8;
+    --dim: #8b979c;
+    --accent: #ffe300;
+    --accent-text: #0b0e10;
+    --track: #1a2023;
+    --line: #2c3438;
+    --edge: #3b4347;
+    --ok: #66e680;
+    --warn: #ffb347;
+    --error: #ff6b5e;
+}
+
+/* 2. Shapes */
+body { decorator: brackets(tl-br 14dp 36dp var(--accent) 2dp), frame(cut 14dp 0 14dp 0 var(--bg) var(--edge) 1dp); }
+
+#title { border-bottom: 1dp var(--line); padding-bottom: 4dp; }
+#title-text { margin-left: 8dp; font-family: mono; text-transform: uppercase; letter-spacing: 2dp; color: var(--accent); font-effect: shadow(0.6dp 0 var(--accent)); }
+#title-mark { width: 44dp; height: 10dp; decorator: stripes(3dp 5dp 5dp var(--accent)); }
+.unit { font-family: mono; text-transform: uppercase; }
+#fps-real { font-effect: shadow(0.8dp 0 var(--text)); }
+#fps-shown { color: var(--accent); font-effect: shadow(0.8dp 0 var(--accent)); }
+
+.head .mark { width: 4dp; height: 12dp; margin-right: 7dp; background-color: var(--accent); }
+.head .name { font-family: mono; font-size: 12.5dp; text-transform: uppercase; letter-spacing: 0.8dp; font-effect: shadow(0.6dp 0 var(--text)); }
+.head .rule { background-color: var(--line); }
+
+.btn { text-transform: uppercase; color: var(--accent); decorator: frame(cut 6dp 0 6dp 0 var(--track) var(--edge) 1dp); }
+.btn:hover, .btn:focus-visible { decorator: frame(cut 6dp 0 6dp 0 var(--line) var(--accent) 1dp); }
+.btn.on { color: var(--accent-text); font-effect: shadow(0.6dp 0 var(--accent-text)); decorator: frame(cut 6dp 0 6dp 0 var(--accent) var(--accent) 1dp); }
+
+.check .box { decorator: frame(cut 0 0 0 0 var(--bg) var(--dim) 1dp); }
+.check.on .box, .check:hover .box, .check:focus-visible .box { decorator: frame(cut 0 0 0 0 var(--bg) var(--accent) 1dp); }
+.check .tick { background-color: var(--accent); }
+
+input.range slidertrack { decorator: segments(6.5dp 2dp var(--track)); margin: 5dp 0; height: 12dp; }
+input.range sliderprogress { decorator: segments(6.5dp 2dp var(--accent)); height: 12dp; }
+input.range sliderbar { width: 2dp; height: 18dp; margin-top: 2dp; background-color: var(--text); }
+input.range:hover sliderbar, input.range:focus-visible sliderbar { background-color: var(--accent); }
+
+select { decorator: frame(cut 5dp 0 5dp 0 var(--track) var(--line) 1dp); }
+select:hover, select:focus-visible { decorator: frame(cut 5dp 0 5dp 0 var(--track) var(--accent) 1dp); }
+select selectarrow { width: 12dp; height: 12dp; margin: 5dp 8dp 5dp 0; decorator: svg("/builtin/arrow.svg"); image-color: var(--accent); }
+select selectbox { decorator: frame(cut 0 0 5dp 0 var(--track) var(--accent) 1dp); }
+select selectbox option:hover, select selectbox option:checked { color: var(--accent); background-color: var(--line); }
+
+#bottom { border-top: 1dp var(--line); padding-top: 9dp; }
+
+/* 3. The full menu: the same shapes in the wide window. `body.full` is the window, `.pane` the page list, the page and
+   the bottom bar, `.nav-row` a page in the list (with .on for the picked one, .hover, .active, .indent). The cards'
+   headers are `.head`, as above. */
+body.full { decorator: brackets(tl-br 14dp 36dp var(--accent) 2dp), frame(cut 14dp 0 14dp 0 var(--bg) var(--edge) 1dp); }
+body.full #title { border-bottom: 1dp var(--line); margin: 8dp 18dp 0 18dp; padding-bottom: 4dp; height: 28dp; }
+body.full #title-text { margin-left: 4dp; font-family: mono; font-size: 14dp; text-transform: uppercase; letter-spacing: 2dp; color: var(--accent); font-effect: shadow(0.6dp 0 var(--accent)); }
+body.full #title-info { font-family: mono; text-transform: none; letter-spacing: 0; font-size: 11dp; }
+body.full #title-mark { width: 44dp; height: 10dp; decorator: stripes(3dp 5dp 5dp var(--accent)); }
+body.full #full-content { left: 18dp; right: 18dp; top: 46dp; bottom: 18dp; }
+body.full .pane { decorator: frame(cut 6dp 0 6dp 0 #00000000 var(--line) 1dp); }
+body.full #full-notice { decorator: none; }
+
+.nav-row { font-family: mono; font-size: 11.5dp; text-transform: uppercase; letter-spacing: 0.3dp; color: var(--dim); }
+.nav-row.hover { color: var(--text); background-color: var(--line); }
+.nav-row.on { color: var(--accent); background-color: var(--track); border-left: 3dp var(--accent); }
+.nav-row.on.hover { background-color: var(--line); }
+.nav-row.active { color: var(--accent-text); background-color: var(--accent); }
+.head.hover .name { color: var(--accent); }

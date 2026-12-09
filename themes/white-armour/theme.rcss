@@ -1,0 +1,74 @@
+/* White Armour: white plates, blue header, red for what is on, yellow trim. */
+
+/* 1. Colours */
+body {
+    --bg: #e9ecee;
+    --text: #1d2733;
+    --dim: #4f5c68;
+    --accent: #1f4fa8;
+    --accent-text: #ffffff;
+    --track: #d3d9dd;
+    --line: #a9b3ba;
+    --edge: #8793a0;
+    --ok: #0c6b35;
+    --warn: #8a4b00;
+    --error: #b3141f;
+    /* this theme's own */
+    --plate: #ffffff;
+    --on: #cf2430;
+    --trim: #f5b90f;
+}
+
+/* 2. Shapes */
+body { decorator: frame(cut 18dp 18dp 10dp 10dp var(--bg) var(--edge) 1.5dp); }
+
+/* The header reaches the panel's edges: it takes back the body's padding */
+#title { box-sizing: border-box; height: 34dp; margin: -10dp -12dp 16dp -12dp; padding: 0 18dp; border-bottom-width: 0; decorator: frame(cut 18dp 18dp 0 0 var(--accent) var(--accent) 1dp); }
+#title-text { margin-left: 0; letter-spacing: 1dp; color: var(--accent-text); font-effect: shadow(0.6dp 0 var(--accent-text)); }
+#title-mark { width: 44dp; height: 10dp; decorator: stripes(4dp 6dp 5dp var(--trim)); }
+#side-close { image-color: var(--accent-text); }
+#side-close:hover, #side-close:focus-visible { image-color: var(--trim); }
+#deco-1 { left: 134dp; width: 92dp; height: 46dp; decorator: svg("/theme/images/crest.svg"); }
+#fps-shown { color: var(--on); font-effect: shadow(0.8dp 0 var(--on)); }
+
+/* One wide slanted bar behind the name, one narrow bar after it */
+.head .mark { display: none; }
+.head .name { height: 20dp; line-height: 20dp; padding: 0 16dp 0 14dp; color: var(--accent-text); font-size: 12dp; font-effect: shadow(0.6dp 0 var(--accent-text)); decorator: stripes(400dp 0 9dp var(--accent)); }
+.head .rule { height: 20dp; margin: 0 10dp 0 -4dp; background-color: transparent; decorator: stripes(5dp 4000dp 9dp var(--trim)); }
+
+.btn { color: var(--text); font-effect: shadow(0.5dp 0 var(--text)); decorator: frame(cut 5dp 0 5dp 0 var(--plate) var(--edge) 1dp); }
+.btn:hover, .btn:focus-visible { decorator: frame(cut 5dp 0 5dp 0 var(--plate) var(--accent) 2dp); }
+.btn.on { color: var(--accent-text); decorator: frame(cut 5dp 0 5dp 0 var(--on) var(--on) 1dp); }
+.btn.on:hover, .btn.on:focus-visible { decorator: frame(cut 5dp 0 5dp 0 var(--on) var(--text) 2dp); }
+
+.check .box { decorator: frame(cut 0 0 0 0 var(--plate) var(--edge) 1dp); }
+.check.on .box { decorator: frame(cut 0 0 0 0 var(--plate) var(--accent) 1dp); }
+.check:hover .box, .check:focus-visible .box { decorator: frame(cut 0 0 0 0 var(--plate) var(--accent) 2dp); }
+
+input.range slidertrack { margin: 6dp 0; height: 10dp; decorator: frame(cut 0 0 0 0 var(--track) var(--line) 1dp); }
+input.range sliderprogress { height: 10dp; decorator: none; background-color: var(--accent); }
+input.range sliderbar { width: 12dp; height: 18dp; margin-top: 2dp; background-color: transparent; decorator: frame(cut 0 0 6dp 6dp var(--on) var(--on) 1dp); }
+input.range:hover sliderbar, input.range:focus-visible sliderbar { background-color: transparent; decorator: frame(cut 0 0 6dp 6dp var(--on) var(--text) 2dp); }
+
+select { decorator: frame(cut 5dp 0 5dp 0 var(--plate) var(--edge) 1dp); }
+select:hover, select:focus-visible { decorator: frame(cut 5dp 0 5dp 0 var(--plate) var(--accent) 2dp); }
+select selectbox { decorator: frame(cut 0 0 5dp 0 var(--plate) var(--accent) 1dp); }
+select selectbox option:hover, select selectbox option:checked { color: var(--accent); background-color: var(--track); }
+
+#bottom { border-top: 1.5dp var(--edge); }
+
+/* 3. The full menu: the blue header runs across the window with the crest in it; the lists are white plates */
+body.full { decorator: frame(cut 18dp 18dp 10dp 10dp var(--bg) var(--edge) 1.5dp); }
+body.full #title { box-sizing: border-box; height: 38dp; margin: 0; padding: 0 22dp 0 24dp; border-bottom-width: 0; decorator: frame(cut 18dp 18dp 0 0 var(--accent) var(--accent) 1dp); }
+body.full #title-text { margin: 0; font-size: 15dp; letter-spacing: 1dp; color: var(--accent-text); font-effect: shadow(0.6dp 0 var(--accent-text)); }
+body.full #title-info { flex: 1 1 0; max-width: 24%; margin-right: 0; color: #c9d7f2; }
+body.full #title-mark { margin-left: auto; width: 44dp; height: 10dp; decorator: stripes(4dp 6dp 5dp var(--trim)); }
+body.full #deco-1 { left: 0; right: 0; margin: 0 auto; top: 0; width: 92dp; height: 46dp; z-index: 2; decorator: svg("/theme/images/crest.svg"); }
+body.full #full-content { left: 16dp; right: 16dp; top: 52dp; bottom: 16dp; }
+body.full .pane { decorator: frame(cut 7dp 0 7dp 0 var(--plate) var(--edge) 1dp); }
+body.full #full-foot { decorator: frame(cut 0 0 0 0 var(--bg) var(--edge) 1dp); }
+.nav-row { font-family: ui; font-size: 12dp; text-transform: none; letter-spacing: 0; color: var(--text); }
+.nav-row.hover { background-color: var(--track); }
+.nav-row.on { color: var(--accent-text); background-color: var(--accent); border-left: 3dp var(--trim); }
+.nav-row.on.hover { background-color: var(--accent); }
+.nav-row.active { color: var(--accent-text); background-color: var(--on); }

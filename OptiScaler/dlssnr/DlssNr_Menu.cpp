@@ -30,6 +30,8 @@
 #include <menu/menu_common.h>
 #include <menu/MenuPages.h>
 #include <menu/MenuCard.h>
+#include <menu/rml/CompactView.h>
+#include <menu/rml/ThemedWidgets.h>
 #include <resource_tracking/GenericDepth_Dx12.h>
 #include <resource_tracking/GenericDepth_Dx11.h>
 #include <native/NativeDriverDx12.h>
@@ -99,7 +101,7 @@ static void HelpMarker(const char* tip);
 
 // The one amber for every warning and "paused / stood down" line on the Neural Rendering pages (the words carry the
 // meaning; the colour only draws the eye).
-static const ImVec4 kWarnAmber(0.9f, 0.6f, 0.25f, 1.0f);
+static ImVec4 WarnAmber() { return MenuStyle::Warn(ImVec4(0.9f, 0.6f, 0.25f, 1.0f)); }
 
 // The status lines' elapsed time, steadied (DlssNr_SteadyValue.h): redrawn every frame it changed its digits every
 // frame, which frame generation blends into an overlapping, unreadable number. One for both status lines (one is up).
@@ -204,14 +206,14 @@ static void RenderTrimEvSlider(CustomOptional<float>& trim, float neutral, size_
 
     ImGui::BeginDisabled(anchorCount > 0);
     const std::string sliderLabel = std::string("Model input brightness##") + idSuffix;
-    if (ImGui::SliderFloat(sliderLabel.c_str(), &ev, minEv, maxEv, "%+.1f EV"))
+    if (Ui::SliderFloat(sliderLabel.c_str(), &ev, minEv, maxEv, "%+.1f EV"))
         trim = EvToTrim(ev, neutral);
 
     ImGui::SameLine();
 
     // Deliberately always present rather than greyed at 0 EV: the safe value is one click away.
     const std::string resetLabel = std::string("Reset##") + idSuffix;
-    if (ImGui::SmallButton(resetLabel.c_str()))
+    if (Ui::SmallButton(resetLabel.c_str()))
     {
         if (detectedDefault.has_value())
             trim = std::nullopt;
@@ -249,11 +251,11 @@ static void RenderBrightnessPoints(CustomOptional<std::string>& table, float neu
             ImGui::Text("Scene brightness %.4g: %+.1f EV", points[i].key, DlssNrExposureCalibrate::Tidy(TrimToEv(points[i].trim, neutral)));
             ImGui::SameLine();
 
-            if (ImGui::SmallButton((std::string("Delete##") + idSuffix + std::to_string(i)).c_str()))
+            if (Ui::SmallButton((std::string("Delete##") + idSuffix + std::to_string(i)).c_str()))
                 remove = i;
         }
 
-        if (ImGui::SmallButton((std::string("Clear all points##") + idSuffix).c_str()))
+        if (Ui::SmallButton((std::string("Clear all points##") + idSuffix).c_str()))
             table = std::string();
         else if (remove < points.size())
         {
@@ -319,7 +321,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
 
         ImGui::ProgressBar(cal.progress, ImVec2(-FLT_MIN, 0.0f), text);
 
-        if (ImGui::SmallButton("Cancel##tune"))
+        if (Ui::SmallButton("Cancel##tune"))
             DlssNr::CancelExposureCalibration();
     }
     else if (cal.finished && mine)
@@ -328,7 +330,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
         // right edge, and without it the result could not be dismissed, so Tune could not be run again.
         const auto warning = [](const char* text)
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+            ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
             ImGui::TextWrapped("%s", text);
             ImGui::PopStyleColor();
         };
@@ -351,13 +353,13 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
         }
         else if (cal.changed)
         {
-            ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "Best here: %+.1f EV (now %+.1f EV)",
+            ImGui::TextColored(MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)), "Best here: %+.1f EV (now %+.1f EV)",
                                cal.resultEv, cal.currentEv);
             ImGui::SameLine();
 
             if (havePoints)
             {
-                if (ImGui::SmallButton("Save as point##tune"))
+                if (Ui::SmallButton("Save as point##tune"))
                 {
                     savePoint(cal.resultEv);
                     if (pointNote.empty())
@@ -366,7 +368,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
             }
             else
             {
-                if (ImGui::SmallButton("Apply##tune"))
+                if (Ui::SmallButton("Apply##tune"))
                 {
                     trim = EvToTrim(cal.resultEv, neutral);
                     DlssNr::DismissExposureCalibration();
@@ -374,7 +376,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
 
                 ImGui::SameLine();
 
-                if (ImGui::SmallButton("Save as point##tune"))
+                if (Ui::SmallButton("Save as point##tune"))
                 {
                     savePoint(cal.resultEv);
                     if (pointNote.empty())
@@ -388,7 +390,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
         }
         else
         {
-            ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "Best here: %+.1f EV, as it is now.",
+            ImGui::TextColored(MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)), "Best here: %+.1f EV, as it is now.",
                                cal.currentEv);
         }
 
@@ -398,13 +400,13 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
         if (!ownLine)
             ImGui::SameLine();
 
-        if (ImGui::SmallButton(cal.changed ? "Keep##tune" : "OK##tune"))
+        if (Ui::SmallButton(cal.changed ? "Keep##tune" : "OK##tune"))
             DlssNr::DismissExposureCalibration();
 
         ImGui::SameLine();
         ImGui::BeginDisabled(!cal.available);
 
-        if (ImGui::SmallButton("Tune again##tune"))
+        if (Ui::SmallButton("Tune again##tune"))
             DlssNr::StartExposureCalibration(source); // clears this result itself
 
         ImGui::EndDisabled();
@@ -430,7 +432,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
             // would be a single-pass answer from a run that promised two.
             ImGui::BeginDisabled(cal.unsure || cal.unrepeated || !cal.rawAgreed);
 
-            if (ImGui::SmallButton(havePoints ? "Save raw as point instead##tune" : "Apply raw instead##tune"))
+            if (Ui::SmallButton(havePoints ? "Save raw as point instead##tune" : "Apply raw instead##tune"))
             {
                 if (havePoints)
                     savePoint(cal.bestRawEv);
@@ -450,7 +452,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
     {
         ImGui::BeginDisabled(!cal.available);
 
-        if (ImGui::SmallButton("Tune for this scene"))
+        if (Ui::SmallButton("Tune for this scene"))
             DlssNr::StartExposureCalibration(source);
 
         ImGui::EndDisabled();
@@ -466,7 +468,7 @@ static void RenderTuneForThisScene(uint32_t source, CustomOptional<float>& trim,
         else if (mine && !cal.aborted.empty())
         {
             // Wrapped: a stop now says what it measured, and an unwrapped line runs off the panel.
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+            ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
             ImGui::TextWrapped("Stopped: %s", cal.aborted.c_str());
             ImGui::PopStyleColor();
         }
@@ -490,7 +492,7 @@ static void RenderMeasureDetail()
         ImGui::ProgressBar(cal.progress, ImVec2(-FLT_MIN, 0.0f),
                            cal.starting ? "Starting..." : "Measuring: hold the camera still");
 
-        if (ImGui::SmallButton("Cancel##measure"))
+        if (Ui::SmallButton("Cancel##measure"))
             DlssNr::CancelExposureCalibration();
 
         return;
@@ -498,7 +500,7 @@ static void RenderMeasureDetail()
 
     ImGui::BeginDisabled(!cal.measureAvailable);
 
-    if (ImGui::Button("Measure detail"))
+    if (Ui::Button("Measure detail"))
         DlssNr::StartMeasureDetail();
 
     ImGui::EndDisabled();
@@ -513,7 +515,7 @@ static void RenderMeasureDetail()
         ImGui::TextDisabled("Could not start: %s", cal.startError.c_str());
     else if (cal.measure && !cal.aborted.empty())
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+        ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
         ImGui::TextWrapped("Stopped: %s", cal.aborted.c_str());
         ImGui::PopStyleColor();
     }
@@ -561,6 +563,10 @@ static void HelpMarker(const char* tip)
 // The Neural Rendering pages' cards are the shared menu cards (menu/MenuCard.h).
 using NrCard = MenuCard;
 
+static const char* const kIntensityHelp =
+    "Strength of this pass. Higher: stronger effect. Lower: closer to the game's picture. Default: 1. "
+    "Above 1 is experimental.";
+
 // A slider that only writes its value when the handle is released.
 //
 // Some controls -- intensity, the structure and tone strengths -- are read by the model once, when
@@ -580,7 +586,7 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
     float value = it != pending.end() ? it->second : (opt->has_value() ? opt->value() : def);
     bool changed = false;
 
-    if (ImGui::SliderFloat(label, &value, mn, mx, fmt))
+    if (Ui::SliderFloat(label, &value, mn, mx, fmt))
         pending[id] = value;
 
     if (ImGui::IsItemDeactivatedAfterEdit())
@@ -598,7 +604,7 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
     ImGui::SameLine();
 
     const std::string resetId = std::string("Reset##") + label;
-    if (ImGui::SmallButton(resetId.c_str()))
+    if (Ui::SmallButton(resetId.c_str()))
     {
         if (inheritReset)
             *opt = std::optional<float> {};
@@ -609,8 +615,7 @@ static bool DeferredSlider(const char* label, Option* opt, float mn, float mx,
     }
 
     if (std::strcmp(label, "Intensity") == 0)
-        HelpMarker("Strength of this pass. Higher: stronger effect. Lower: closer to the game's picture. Default: 1. "
-                   "Above 1 is experimental.");
+        HelpMarker(kIntensityHelp);
     else if (std::strcmp(label, "Local structure") == 0)
         HelpMarker("Fine detail and local contrast. Higher: crisper texture. Lower: smoother. Default: 1. Above 1 is "
                    "experimental.");
@@ -633,7 +638,7 @@ static bool InheritedProfileCombo(const char* label, CustomOptional<uint32_t, No
     if (opt->has_value())
         selected = std::clamp((int) opt->value(), 0, nameCount - 2) + 1;
 
-    if (!ImGui::Combo(label, &selected, names, nameCount))
+    if (!Ui::Combo(label, &selected, names, nameCount))
         return false;
 
     if (selected == 0)
@@ -752,7 +757,7 @@ static void ModelWeightsCombo(Config* config, bool modelA, const char* cardHelp,
             (modelA ? scannedModels[slot].a : scannedModels[slot].b) ? current : current + " (no file for this model)";
 
     const char* label = modelA ? "Preset A weights" : "Preset B weights";
-    if (ImGui::BeginCombo(label, shown.c_str()))
+    if (Ui::BeginCombo(label, shown.c_str()))
     {
         if (ImGui::IsWindowAppearing())
         {
@@ -786,16 +791,33 @@ static void ModelWeightsCombo(Config* config, bool modelA, const char* cardHelp,
     // driver proxy runs one pass.
     const unsigned passes =
         config->DlssNrUseProxy.value_or_default() ? 1u : std::max(1u, config->DlssNrPasses.value_or_default());
-    bool usesA = false, usesB = false;
+    // A pass the engine set runs as Model B uses the set's own small weights, not this list's: it is not a use of it
+    bool usesA = false, usesB = false, engineRunsB = false;
     for (unsigned pass = 0; pass < std::min(passes, 3u); ++pass)
-        (DlssNr::Profiles::PassPreset(*config, pass) == 1u ? usesA : usesB) = true;
+    {
+        const unsigned preset = DlssNr::Profiles::PassPreset(*config, pass);
+        const bool onEngineAsB = preset != 1u && DlssNr::Engine::PassOnEngine(preset);
+        engineRunsB = engineRunsB || onEngineAsB;
+        if (preset == 1u)
+            usesA = true;
+        else if (!onEngineAsB)
+            usesB = true;
+    }
     // One amber line at most: "not used now" says it all while no pass runs this model, whatever the forwarder did
     const auto warn = [](const char* text)
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, MenuStyle::Warn(ImVec4(1.0f, 0.8f, 0.0f, 1.0f)));
         ImGui::TextWrapped("%s", text);
         ImGui::PopStyleColor();
     };
+    // A pass the engine runs as Model B reads the set's own small weights, never this list: said with the latched set's
+    // name (a pass on the DLL beside it, such as Default on a DLL without the small network, still uses the list)
+    if (const std::string latchedSet = DlssNr::Engine::LatchedSetName(); !modelA && engineRunsB && !latchedSet.empty())
+    {
+        warn(DlssNr::EngineRules::WeightsBLine(latchedSet).c_str());
+        if (!usesB)
+            return;
+    }
     if (DlssNr::WeightsRules::NotUsedNow(true, modelA, usesA, usesB))
     {
         warn(modelA ? "Not used now: no pass runs Preset A (on 310.9 DLLs)."
@@ -973,7 +995,7 @@ static void KernelPartsCard(Config* config, float menuResScale)
     NrCard card("Parts##card", menuResScale);
     if (!card.IsOpen())
         return;
-    const ImVec4 amber(1.0f, 0.8f, 0.0f, 1.0f);
+    const ImVec4 amber = MenuStyle::Warn(MenuStyle::Warn(ImVec4(1.0f, 0.8f, 0.0f, 1.0f)));
     const bool nrOn = config->DlssNrEnabled.value_or_default();
     if (!table.valid)
     {
@@ -1031,7 +1053,7 @@ static void KernelPartsCard(Config* config, float menuResScale)
             std::any_of(table.rows.begin(), table.rows.end(), [](const Row& r) { return r.editable; });
         if (!table.host && anyEditable)
         {
-            if (ImGui::BeginCombo("Registers", shownName))
+            if (Ui::BeginCombo("Registers", shownName))
             {
                 if (ImGui::Selectable(own.c_str(), table.choice == 0))
                     presetChosen = 0;
@@ -1089,7 +1111,7 @@ static void KernelPartsCard(Config* config, float menuResScale)
                     ImGui::TextDisabled("(stored: %s, not applied)",
                                         r.regs ? std::to_string(r.regs).c_str() : ArchLabel(r.src));
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("Reset"))
+                    if (Ui::SmallButton("Reset"))
                     {
                         edited = i;
                         newValue = 0;
@@ -1101,7 +1123,7 @@ static void KernelPartsCard(Config* config, float menuResScale)
                 // Typed (Enter) or stepped by 8; snapped to a value the compiler step takes (64 to 248 by 8, or 255)
                 int value = r.shownRegs;
                 ImGui::SetNextItemWidth(ImGui::GetFrameHeight() * 2.0f + ImGui::CalcTextSize("000000").x);
-                if (ImGui::InputInt("##regs", &value, 8, 8, ImGuiInputTextFlags_EnterReturnsTrue))
+                if (Ui::InputInt("##regs", &value, 8, 8, ImGuiInputTextFlags_EnterReturnsTrue))
                 {
                     const int limited = std::clamp(value, 64, 255);
                     const int snapped = limited >= 252 ? 255 : (limited + 4) / 8 * 8;
@@ -1123,7 +1145,7 @@ static void KernelPartsCard(Config* config, float menuResScale)
                 if (r.regs || r.src)
                 {
                     ImGui::SameLine();
-                    if (ImGui::SmallButton("Reset"))
+                    if (Ui::SmallButton("Reset"))
                     {
                         edited = i;
                         newValue = 0;
@@ -1186,7 +1208,7 @@ static void KernelPartsCard(Config* config, float menuResScale)
         ImGui::TextColored(amber, "%s", text.c_str());
     // "Kept the old value" after a refused compile is remembered on disk: Try again forgets it. A note that trying
     // again cannot change (no source for a part, not this GPU) comes without the button.
-    if (code == 3 && !nrOn && ImGui::SmallButton("Try again"))
+    if (code == 3 && !nrOn && Ui::SmallButton("Try again"))
     {
         DlssNr::KernelRegs::TryAgain(chosen);
         DlssNr::KernelSet::NoteSwitch();
@@ -1194,10 +1216,10 @@ static void KernelPartsCard(Config* config, float menuResScale)
         DlssNr::RetryAfterFailure();
     }
     else if (code == 2)
-        ImGui::TextColored(ImVec4(0.35f, 0.88f, 0.38f, 1.0f), "Edited kernels are running.");
+        ImGui::TextColored(MenuStyle::Ok(ImVec4(0.35f, 0.88f, 0.38f, 1.0f)), "Edited kernels are running.");
     // A set held back after a dead session is said, with Try again, in the Kernel set card above
     if (!g_partsWriteNote.empty())
-        ImGui::TextColored(ImVec4(0.92f, 0.30f, 0.25f, 1.0f), "%s", g_partsWriteNote.c_str());
+        ImGui::TextColored(MenuStyle::Error(ImVec4(0.92f, 0.30f, 0.25f, 1.0f)), "%s", g_partsWriteNote.c_str());
     if (!table.note.empty())
         ImGui::TextColored(amber, "%s", table.note.c_str());
     {
@@ -1217,7 +1239,8 @@ static void KernelPartsCard(Config* config, float menuResScale)
 }
 
 // The presets of the passes that run (the driver proxy runs one pass; passes beyond 3 use pass 1's), and whether the
-// engine set runs a given pass: it takes Preset A passes only, so a pass on Preset B or Default is the DLL's own
+// engine set runs a given pass (EngineRules::ModelFor: Preset A always, Preset B when the set has Model B, Default
+// only when the DLL has the small model too); any other pass is the DLL's own
 static std::vector<unsigned> RunningPassPresets(Config* config)
 {
     const unsigned passes =
@@ -1227,9 +1250,19 @@ static std::vector<unsigned> RunningPassPresets(Config* config)
         presets.push_back(DlssNr::Profiles::PassPreset(*config, pass));
     return presets;
 }
+// The presets the engine set runs, in words (the same rule as EngineRules::ModelFor)
+static const char* EnginePresetWords()
+{
+    auto& route = DlssNr::Engine::Route();
+    if (!route.ModelBReady())
+        return "Preset A";
+    if (!route.DllKnown())
+        return "Preset A and Preset B";
+    return route.DllHasSmall() ? "Preset A, Preset B and Default" : "Preset A and Preset B";
+}
 static bool EngineRunsPass(Config* config, unsigned pass)
 {
-    return DlssNr::Engine::Route().WouldRun() && DlssNr::Profiles::PassPreset(*config, pass) == 1u;
+    return DlssNr::Engine::PassOnEngine(DlssNr::Profiles::PassPreset(*config, pass));
 }
 
 // The Kernels page: the kernel set, and what the forwarder did with it. The set can only be changed while Neural
@@ -1251,7 +1284,7 @@ static void RenderKernelsPage(Config* config, float menuResScale)
         const bool reachesModel =
             !DlssNr::IsRunningVk() && (snap.featureBuilt || state.swapchainApi != API::DX11 ||
                                        state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12);
-        const ImVec4 amber(1.0f, 0.8f, 0.0f, 1.0f);
+        const ImVec4 amber = MenuStyle::Warn(MenuStyle::Warn(ImVec4(1.0f, 0.8f, 0.0f, 1.0f)));
         const auto line = [](const ImVec4& textColour, const std::string& text)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, textColour);
@@ -1273,7 +1306,7 @@ static void RenderKernelsPage(Config* config, float menuResScale)
         // Locked on the player's switch, not on whether a model exists right now: with it off, going back to Base is
         // always possible
         ImGui::BeginDisabled(DlssNr::KernelSetRules::Locked(nrOn));
-        if (ImGui::BeginCombo("Kernel set", shown.c_str()))
+        if (Ui::BeginCombo("Kernel set", shown.c_str()))
         {
             if (ImGui::Selectable(base.c_str(), chosen.empty()))
                 config->DlssNrKernelSet = std::string();
@@ -1286,8 +1319,9 @@ static void RenderKernelsPage(Config* config, float menuResScale)
                 {
                     if (name == listed)
                     {
-                        DlssNr::KernelSet::Retry(); // the same set chosen again reads a refused one afresh
-                        DlssNr::Engine::Retry();    // an engine set: its files and plugin are checked again
+                        DlssNr::KernelSet::Retry();     // the same set chosen again reads a refused one afresh
+                        DlssNr::Engine::RequestRetry(); // an engine set: the render thread checks its files and plugin
+                                                        // again
                     }
                     config->DlssNrKernelSet = name;
                 }
@@ -1303,8 +1337,9 @@ static void RenderKernelsPage(Config* config, float menuResScale)
             "changed. It can only be changed while Neural Rendering is off and is used when it is turned on "
             "(a short hitch); every pass uses the same set. The model DLL is patched in memory, so do not use a kernel "
             "set in online games with anti-cheat. The NVFP4, INT8 and FP8 sets run wilsjo2's engine: they need the "
-            "nvfp4 folder from wilsjo2's OptiScaler NR v0.10.3.2 in the OptiScaler folder. No file is opened until "
-            "you choose one.");
+            "nvfp4 folder from wilsjo2's OptiScaler NR in the OptiScaler folder (INSTALL-DLSSNR.md says which "
+            "version). "
+            "No file is opened until you choose one.");
         // The reasons, one line for the sets that share it, below the combo and its help and wrapped (the dropdown is
         // closed most of the time)
         {
@@ -1362,23 +1397,24 @@ static void RenderKernelsPage(Config* config, float menuResScale)
             in.engine = DlssNr::Engine::Input();
             in.engine.gpuName = in.gpu;
             in.engine.featureBuilt = snap.featureBuilt;
-            in.engine.anyPassOnEngine = std::find(passPresets.begin(), passPresets.end(), 1u) != passPresets.end();
+            in.engine.anyPassOnEngine = std::any_of(passPresets.begin(), passPresets.end(), [](unsigned preset)
+                                                    { return DlssNr::Engine::PassOnEngine(preset); });
         }
         const auto status = DlssNr::KernelSetRules::StatusFor(in);
         using Severity = DlssNr::KernelSetRules::Severity;
-        const ImVec4 colour = status.severity == Severity::Good      ? ImVec4(0.35f, 0.88f, 0.38f, 1.0f)
-                              : status.severity == Severity::Warning ? ImVec4(1.0f, 0.8f, 0.0f, 1.0f)
-                              : status.severity == Severity::Error   ? ImVec4(0.92f, 0.30f, 0.25f, 1.0f)
-                                                                     : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        const ImVec4 colour = status.severity == Severity::Good      ? MenuStyle::Ok(ImVec4(0.35f, 0.88f, 0.38f, 1.0f))
+                              : status.severity == Severity::Warning ? MenuStyle::Warn(ImVec4(1.0f, 0.8f, 0.0f, 1.0f))
+                              : status.severity == Severity::Error ? MenuStyle::Error(ImVec4(0.92f, 0.30f, 0.25f, 1.0f))
+                                                                   : ImGui::GetStyleColorVec4(ImGuiCol_Text);
         line(colour, status.text);
         if (status.retry)
         {
-            if (ImGui::SmallButton("Try again"))
+            if (Ui::SmallButton("Try again"))
             {
                 DlssNr::KernelRegs::TryAgain(chosen); // a set held back after a dead session may run again
                 DlssNr::KernelSet::NoteSwitch();      // and the next look latches it
                 DlssNr::KernelSet::Retry();           // read from disk again at the next build
-                DlssNr::Engine::Retry();              // an engine set: check its files and plugin again
+                DlssNr::Engine::RequestRetry(); // an engine set: the render thread checks its files and plugin again
                 DlssNr::RetryAfterFailure();
             }
         }
@@ -1387,10 +1423,24 @@ static void RenderKernelsPage(Config* config, float menuResScale)
 
         if (engineChosen)
         {
-            // Only Preset A runs on the engine; every other pass keeps the DLL's own kernels, said per pass
-            for (const auto& text : DlssNr::EngineRules::PassLines(passPresets))
+            // Preset A always runs on the engine, Preset B when the set has its Model B ready; every other pass keeps
+            // the DLL's own kernels, said per pass
+            // A set that has Model B is taken to run it until a fault is known: while its files are being checked, or
+            // when the set is chosen but not latched, no line says Preset B runs on the DLL (EngineRules::ModelBShown)
+            const bool modelBShown =
+                DlssNr::EngineRules::ModelBShown(manifest.valid && manifest.hasModelB, in.engine.ModelBRefused());
+            const bool dllSmall = DlssNr::Engine::Route().DllHasSmall();
+            const bool dllKnown = DlssNr::Engine::Route().DllKnown();
+            for (const auto& text : DlssNr::EngineRules::PassLines(passPresets, modelBShown, dllSmall, dllKnown))
                 line(amber, text);
-            ImGui::TextDisabled("Preset A runs this set; Preset B and Default run the DLL's own kernels.");
+            if (!in.engine.modelBFile.empty())
+                line(amber, DlssNr::EngineRules::ModelBLine(in.engine.modelBFile));
+            else if (in.engine.modelBOld)
+                line(amber, DlssNr::EngineRules::ModelBOldLine(in.engine.dllName));
+            else if (in.engine.modelBDidFail)
+                line(amber, DlssNr::EngineRules::ModelBFailedLine(
+                                DlssNr::EngineRules::ReasonText(in.engine.modelBFailed, in.engine.kind)));
+            ImGui::TextDisabled("%s", DlssNr::EngineRules::PresetsLine(modelBShown, dllSmall, dllKnown).c_str());
 
             // The weights this set offers (names from its manifest), kept in the same Preset A weights setting
             auto& option = config->DlssNrWeightsSetA;
@@ -1402,7 +1452,7 @@ static void RenderKernelsPage(Config* config, float menuResScale)
             const std::string shownWeights = manifest.valid    ? DlssNr::EngineRules::WeightsShown(manifest, current)
                                              : current.empty() ? std::string("The set's own")
                                                                : current + " (not offered by this set)";
-            if (ImGui::BeginCombo("Preset A weights", shownWeights.c_str()))
+            if (Ui::BeginCombo("Preset A weights", shownWeights.c_str()))
             {
                 const std::string defaultLabel =
                     manifest.valid ? DlssNr::EngineRules::WeightsDefaultLabel(manifest) : std::string("The set's own");
@@ -1482,7 +1532,7 @@ static void ModelWeightsCard(Config* config, float menuResScale)
         ModelWeightsCombo(config, false, nullptr);
         if (const char* line = ModelWeightsCardWarning(config); line != nullptr)
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.0f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, MenuStyle::Warn(ImVec4(1.0f, 0.8f, 0.0f, 1.0f)));
             ImGui::TextWrapped("%s", line);
             ImGui::PopStyleColor();
         }
@@ -1640,7 +1690,18 @@ static constexpr const char* kActiveMark = "> ";
 // success green). `width` 0: as wide as its label.
 static bool PresetButton(const char* label, bool active, float width = 0.0f)
 {
-    if (active)
+    // With the theme's controls the chosen look is the theme's own; the page's colours are for the plain look
+    const bool themedButtons = Ui::Active();
+
+    if (active && !themedButtons && MenuStyle::Themed())
+    {
+        // A theme's green is a text colour, not a fill the button's text reads on: the theme's own pressed look instead
+        const ImVec4 lit = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
+        ImGui::PushStyleColor(ImGuiCol_Button, lit);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, lit);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, lit);
+    }
+    else if (active && !themedButtons)
     {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.55f, 0.25f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.65f, 0.31f, 1.0f));
@@ -1649,9 +1710,9 @@ static bool PresetButton(const char* label, bool active, float width = 0.0f)
 
     // One "###" ID for both states, so the mark appearing does not drop keyboard/gamepad focus.
     const std::string shown = std::string(active ? kActiveMark : "") + label + "###" + label;
-    const bool pressed = ImGui::Button(shown.c_str(), ImVec2(width, 0.0f));
+    const bool pressed = Ui::Button(shown.c_str(), ImVec2(width, 0.0f), active);
 
-    if (active)
+    if (active && !themedButtons)
         ImGui::PopStyleColor(3);
 
     return pressed;
@@ -1698,7 +1759,7 @@ static float PresetButtonWidth()
     for (const auto& tier : ResolutionTiers)
         widest = std::max(widest, ImGui::CalcTextSize(tier.name).x);
 
-    return widest + ImGui::CalcTextSize(kActiveMark).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    return widest + ImGui::CalcTextSize(kActiveMark).x + Ui::ButtonWidth("");
 }
 
 static void ApplyResolutionTier(Config* config, int& pendingScale, const ResolutionTier& tier,
@@ -2097,7 +2158,7 @@ static void RenderNativeMode(Config* config, bool nrEnabled, bool& finishedPictu
     {
         bool pass = config->DlssNrNativeUpscalerPass.value_or_default();
 
-        if (ImGui::Checkbox("Run the upscaler on the picture##nativeupscalerpass", &pass))
+        if (Ui::Checkbox("Run the upscaler on the picture##nativeupscalerpass", &pass))
             config->DlssNrNativeUpscalerPass = pass;
 
         HelpMarker("Runs the chosen upscaler (DLSS, FSR or XeSS) over the game's picture at the same size. It adds no "
@@ -2142,7 +2203,7 @@ static void RenderNativeMode(Config* config, bool nrEnabled, bool& finishedPictu
 
     // Enough for a wrapped warning of each kind; the usual two status lines leave the rest blank.
     const float slot = StatusSlotBegin();
-    ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+    ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
 
     if (warningText != nullptr)
         ImGui::TextWrapped("%s", warningText);
@@ -2169,6 +2230,27 @@ static void RenderNativeMode(Config* config, bool nrEnabled, bool& finishedPictu
 // Model-resolution drag in flight, shared by the tier presets (which clear it) and the Model resolution slider.
 static int pendingScale = -1;
 
+static const char* const kPlacementHelp =
+    "Where NR runs.\n"
+    "After Super Resolution (default): on the upscaled picture.\n"
+    "Before Super Resolution: on the smaller picture; cheaper.\n"
+    "Finished Picture: after the game's effects; may help green noise, but also changes HUD and menus "
+    "(DirectX 12, DirectX 11 without OptiScaler's frame generation, and native Vulkan; not on dxvk). "
+    "On DirectX 12, with native Streamline 2 frame generation and a "
+    "registered application-picture handoff, NR runs before interpolation; otherwise it pauses. With "
+    "Optical F5Low's upscaler pass and XeFG or F5Low frame generation, NR runs on the pass's output "
+    "instead, before frame generation. On Vulkan it needs frame generation off, and does not run "
+    "through dxvk, the Vulkan frame generation bridge, or a screen in HLG, Display P3 or "
+    "A2R10G10B10.\n"
+    "With Ray Reconstruction, NR always runs after.";
+
+static const char* const kModelResolutionHelp =
+    "Size NR works at, relative to its input. Lower: faster, less fine detail. Above 100%: costs more. "
+    "The game's resolution is unchanged.";
+static const char* const kSuperiorResolutionHelp =
+    "\n\nWith Superior Scaling, some percentages may look unusual or differ noticeably from NR at full resolution. If "
+    "so, try a few percentage points higher or lower.";
+
 // What every page needs. Read after the Enable checkbox so a toggle shows up the same frame.
 struct NrCommon
 {
@@ -2188,16 +2270,16 @@ static NrCommon ReadNrCommon(Config* config)
              DlssNr::IsRunningVk() };
 }
 
+static const char* const kEnableHelp =
+    "Turns DLSS Neural Rendering on. Needs nvngx_dlssnr.dll and the included nvngx.dll_dlssnr.dll.";
+
 static void RenderEnableToggle(Config* config)
 {
     bool enabled = config->DlssNrEnabled.value_or_default();
-    if (ImGui::Checkbox("Enable Neural Rendering", &enabled))
-    {
-        config->DlssNrEnabled = enabled;
-        DlssNr::NoteNrSwitch(); // the kernel set is latched at the switch
-    }
+    if (Ui::Checkbox("Enable Neural Rendering", &enabled))
+        DlssNr::SetEnabled(config, enabled);
 
-    HelpMarker("Turns DLSS Neural Rendering on. Needs nvngx_dlssnr.dll and the included nvngx.dll_dlssnr.dll.");
+    HelpMarker(kEnableHelp);
 
     // The toggle key, beside what it toggles: a press while playing turns NR off with only a short notice, so the key
     // has to be findable from here (bound on the Input page's Keybinds card).
@@ -2205,7 +2287,7 @@ static void RenderEnableToggle(Config* config)
     const int key = config->DlssNrToggleKey.value_or_default();
     ImGui::TextDisabled("Toggle key: %s", MenuKeyName(key).c_str());
     ImGui::SameLine();
-    if (ImGui::SmallButton("Set on the Input page##nrtogglekey"))
+    if (Ui::SmallButton("Set on the Input page##nrtogglekey"))
         MenuPages::RequestPage(MenuPages::Page::Input);
 }
 
@@ -2264,7 +2346,7 @@ static void RenderRunningStatus(Config* config, const NrCommon& nr)
     else if (DlssNrNativeBlend::FinishedPicturePaused(finishedPicture, IsNativeDx12Game(),
                                                       DlssNr::StreamlinePicture::PauseEvaluation()))
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+        ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
         ImGui::TextWrapped("Paused: the game's own frame generation is on, and NR on the finished picture cannot run "
                            "under it. Turn off frame generation in the game's settings (OptiScaler's frame generation "
                            "works with it), or set NR Pass at to After Super Resolution.");
@@ -2278,12 +2360,12 @@ static void RenderRunningStatus(Config* config, const NrCommon& nr)
 
         if (reason[0] != 0)
         {
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "Off for this session: %s.", reason);
+            ImGui::TextColored(MenuStyle::Error(ImVec4(1.0f, 0.4f, 0.35f, 1.0f)), "Off for this session: %s.", reason);
             ImGui::SameLine();
 
             if (nativeVk && !DlssNr::RetryableVk())
                 ImGui::TextUnformatted("A retry cannot fix this; restart the game.");
-            else if (ImGui::SmallButton("Retry"))
+            else if (Ui::SmallButton("Retry"))
                 RetryNr();
         }
         else if (feature && feature->Api() == API::DX11 && !feature->IsWithDx12() && !finishedPicture)
@@ -2328,18 +2410,18 @@ static void RenderRunningStatus(Config* config, const NrCommon& nr)
             ScopedMonoFont monoFont {};
 
             if (detailReuse.active && detailReuse.averageMs > 0.0)
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
+                ImGui::TextColored(MenuStyle::Ok(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)),
                                    "Running - %.2f ms elapsed per frame on average (%.2f to %.2f)%s",
                                    detailReuse.averageMs, detailReuse.lightMs, detailReuse.heavyMs, runSuffix);
             else if (ms.has_value())
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running%s - %.2f ms elapsed%s",
+                ImGui::TextColored(MenuStyle::Ok(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)), "Running%s - %.2f ms elapsed%s",
                                    vulkan ? " natively on Vulkan" : "", ms.value(), runSuffix);
             else if (vulkan)
                 // Measured but not yet read: the first few frames are still in the query ring.
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running natively on Vulkan - %llu frames%s",
-                                   DlssNr::FramesVk(), runSuffix);
+                ImGui::TextColored(MenuStyle::Ok(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)),
+                                   "Running natively on Vulkan - %llu frames%s", DlssNr::FramesVk(), runSuffix);
             else
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running.%s", runSuffix);
+                ImGui::TextColored(MenuStyle::Ok(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)), "Running.%s", runSuffix);
         }
 
         ImGui::SameLine();
@@ -2364,47 +2446,77 @@ static std::string ViewText(const DlssNr::Views::Rect& r)
     return text;
 }
 
-static void RenderStatusLine(const NrCommon& nr)
+struct StatusLine
 {
+    CompactView::Tone tone;
+    std::string text;
+    bool pickViews = false; // the line offers the views to pick from
+};
+
+static StatusLine DescribeStatusLine(const NrCommon& nr)
+{
+    using CompactView::Tone;
+
     const auto ms = SteadyGpuMs(nr.vulkan ? DlssNr::LastGpuTimeVk() : DlssNr::LastGpuTime(), nr.vulkan);
-    ScopedMonoFont monoFont {};
     const auto views = nr.vulkan ? DlssNr::Views::Snapshot {} : DlssNr::MultiViewStatus();
 
     if (!nr.enabled)
-        ImGui::TextDisabled("NR off.");
-    else if (DlssNrNativeBlend::FinishedPicturePaused(nr.finishedPicture, IsNativeDx12Game(),
-                                                      DlssNr::StreamlinePicture::PauseEvaluation()))
-        ImGui::TextColored(kWarnAmber, "Paused: the game's own frame generation is on.");
-    else if (views.active && DlssNr::Views::OnePicture(views.mask) && ms.has_value())
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f),
-                           "Running on all %zu screens as one picture - %.2f ms elapsed", views.screens, ms.value());
-    else if (views.active && DlssNr::Views::CountRuns(views.mask) == 0 && !DlssNr::Views::OnePicture(views.mask))
-    {
-        ImGui::TextColored(kWarnAmber, "Stood down: the game draws %zu views at once.", views.count);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Pick views##multiviewstatus"))
-            MenuPages::RequestPage(MenuPages::Page::NrInput);
-    }
-    else if (views.active && ms.has_value())
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running on %u of %zu views - %.2f ms elapsed (last view)",
-                           DlssNr::Views::CountRuns(views.mask), views.count, ms.value());
-    else if (!nr.vulkan && DlssNr::StoodDownForRebuilds())
-        ImGui::TextColored(kWarnAmber,
-                           "Stood down: the game keeps switching formats or sizes. Runs again once it settles.");
-    else if (nr.finishedPicture && !nr.vulkan && State::Instance().swapchainApi == API::Vulkan && !ms.has_value())
+        return { Tone::Plain, "NR off." };
+
+    if (DlssNrNativeBlend::FinishedPicturePaused(nr.finishedPicture, IsNativeDx12Game(),
+                                                 DlssNr::StreamlinePicture::PauseEvaluation()))
+        return { Tone::Warn, "Paused: the game's own frame generation is on." };
+
+    if (views.active && DlssNr::Views::OnePicture(views.mask) && ms.has_value())
+        return { Tone::Ok, std::format("Running on all {} screens as one picture - {:.2f} ms elapsed", views.screens,
+                                       ms.value()) };
+
+    if (views.active && DlssNr::Views::CountRuns(views.mask) == 0 && !DlssNr::Views::OnePicture(views.mask))
+        return { Tone::Warn, std::format("Stood down: the game draws {} views at once.", views.count), true };
+
+    if (views.active && ms.has_value())
+        return { Tone::Ok, std::format("Running on {} of {} views - {:.2f} ms elapsed (last view)",
+                                       DlssNr::Views::CountRuns(views.mask), views.count, ms.value()) };
+
+    if (!nr.vulkan && DlssNr::StoodDownForRebuilds())
+        return { Tone::Warn, "Stood down: the game keeps switching formats or sizes. Runs again once it settles." };
+
+    if (nr.finishedPicture && !nr.vulkan && State::Instance().swapchainApi == API::Vulkan && !ms.has_value())
     {
         // Finished Picture on a Vulkan game (the D3D12 engine on the private device): what it says about the picture is
         // the reason it is not running (frame generation on, a screen format it cannot take, ...)
         const std::string status = DlssNr::FinishedPictureStatus();
-        ImGui::TextDisabled("%s", status.empty() ? "Waiting for a finished picture." : status.c_str());
+        return { Tone::Plain, status.empty() ? "Waiting for a finished picture." : status };
     }
-    else if (!DlssNr::IsRunning() && !nr.vulkan)
-        ImGui::TextDisabled("NR is not running. See Status & Presets.");
-    else if (ms.has_value())
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running%s - %.2f ms elapsed",
-                           nr.vulkan ? " natively on Vulkan" : "", ms.value());
+
+    if (!DlssNr::IsRunning() && !nr.vulkan)
+        return { Tone::Plain, "NR is not running. See Status & Presets." };
+
+    if (ms.has_value())
+        return { Tone::Ok,
+                 std::format("Running{} - {:.2f} ms elapsed", nr.vulkan ? " natively on Vulkan" : "", ms.value()) };
+
+    return { Tone::Ok, "Running." };
+}
+
+static void RenderStatusLine(const NrCommon& nr)
+{
+    ScopedMonoFont monoFont {};
+    const StatusLine line = DescribeStatusLine(nr);
+
+    if (line.tone == CompactView::Tone::Plain)
+        ImGui::TextDisabled("%s", line.text.c_str());
     else
-        ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running.");
+        ImGui::TextColored(line.tone == CompactView::Tone::Warn ? WarnAmber()
+                                                                : MenuStyle::Ok(ImVec4(0.4f, 0.9f, 0.5f, 1.0f)),
+                           "%s", line.text.c_str());
+
+    if (line.pickViews)
+    {
+        ImGui::SameLine();
+        if (Ui::SmallButton("Pick views##multiviewstatus"))
+            MenuPages::RequestPage(MenuPages::Page::NrInput);
+    }
 
     if (!nr.vulkan && nr.enabled)
     {
@@ -2539,8 +2651,8 @@ static EdgeCompressionLine EdgeCompressionText(const Config* config, const NrCom
 static void EdgeCompressionDrawText(const EdgeCompressionLine& line)
 {
     using Tone = EdgeCompressionLine::Tone;
-    const ImVec4 colour = line.tone == Tone::Green   ? ImVec4(0.45f, 0.85f, 0.45f, 1.0f)
-                          : line.tone == Tone::Amber ? kWarnAmber
+    const ImVec4 colour = line.tone == Tone::Green   ? MenuStyle::Ok(ImVec4(0.45f, 0.85f, 0.45f, 1.0f))
+                          : line.tone == Tone::Amber ? WarnAmber()
                                                      : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
     ImGui::PushStyleColor(ImGuiCol_Text, colour);
     ImGui::TextWrapped("%s", line.text.c_str());
@@ -2557,7 +2669,7 @@ static bool RenderDetailReuseToggle(Config* config)
     const unsigned int interval = std::clamp(config->DlssNrDetailReuseInterval.value_or_default(), 2u, 3u);
     int choice = !detailReuse ? 0 : interval == 3 ? 2 : 1;
     const char* choices[] = { "Off", "Every other frame", "Every 3rd frame" };
-    if (ImGui::Combo("Reuse detail (experimental)", &choice, choices, IM_ARRAYSIZE(choices)))
+    if (Ui::Combo("Reuse detail (experimental)", &choice, choices, IM_ARRAYSIZE(choices)))
     {
         detailReuse = choice != 0;
         config->DlssNrDetailReuse = detailReuse;
@@ -2580,7 +2692,7 @@ static bool RenderDetailReuseToggle(Config* config)
         std::snprintf(autoLabel, sizeof(autoLabel), autoSpread > 1 ? "Auto (over %u frames)" : "Auto (off)",
                       autoSpread);
         const char* spreads[] = { autoLabel, "Off", "Over 2 frames", "Over 3 frames" };
-        if (ImGui::Combo("Smooth the model's frames", &spread, spreads, (int) every + 1))
+        if (Ui::Combo("Smooth the model's frames", &spread, spreads, (int) every + 1))
             config->DlssNrDetailReuseSpread = (uint32_t) spread;
         HelpMarker("Each time the model runs, its new detail differs a little from the moved old one, and the light "
                    "can pulse at that rate (more at every 3rd frame). Smoothed, the model's frame and the frames after "
@@ -2614,7 +2726,7 @@ static void RenderSceneCutToggle(Config* config)
     bool act = setting >= 2;
 
     ImGui::BeginDisabled(setting == 0);
-    if (ImGui::Checkbox("Reset NR on scene cuts the game does not flag (experimental)", &act))
+    if (Ui::Checkbox("Reset NR on scene cuts the game does not flag (experimental)", &act))
         config->DlssNrSceneCut = act ? 2u : 1u;
     ImGui::EndDisabled();
 
@@ -2654,7 +2766,7 @@ static void RenderLowLatencySection()
                        native::lowlatency::ReasonText(status));
     HelpMarker("Keeps the game's render queue short. Which method and who makes the calls is set on the Framerate page.");
 
-    if (ImGui::SmallButton("Set on the Framerate page##f5lowlatency"))
+    if (Ui::SmallButton("Set on the Framerate page##f5lowlatency"))
         MenuPages::RequestPage(MenuPages::Page::Framerate);
 }
 
@@ -2699,7 +2811,7 @@ static void RenderGameUpscalerMotion(Config* config, const NrCommon& nr)
         const bool optical = key.value_or_default();
         int value = optical ? 1 : 0;
         ImGui::BeginDisabled(blocks && !optical);
-        if (ImGui::Combo(label, &value, names, IM_ARRAYSIZE(names)))
+        if (Ui::Combo(label, &value, names, IM_ARRAYSIZE(names)))
             key = value == 1;
         ImGui::EndDisabled();
         if (blocks && !optical && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -2805,7 +2917,7 @@ static void RenderF5LowPage(Config* config, const NrCommon& nr)
         HelpMarker(
             "Runs the model every other frame (or every 3rd) to cut NR's cost by about half (or two thirds); with "
             "Optical F5Low it skips detail where the motion can't be trusted. Set on the NR Options page.");
-        if (ImGui::SmallButton("Set in NR Options##f5lowdetailreuse"))
+        if (Ui::SmallButton("Set in NR Options##f5lowdetailreuse"))
             MenuPages::RequestPage(MenuPages::Page::NrOptions);
 
         // Compress screen edges is another way to lighten NR; it works on the finished picture too. Only its state
@@ -2819,7 +2931,7 @@ static void RenderF5LowPage(Config* config, const NrCommon& nr)
             HelpMarker(
                 "NR works on fewer pixels: the middle stays sharp, the edges are squeezed. Saves GPU time; edges "
                 "slightly softer. Set on the NR Options page (Performance).");
-            if (ImGui::SmallButton("Set in NR Options##f5lowcompress"))
+            if (Ui::SmallButton("Set in NR Options##f5lowcompress"))
                 MenuPages::RequestPage(MenuPages::Page::NrOptions);
         }
     }
@@ -2829,7 +2941,7 @@ static void RenderF5LowPage(Config* config, const NrCommon& nr)
     {
         bool pictures = config->DlssNrNativeDebugView.value_or_default();
 
-        if (ImGui::Checkbox("Show the motion and trust pictures##nativedebugview", &pictures))
+        if (Ui::Checkbox("Show the motion and trust pictures##nativedebugview", &pictures))
             config->DlssNrNativeDebugView = pictures;
 
         if (ImGui::IsItemHovered())
@@ -3030,13 +3142,13 @@ static void RenderProfilesSection(Config* config)
     const bool pickInEffect = pick && Same(pick->file.settings, now);
 
     ImGui::PushItemWidth(PresetButtonWidth() * 3.0f);
-    if (ImGui::BeginCombo("Profile##nrprofile", pick ? pick->name.c_str() : "(none saved yet)"))
+    if (Ui::BeginCombo("Profile##nrprofile", pick ? pick->name.c_str() : "(none saved yet)"))
     {
         for (int i = 0; i < (int) profiles.size(); ++i)
         {
             const bool inEffect = Same(profiles[i].file.settings, now);
             if (inEffect)
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.8f, 0.45f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)));
             if (ImGui::Selectable(profiles[i].name.c_str(), i == selected))
             {
                 selected = i;
@@ -3055,7 +3167,7 @@ static void RenderProfilesSection(Config* config)
     ImGui::PopItemWidth();
 
     ImGui::SameLine();
-    if (ImGui::SmallButton("Rescan##nrprofile"))
+    if (Ui::SmallButton("Rescan##nrprofile"))
         rescan(pick ? pick->name : std::string());
 
     ImGui::SameLine();
@@ -3089,7 +3201,7 @@ static void RenderProfilesSection(Config* config)
     }
 
     ImGui::SameLine();
-    if (ImGui::Button("Overwrite##nrprofile") && pick)
+    if (Ui::Button("Overwrite##nrprofile") && pick)
     {
         ask = Ask::Replace;
         askPath = pick->path;
@@ -3097,7 +3209,7 @@ static void RenderProfilesSection(Config* config)
     }
 
     ImGui::SameLine();
-    if (ImGui::SmallButton("Delete##nrprofile") && pick)
+    if (Ui::SmallButton("Delete##nrprofile") && pick)
     {
         ask = Ask::Delete;
         askPath = pick->path;
@@ -3107,15 +3219,15 @@ static void RenderProfilesSection(Config* config)
 
     ImGui::SameLine(0.0f, 20.0f);
     ImGui::SetNextItemWidth(PresetButtonWidth() * 2.0f);
-    ImGui::InputTextWithHint("##nrprofilename", "new profile name", typedName, sizeof(typedName),
-                             ImGuiInputTextFlags_CallbackCharFilter, ProfileNameCharFilter);
+    Ui::InputTextWithHint("##nrprofilename", "new profile name", typedName, sizeof(typedName),
+                          ImGuiInputTextFlags_CallbackCharFilter, ProfileNameCharFilter);
 
     const auto typed = SanitiseName(typedName);
     const auto typedPath = typed ? ProfilePath(ProfileFolder(), *typed) : std::nullopt;
 
     ImGui::SameLine();
     ImGui::BeginDisabled(!typedPath);
-    if (ImGui::Button("Save as new##nrprofile") && typedPath)
+    if (Ui::Button("Save as new##nrprofile") && typedPath)
     {
         std::error_code ec;
         if (std::filesystem::exists(*typedPath, ec))
@@ -3144,7 +3256,7 @@ static void RenderProfilesSection(Config* config)
         ImGui::Text(ask == Ask::Replace ? "Replace %s with the settings now in effect?" : "Delete %s?",
                     askName.c_str());
         ImGui::SameLine();
-        if (ImGui::SmallButton("Yes##nrprofileask"))
+        if (Ui::SmallButton("Yes##nrprofileask"))
         {
             if (ask == Ask::Replace)
             {
@@ -3167,25 +3279,26 @@ static void RenderProfilesSection(Config* config)
             ask = Ask::None;
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("No##nrprofileask"))
+        if (Ui::SmallButton("No##nrprofileask"))
             ask = Ask::None;
     }
     else if (!result.empty())
     {
-        ImGui::TextColored(resultIsError ? kWarnAmber : ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "%s", result.c_str());
+        ImGui::TextColored(resultIsError ? WarnAmber() : MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)), "%s",
+                           result.c_str());
         if (resultNative)
         {
             ImGui::SameLine();
             ImGui::TextUnformatted("Optical F5Low or Vulkan route settings changed; some need a restart.");
             ImGui::SameLine();
-            if (ImGui::SmallButton("Open Optical F5Low##nrprofile"))
+            if (Ui::SmallButton("Open Optical F5Low##nrprofile"))
                 MenuPages::RequestPage(MenuPages::Page::NrF5Low);
         }
     }
 
     pick = picked(); // a save or delete above rescans the folder
     if (pick && !SameGame(pick->file.savedFrom, exeName))
-        ImGui::TextColored(kWarnAmber,
+        ImGui::TextColored(WarnAmber(),
                            "%s was saved in %s: its exposure settings are for that game (this game's Optical "
                            "F5Low tuning stays).",
                            pick->name.c_str(), pick->file.savedFrom.c_str());
@@ -3197,7 +3310,7 @@ static void RenderProfilesSection(Config* config)
     {
         ImGui::TextUnformatted("NR settings changed since the game started or the last Save Settings.");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Revert NR to saved##nrprofile"))
+        if (Ui::SmallButton("Revert NR to saved##nrprofile"))
         {
             const bool finishedBefore = config->DlssNrFinishedPicture.value_or_default();
             const Section before = config->DlssNrSnapshot();
@@ -3233,7 +3346,7 @@ static void RenderStatusPage(Config* config, float /*menuResScale*/, const NrCom
         ImGui::Text("Optical F5Low (NR for a game with no upscaler call): %s", NativeModeName(shown));
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Open Optical F5Low##statuslink"))
+        if (Ui::SmallButton("Open Optical F5Low##statuslink"))
             MenuPages::RequestPage(MenuPages::Page::NrF5Low);
     }
 
@@ -3313,9 +3426,9 @@ static void RenderStatusPage(Config* config, float /*menuResScale*/, const NrCom
             const char* name = DlssNrLook::Get(inEffect->look).name;
 
             if (config->DlssNrDeferredDlss.value_or_default())
-                ImGui::TextColored(kWarnAmber, "%s: no effect with \"Generate before SR, apply after SR\".", name);
+                ImGui::TextColored(WarnAmber(), "%s: no effect with \"Generate before SR, apply after SR\".", name);
             else
-                ImGui::TextColored(kWarnAmber, "%s: no effect at %.0f%% model resolution (works at 100%% or below).",
+                ImGui::TextColored(WarnAmber(), "%s: no effect at %.0f%% model resolution (works at 100%% or below).",
                                    name, config->DlssNrWorkingScale.value_or_default() * 100.0f);
         }
 
@@ -3347,7 +3460,7 @@ static void RenderStatusPage(Config* config, float /*menuResScale*/, const NrCom
             g_passPresetUndo.reset();
         if (g_passPresetUndo)
         {
-            if (ImGui::SmallButton("Put my settings back##passpresetundo"))
+            if (Ui::SmallButton("Put my settings back##passpresetundo"))
             {
                 g_passPresetUndo->first.Write(config);
                 g_passPresetUndo.reset();
@@ -3360,7 +3473,7 @@ static void RenderStatusPage(Config* config, float /*menuResScale*/, const NrCom
         // adds, the feedback between them and the pass limit.
         ImGui::TextDisabled("Model passes: %u", std::max(1u, config->DlssNrPasses.value_or_default()));
         ImGui::SameLine();
-        if (ImGui::SmallButton("Set on Passes & Colour##passcount"))
+        if (Ui::SmallButton("Set on Passes & Colour##passcount"))
             MenuPages::RequestPage(MenuPages::Page::NrPasses);
     }
 
@@ -3487,7 +3600,7 @@ static void RenderStatusPage(Config* config, float /*menuResScale*/, const NrCom
         // Not greyed: the player may turn the game's frame generation off afterwards.
         if (GameFgPausesFinishedPicture())
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+            ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
             if (nativeBlend)
                 ImGui::TextWrapped("Paused: the game's own frame generation is on. Turn it off in the game's settings "
                                    "to see Native blend.");
@@ -3501,7 +3614,7 @@ static void RenderStatusPage(Config* config, float /*menuResScale*/, const NrCom
         {
             const auto encoding = DlssNr::ReadColourEncodingStatus();
             const bool sdr = encoding.seen && encoding.exposureState == DlssNrExposureState::State::ToneMapped;
-            const ImVec4 amber(0.9f, 0.6f, 0.25f, 1.0f);
+            const ImVec4 amber = MenuStyle::Warn(MenuStyle::Warn(ImVec4(0.9f, 0.6f, 0.25f, 1.0f)));
 
             if (encoding.seen && !sdr)
                 ImGui::TextColored(amber, "This picture is HDR, so NR's result still goes through a brightness "
@@ -3546,26 +3659,26 @@ static void RenderExposureControls(Config* config, float menuResScale)
 
     if (exposureState == DlssNrExposureState::State::ToneMapped)
     {
-        ImGui::TextColored(kWarnAmber, "Not used here: the game's picture is already tone mapped.");
+        ImGui::TextColored(WarnAmber(), "Not used here: the game's picture is already tone mapped.");
         HelpMarker("NR gets this picture as it is, with no exposure applied, so the settings below change nothing. "
                    "Colour encoding (NR Output) says how the picture was read.");
     }
     else if (exposureState == DlssNrExposureState::State::DisplayPinned)
     {
-        ImGui::TextColored(kWarnAmber, "Not used here: HDR10/scRGB picture. NR's white is the paper "
-                                       "white below.");
+        ImGui::TextColored(WarnAmber(), "Not used here: HDR10/scRGB picture. NR's white is the paper "
+                                        "white below.");
         HelpMarker("An HDR10 or scRGB picture is already in screen brightness, so NR takes its white from the game's "
                    "HDR paper white, not from an exposure. The greyed settings change nothing.");
 
         // The one brightness control that acts here (DlssNr_ExposureState.h PinnedWhitePoint).
         float nits = DlssNrExposureState::PaperWhiteNits(config->DlssNrDisplayPaperWhiteNits.value_or_default());
 
-        if (ImGui::SliderFloat("Game's HDR paper white", &nits, DlssNrExposureState::kMinPaperWhiteNits,
-                               DlssNrExposureState::kMaxPaperWhiteNits, "%.0f nits", ImGuiSliderFlags_Logarithmic))
+        if (Ui::SliderFloat("Game's HDR paper white", &nits, DlssNrExposureState::kMinPaperWhiteNits,
+                            DlssNrExposureState::kMaxPaperWhiteNits, "%.0f nits", ImGuiSliderFlags_Logarithmic))
             config->DlssNrDisplayPaperWhiteNits = DlssNrExposureState::PaperWhiteNits(nits);
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##displaypaperwhite"))
+        if (Ui::SmallButton("Reset##displaypaperwhite"))
             config->DlssNrDisplayPaperWhiteNits = DlssNrExposureState::kReferenceWhiteNits;
 
         HelpMarker("Set it to the game's own HDR paper white (or UI brightness) setting. Higher: darker input to NR. "
@@ -3622,7 +3735,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                              ? 0
                              : (int) std::min(configuredSource, DlssNrExposureDefault::kSourceAutomatic) + 1;
 
-        if (ImGui::Combo("White point source", &sourceItem, sourceItems, IM_ARRAYSIZE(sourceItems)))
+        if (Ui::Combo("White point source", &sourceItem, sourceItems, IM_ARRAYSIZE(sourceItems)))
         {
             config->DlssNrWhitePointSource =
                 sourceItem == 0 ? DlssNrExposureDefault::kSourceAuto : (uint32_t) (sourceItem - 1);
@@ -3661,7 +3774,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                 if (!vk && ex.seenFrames == 0)
                     ImGui::TextDisabled("Waiting for a frame...");
                 else if (!haveExposure)
-                    ImGui::TextColored(kWarnAmber, "No game exposure available. Using manual paper white.");
+                    ImGui::TextColored(WarnAmber(), "No game exposure available. Using manual paper white.");
                 else if (ex.exposure > 1e-6f)
                 {
                     // Brightness points are keyed by the game's exposure in both scales; the scale only changes what
@@ -3677,7 +3790,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                     const float whiteWithExposure =
                         DlssNrGameScale::WhiteBase(DlssNrGameScale::kWithExposure, ex.preExposure, ex.exposure) * trim;
                     ImGui::TextColored(
-                        ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                        MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)),
                         asIs ? "Game value %.2f  ->  NR level %.2f (Native look), %.2f with Game's setting%s"
                              : "Game value %.2f  ->  NR level %.2f (Game's setting), %.2f with Native look%s",
                         ex.exposure, asIs ? whiteAsIs : whiteWithExposure, asIs ? whiteWithExposure : whiteAsIs,
@@ -3698,7 +3811,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                     const float trim = DlssNrTrim::TrimForKey(
                         baseWhitePoint, DlssNr::AutoTrimEffective(*config), trimAnchors, false);
                     // Middle-grey metering, mode 13 in dlssnr.hlsl: exposure = 0.18 / (0.82 * average scene brightness).
-                    ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                    ImGui::TextColored(MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)),
                                        "Scene brightness %.3f  ->  model white at %.2f",
                                        0.18f / (0.82f * autoEx.exposure), baseWhitePoint * trim);
                     HelpMarker("Measured on the frame before NR. Model white: the brightness treated as full white.");
@@ -3710,7 +3823,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
             else if (source == 2 && vk)
             {
                 // The scan finds Vulkan candidates too, but the Vulkan path resolves source 2 to Paper white.
-                ImGui::TextColored(kWarnAmber, "Scanned exposure is DirectX 12 only. Using Paper white.");
+                ImGui::TextColored(WarnAmber(), "Scanned exposure is DirectX 12 only. Using Paper white.");
             }
             else if (source == 2)
             {
@@ -3723,21 +3836,20 @@ static void RenderExposureControls(Config* config, float menuResScale)
                     const unsigned int watching = (unsigned int) DlssNr::ExposureScan::Report().size();
 
                     if (watching == 0)
-                        ImGui::TextColored(kWarnAmber, "No exposure candidates found.");
+                        ImGui::TextColored(WarnAmber(), "No exposure candidates found.");
                     else
-                        ImGui::TextColored(kWarnAmber,
+                        ImGui::TextColored(WarnAmber(),
                                            "%u candidates; move between bright and dark areas to test them.", watching);
                 }
                 else if (!haveAnchor)
-                    ImGui::TextColored(kWarnAmber,
+                    ImGui::TextColored(WarnAmber(),
                                        "Exposure candidate found. Adjust Paper white, then select Anchor here.");
                 // Once anchored, the scan -> white point readout sits above the sliders below; it is
                 // not repeated up here.
             }
             else if (haveExposure)
             {
-                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
-                                   "Game exposure is available.");
+                ImGui::TextColored(MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)), "Game exposure is available.");
             }
             StatusSlotEnd(exposureSlot, 2);
             ImGui::TreePop();
@@ -3812,7 +3924,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                     liveScan, config->DlssNrScanInverted.value_or_default(),
                     config->DlssNrScanTrim.value_or_default());
 
-                ImGui::TextColored(ImVec4(0.45f, 0.8f, 0.45f, 1.0f),
+                ImGui::TextColored(MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f)),
                                    "Scan %.5f  ->  white point %.2f   (%u point%s)", liveScan, w,
                                    (unsigned) anchors.size(), anchors.size() == 1 ? "" : "s");
             }
@@ -3835,7 +3947,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
             else
                 snprintf(lbl, sizeof(lbl), "Paper white");
 
-            if (ImGui::SliderFloat(lbl, &pw, 0.25f, 2000.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
+            if (Ui::SliderFloat(lbl, &pw, 0.25f, 2000.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
             {
                 if (editingRow)
                 {
@@ -3857,13 +3969,12 @@ static void RenderExposureControls(Config* config, float menuResScale)
         {
             float trim = config->DlssNrScanTrim.value_or_default();
 
-            if (ImGui::SliderFloat("Trim (x the scan)", &trim, 0.25f, 4.0f, "%.2fx",
-                                   ImGuiSliderFlags_Logarithmic))
+            if (Ui::SliderFloat("Trim (x the scan)", &trim, 0.25f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
                 config->DlssNrScanTrim = std::clamp(trim, 0.25f, 4.0f);
 
             ImGui::SameLine();
 
-            if (ImGui::SmallButton("Reset##scantrim"))
+            if (Ui::SmallButton("Reset##scantrim"))
                 config->DlssNrScanTrim = 1.0f;
 
             HelpMarker("Multiplies the calibrated white point. Higher: darker NR input. Lower: brighter. Anchor here "
@@ -3886,7 +3997,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                         ? 0
                         : (int) std::min(configuredScale, DlssNrExposureDefault::kScaleAsIs) + 1;
 
-        if (ImGui::Combo("Starting point##gameexposure", &scale, scaleItems, IM_ARRAYSIZE(scaleItems)))
+        if (Ui::Combo("Starting point##gameexposure", &scale, scaleItems, IM_ARRAYSIZE(scaleItems)))
         {
             const uint32_t before = DlssNr::GameExposureScaleEffective(*config);
             config->DlssNrGameExposureScale = scale == 0 ? DlssNrExposureDefault::kScaleAuto : (uint32_t) (scale - 1);
@@ -3939,7 +4050,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
             const bool followVk = DlssNr::IsRunningVk();
             bool follow = DlssNr::FollowGameOn(*config);
 
-            if (ImGui::Checkbox("Follow the game's exposure", &follow))
+            if (Ui::Checkbox("Follow the game's exposure", &follow))
                 config->DlssNrAutoExposureFollowGame = follow;
 
             HelpMarker("Automatic follows the game's own exposure, so brightness moves with the game (cutscenes, "
@@ -3985,7 +4096,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                     }
                     else if (disagreementShown)
                     {
-                        ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+                        ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
                         // Easing is off in a game whose own exposure moves (DlssNr_FollowGame.h): then only Re-learn.
                         if (calibration.GameMoves())
                             ImGui::TextWrapped("%+.1f EV off Automatic's own exposure. Re-learn in an ordinary scene if "
@@ -4003,7 +4114,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                 }
 
                 // Learns the calibration again from scratch.
-                if (ImGui::SmallButton("Re-learn##autoexposure"))
+                if (Ui::SmallButton("Re-learn##autoexposure"))
                 {
                     DlssNrFollowGame::Instance().Reset();
                     LOG_INFO("DLSS-NR automatic exposure: re-learning the calibration against the game's exposure");
@@ -4018,7 +4129,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
         static const char* const meterNames[] = { "Average", "Percentile (log)" };
         int meter = std::min<int>((int) config->DlssNrAutoExposureMeter.value_or_default(), 1);
 
-        if (ImGui::Combo("Meter", &meter, meterNames, IM_ARRAYSIZE(meterNames)))
+        if (Ui::Combo("Meter", &meter, meterNames, IM_ARRAYSIZE(meterNames)))
             config->DlssNrAutoExposureMeter = (uint32_t) meter;
 
         HelpMarker("How scene brightness is measured.\n"
@@ -4032,21 +4143,21 @@ static void RenderExposureControls(Config* config, float menuResScale)
             float low = config->DlssNrAutoExposureMeterLowPercent.value_or_default();
             float high = config->DlssNrAutoExposureMeterHighPercent.value_or_default();
 
-            if (ImGui::SliderFloat("Ignore darkest", &low, 0.0f, 50.0f, "%.0f%%"))
+            if (Ui::SliderFloat("Ignore darkest", &low, 0.0f, 50.0f, "%.0f%%"))
                 config->DlssNrAutoExposureMeterLowPercent = std::clamp(low, 0.0f, 50.0f);
 
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##meterlow"))
+            if (Ui::SmallButton("Reset##meterlow"))
                 config->DlssNrAutoExposureMeterLowPercent.reset();
 
             HelpMarker("Darkest share of the picture left out of the reading. Higher: ignores more shadow. Default: "
                        "10%.");
 
-            if (ImGui::SliderFloat("Ignore brightest", &high, 50.0f, 100.0f, "%.0f%%"))
+            if (Ui::SliderFloat("Ignore brightest", &high, 50.0f, 100.0f, "%.0f%%"))
                 config->DlssNrAutoExposureMeterHighPercent = std::clamp(high, 50.0f, 100.0f);
 
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##meterhigh"))
+            if (Ui::SmallButton("Reset##meterhigh"))
                 config->DlssNrAutoExposureMeterHighPercent.reset();
 
             HelpMarker("Readings above this brightness are left out. Lower: ignores more highlights. Default: 90%.");
@@ -4054,11 +4165,11 @@ static void RenderExposureControls(Config* config, float menuResScale)
         else
         {
             float protection = config->DlssNrAutoExposureShadowProtection.value_or_default();
-            if (ImGui::SliderFloat("Ignore bright highlights", &protection, 0.0f, 100.0f, "%.0f%%"))
+            if (Ui::SliderFloat("Ignore bright highlights", &protection, 0.0f, 100.0f, "%.0f%%"))
                 config->DlssNrAutoExposureShadowProtection = std::clamp(protection, 0.0f, 100.0f);
 
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##meterprotect"))
+            if (Ui::SmallButton("Reset##meterprotect"))
                 config->DlssNrAutoExposureShadowProtection.reset();
 
             HelpMarker("Stops sky, lamps and reflections darkening the rest. Higher: highlights count less. 0%: "
@@ -4070,24 +4181,24 @@ static void RenderExposureControls(Config* config, float menuResScale)
             config->DlssNrAutoExposureAdaptBrighterSeconds.value_or_default(), DlssNrExposureAdapt::kDefaultBrighterSeconds);
         float adaptDarker = DlssNrExposureAdapt::Seconds(config->DlssNrAutoExposureAdaptDarkerSeconds.value_or_default());
 
-        if (ImGui::SliderFloat("Eye adaptation, to brighter", &adaptBrighter, 0.0f, DlssNrExposureAdapt::kMaxSeconds,
-                               adaptBrighter > 0.0f ? "%.2f s" : "off"))
+        if (Ui::SliderFloat("Eye adaptation, to brighter", &adaptBrighter, 0.0f, DlssNrExposureAdapt::kMaxSeconds,
+                            adaptBrighter > 0.0f ? "%.2f s" : "off"))
             config->DlssNrAutoExposureAdaptBrighterSeconds =
                 DlssNrExposureAdapt::Seconds(adaptBrighter, DlssNrExposureAdapt::kDefaultBrighterSeconds);
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##adaptbrighter"))
+        if (Ui::SmallButton("Reset##adaptbrighter"))
             config->DlssNrAutoExposureAdaptBrighterSeconds.reset();
 
         HelpMarker("How fast brightness follows the scene getting brighter. Higher: slower, steadier. Lower: faster. "
                    "Off: instant. Not used while following the game's exposure.");
 
-        if (ImGui::SliderFloat("Eye adaptation, to darker", &adaptDarker, 0.0f, DlssNrExposureAdapt::kMaxSeconds,
-                               adaptDarker > 0.0f ? "%.2f s" : "off"))
+        if (Ui::SliderFloat("Eye adaptation, to darker", &adaptDarker, 0.0f, DlssNrExposureAdapt::kMaxSeconds,
+                            adaptDarker > 0.0f ? "%.2f s" : "off"))
             config->DlssNrAutoExposureAdaptDarkerSeconds = DlssNrExposureAdapt::Seconds(adaptDarker);
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##adaptdarker"))
+        if (Ui::SmallButton("Reset##adaptdarker"))
             config->DlssNrAutoExposureAdaptDarkerSeconds.reset();
 
         HelpMarker("The same for the scene getting darker. Slower by default, so a brief flash doesn't darken the "
@@ -4102,12 +4213,11 @@ static void RenderExposureControls(Config* config, float menuResScale)
         // of anything that can be bounded here. One tester was still improving at 100.
         float wpScale = config->DlssNrWhitePointScale.value_or_default();
 
-        if (ImGui::SliderFloat("Paper white", &wpScale, 0.25f, 2000.0f, "%.2fx",
-                               ImGuiSliderFlags_Logarithmic))
+        if (Ui::SliderFloat("Paper white", &wpScale, 0.25f, 2000.0f, "%.2fx", ImGuiSliderFlags_Logarithmic))
             config->DlssNrWhitePointScale = wpScale;
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##paperwhite"))
+        if (Ui::SmallButton("Reset##paperwhite"))
             config->DlssNrWhitePointScale = 1.0f;
 
     HelpMarker("Brightness reference for NR's input (linear HDR pictures). Higher: darker input. Lower: brighter "
@@ -4119,11 +4229,11 @@ static void RenderExposureControls(Config* config, float menuResScale)
     // Highlight guard, directly under the white point / trim -- it bounds the model's edit and
     // belongs with the exposure controls it works alongside.
     float maxRatio = config->DlssNrMaxRatio.value_or_default();
-    if (ImGui::SliderFloat("Highlight guard", &maxRatio, 1.0f, MaxHighlightGuard, "%.1fx"))
+    if (Ui::SliderFloat("Highlight guard", &maxRatio, 1.0f, MaxHighlightGuard, "%.1fx"))
         config->DlssNrMaxRatio = maxRatio;
 
     ImGui::SameLine();
-    if (ImGui::SmallButton("Reset##guard"))
+    if (Ui::SmallButton("Reset##guard"))
         config->DlssNrMaxRatio = 2.0f;
 
     HelpMarker("Limits how much NR can brighten a pixel. Lower: fewer highlight changes. Higher: more. In Replace "
@@ -4157,8 +4267,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
             // cannot light up.
             bool meter = config->DlssNrScanMeter.value_or_default();
 
-            if (config->DlssNrWhitePointSource.value_or_default() == 2 &&
-                ImGui::Checkbox("Show exposure meter", &meter))
+            if (config->DlssNrWhitePointSource.value_or_default() == 2 && Ui::Checkbox("Show exposure meter", &meter))
                 config->DlssNrScanMeter = meter;
 
             HelpMarker("Shows the scanned exposure and a colour indicator. Display only.");
@@ -4186,7 +4295,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
             // chosen source and it currently has a value to capture.
             ImGui::BeginDisabled(live <= 0.0f || !isSource);
 
-            if (ImGui::Button("Anchor here"))
+            if (Ui::Button("Anchor here"))
             {
                 // What to capture. Before the first point, the paper white above (an absolute value
                 // with the wide range a fresh game needs). After that, the EFFECTIVE white point the
@@ -4242,7 +4351,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
                     ImGui::PushID((int) i);
 
                     // Delete first, so its click is never swallowed by the row-wide Selectable.
-                    if (ImGui::SmallButton("x"))
+                    if (Ui::SmallButton("x"))
                     {
                         DlssNr::ExposureScan::AnchorRemove((int) i);
                         config->DlssNrScanAnchors = DlssNr::ExposureScan::SerializeAnchors();
@@ -4279,7 +4388,7 @@ static void RenderExposureControls(Config* config, float menuResScale)
             if (anchors.size() == 1)
             {
                 bool inverted = config->DlssNrScanInverted.value_or_default();
-                if (ImGui::Checkbox("Invert exposure tracking", &inverted))
+                if (Ui::Checkbox("Invert exposure tracking", &inverted))
                     config->DlssNrScanInverted = inverted;
 
                 HelpMarker("Reverses how scanned exposure moves the white point. Only with one calibration point.");
@@ -4315,11 +4424,10 @@ static void RenderExposureControls(Config* config, float menuResScale)
                         }
 
                         // Moving is the whole signal, so it is the thing that is coloured.
-                        ImGui::TextColored(c.moves ? ImVec4(0.45f, 0.8f, 0.45f, 1.0f)
-                                                   : ImVec4(0.6f, 0.6f, 0.6f, 1.0f),
-                                           "%zu. %s = %.5f  (seen %.5f..%.5f) %s", i + 1,
-                                           c.shape.c_str(), c.latest, c.lowest, c.highest,
-                                           c.moves ? "MOVES" : "flat so far");
+                        ImGui::TextColored(c.moves ? MenuStyle::Ok(ImVec4(0.45f, 0.8f, 0.45f, 1.0f))
+                                                   : MenuStyle::Dim(ImVec4(0.6f, 0.6f, 0.6f, 1.0f)),
+                                           "%zu. %s = %.5f  (seen %.5f..%.5f) %s", i + 1, c.shape.c_str(), c.latest,
+                                           c.lowest, c.highest, c.moves ? "MOVES" : "flat so far");
                     }
 
                     ImGui::TextDisabled("Move between bright and dark areas to check exposure tracking.");
@@ -4373,55 +4481,17 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
 
         if (deferredActive)
             ImGui::BeginDisabled();
-        if (ImGui::Combo("NR Pass at", &placement, placementNames, IM_ARRAYSIZE(placementNames)))
+        if (Ui::Combo("NR Pass at", &placement, placementNames, IM_ARRAYSIZE(placementNames)))
         {
-            if (placement == 0)
-            {
-                if (finishedPicture)
-                    RetryNr();
-                finishedPicture = false;
-                beforeSr = false;
-                config->DlssNrFinishedPicture = false;
-                config->DlssNrRunBeforeSr = false;
-            }
-            else if (placement == 1)
-            {
-                if (finishedPicture)
-                    RetryNr();
-                finishedPicture = false;
-                beforeSr = true;
-                config->DlssNrFinishedPicture = false;
-                config->DlssNrRunBeforeSr = true;
-            }
-            else
-            {
-                if (!finishedPicture)
-                {
-                    RetryNr();
-                    // Picking Finished Picture starts plain: "Run the model before Super Resolution" (the nested box)
-                    // is a choice of its own, not carried over from the "Before Super Resolution" placement.
-                    beforeSr = false;
-                    config->DlssNrRunBeforeSr = false;
-                }
-                finishedPicture = true;
-                config->DlssNrFinishedPicture = true;
-            }
+            DlssNr::SetPlacement(config, placement);
+            finishedPicture = config->DlssNrFinishedPicture.value_or_default();
+            beforeSr = config->DlssNrRunBeforeSr.value_or_default() ||
+                       (finishedPicture && config->DlssNrDeferredDlss.value_or_default());
         }
         if (deferredActive)
             ImGui::EndDisabled();
 
-        HelpMarker("Where NR runs.\n"
-                   "After Super Resolution (default): on the upscaled picture.\n"
-                   "Before Super Resolution: on the smaller picture; cheaper.\n"
-                   "Finished Picture: after the game's effects; may help green noise, but also changes HUD and menus "
-                   "(DirectX 12, DirectX 11 without OptiScaler's frame generation, and native Vulkan; not on dxvk). "
-                   "On DirectX 12, with native Streamline 2 frame generation and a "
-                   "registered application-picture handoff, NR runs before interpolation; otherwise it pauses. With "
-                   "Optical F5Low's upscaler pass and XeFG or F5Low frame generation, NR runs on the pass's output "
-                   "instead, before frame generation. On Vulkan it needs frame generation off, and does not run "
-                   "through dxvk, the Vulkan frame generation bridge, or a screen in HLG, Display P3 or "
-                   "A2R10G10B10.\n"
-                   "With Ray Reconstruction, NR always runs after.");
+        HelpMarker(kPlacementHelp);
 
         if (finishedPicture && enabled)
         {
@@ -4430,7 +4500,7 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
                 ImGui::TextWrapped("%s", FinishedPictureUnavailableText(State::Instance().currentFeature));
             else if (GameFgPausesFinishedPicture())
             {
-                ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+                ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
                 ImGui::TextWrapped("Paused: the game's own frame generation is on. Turn it off in the game's settings, "
                                    "or pick After Super Resolution.");
                 ImGui::PopStyleColor();
@@ -4444,7 +4514,7 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
         // placement -- progressive disclosure, same as every other mode-gated control in this file.
         if (finishedPicture)
         {
-            if (ImGui::Checkbox("Run the model before Super Resolution", &beforeSr))
+            if (Ui::Checkbox("Run the model before Super Resolution", &beforeSr))
             {
                 config->DlssNrRunBeforeSr = beforeSr;
                 config->DlssNrDeferredDlss = false;
@@ -4461,7 +4531,7 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
         bool deferredDlss = config->DlssNrDeferredDlss.value_or_default();
         if (!finishedPicture)
         {
-            if (ImGui::Checkbox("Generate before SR, apply after SR (DLSS)", &deferredDlss))
+            if (Ui::Checkbox("Generate before SR, apply after SR (DLSS)", &deferredDlss))
                 config->DlssNrDeferredDlss = deferredDlss;
             HelpMarker("Computes NR on the small input, upscales its changes with DLSS, applies them after SR. "
                        "Experimental: may flicker, costs more. Needs DLSS on D3D12; not RR. Turns off Hold frame, "
@@ -4495,7 +4565,7 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
     {
         int precisionChoice = config->DlssNrPrecision.value_or_default() == 4 ? 1 : 0;
         const char* precisions[] = { "NVIDIA (FP8)", "Experimental (FP8+NVFP4 hybrid)" };
-        if (ImGui::Combo("Model precision", &precisionChoice, precisions, IM_ARRAYSIZE(precisions)))
+        if (Ui::Combo("Model precision", &precisionChoice, precisions, IM_ARRAYSIZE(precisions)))
             config->DlssNrPrecision = precisionChoice == 1 ? 4u : 0u;
         HelpMarker("NVIDIA: the original FP8 model. Default.\n"
                    "FP8+NVFP4: this fork's mixed-precision model for RTX 50; output may differ slightly. D3D12 only.");
@@ -4508,11 +4578,12 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
         const bool engineRuns = DlssNr::Engine::EngineRunning();
         const auto engineKind = DlssNr::Engine::LatchedKindNow();
         const bool engineReuses = engineRuns && DlssNr::EngineRules::KindHasReuse(engineKind);
-        // A pass on Preset B or Default keeps the DLL's own kernels beside the engine's Preset A passes: its Reuse
-        // setting is the one of those kernels (fp8 or plain FP16)
+        // A pass the set does not run (Preset B without its Model B, Default on a DLL without the small model) keeps
+        // the DLL's own kernels beside the engine's passes: its Reuse setting is the one of those kernels (fp8 or
+        // plain FP16)
         const auto runPresets = RunningPassPresets(config);
-        const bool dllPasses = !engineRuns || std::any_of(runPresets.begin(), runPresets.end(),
-                                                          [](unsigned preset) { return preset != 1u; });
+        const bool dllPasses = !engineRuns || std::any_of(runPresets.begin(), runPresets.end(), [](unsigned preset)
+                                                          { return !DlssNr::Engine::PassOnEngine(preset); });
         const bool everyPassOnEngine = engineRuns && !dllPasses;
         const bool kernelsSeen =
             engineRuns ? (!dllPasses || DlssNrNative::VitKernelsSeen()) : DlssNrNative::VitKernelsSeen();
@@ -4525,17 +4596,18 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
         if (showFp8Box)
         {
             ImGui::BeginDisabled(everyPassOnEngine && !engineReuses);
-            if (ImGui::Checkbox(engineRuns    ? "Reuse bottleneck##engine"
-                                : kernelsSeen ? "Reuse bottleneck"
-                                              : "Reuse bottleneck: FP8 kernels",
-                                &vitReuse))
+            if (Ui::Checkbox(engineRuns    ? "Reuse bottleneck##engine"
+                             : kernelsSeen ? "Reuse bottleneck"
+                                           : "Reuse bottleneck: FP8 kernels",
+                             &vitReuse))
                 config->DlssNrVitEvery = vitReuse ? 2u : 1u;
-            HelpMarker(engineRuns && !engineReuses
-                           ? "Reuses the model's slowest-changing stage every other frame. It does not apply to the "
-                             "INT8 and FP8 sets: their Preset A passes run in full every frame. Passes on the DLL's "
-                             "own kernels follow it. On by default."
-                           : "Reuses the model's slowest-changing stage every other frame. Saves about a tenth of NR's "
-                             "GPU time; fast motion can look slightly softer. On by default.");
+            HelpMarker(
+                engineRuns && !engineReuses
+                    ? "Reuses the model's slowest-changing stage every other frame. It does not apply to the "
+                      "INT8 and FP8 sets: the passes they run compute the whole model every frame. Passes on the DLL's "
+                      "own kernels follow it. On by default."
+                    : "Reuses the model's slowest-changing stage every other frame. Saves about a tenth of NR's "
+                      "GPU time; fast motion can look slightly softer. On by default.");
             ImGui::EndDisabled();
             if (everyPassOnEngine && !engineReuses)
                 ImGui::TextDisabled("Not available: every pass runs on the %s engine, which computes the whole model "
@@ -4544,16 +4616,17 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
         }
         if (!kernelsSeen || plainKernels)
         {
-            if (ImGui::Checkbox(kernelsSeen ? "Reuse bottleneck##plain" : "Reuse bottleneck: plain FP16 kernels",
-                                &vitReusePlain))
+            if (Ui::Checkbox(kernelsSeen ? "Reuse bottleneck##plain" : "Reuse bottleneck: plain FP16 kernels",
+                             &vitReusePlain))
                 config->DlssNrVitEveryPlain = vitReusePlain ? 2u : 1u;
             HelpMarker("Reuses the model's slowest-changing stage every other frame, for the plain FP16 kernels (used "
                        "by some modified DLSS-NR DLLs). On by default.");
         }
-        ImGui::TextDisabled(
-            "Kernel set in use: %s",
-            engineRuns ? (std::string(DlssNr::EngineRules::KindLabel(engineKind)) + " engine (Preset A)").c_str()
-                       : kernelSet);
+        ImGui::TextDisabled("Kernel set in use: %s", engineRuns
+                                                         ? (std::string(DlssNr::EngineRules::KindLabel(engineKind)) +
+                                                            " engine (" + EnginePresetWords() + ")")
+                                                               .c_str()
+                                                         : kernelSet);
         if (precisionChoice > 0 && DlssNr::IsRunningVk())
         {
             // The hybrid rewrites the model's kernels through NvAPI's D3D12 entry points; on Vulkan the model runs
@@ -4575,7 +4648,7 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
                             "Details in OptiScaler.log.";
             if (hybridWhy != nullptr)
             {
-                ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+                ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
                 ImGui::TextWrapped("%s", hybridWhy);
                 ImGui::PopStyleColor();
             }
@@ -4605,57 +4678,57 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
             if (ImGui::TreeNode("Debug##detailReuse"))
             {
                 bool detailReuseDebug = config->DlssNrDetailReuseDebug.value_or_default();
-                if (ImGui::Checkbox("Show dropped detail", &detailReuseDebug))
+                if (Ui::Checkbox("Show dropped detail", &detailReuseDebug))
                     config->DlssNrDetailReuseDebug = detailReuseDebug;
                 HelpMarker("On reused frames, paints magenta where the moved detail was dropped and cyan where Fill "
                            "replaced it.\nFor testing.");
                 float fill = config->DlssNrDetailReuseFill.value_or_default();
-                if (ImGui::SliderFloat("Fill dropped detail", &fill, 0.0f, 1.0f, "%.2f"))
+                if (Ui::SliderFloat("Fill dropped detail", &fill, 0.0f, 1.0f, "%.2f"))
                     config->DlssNrDetailReuseFill = std::clamp(fill, 0.0f, 1.0f);
                 HelpMarker("Fills areas where moved detail was dropped with NR detail from nearby pixels of the same "
                            "surface. Higher: fills more. 0: those areas show the game's picture. Default: 1.");
                 float steady = config->DlssNrDetailReuseSteady.value_or_default();
-                if (ImGui::SliderFloat("Steady full frames", &steady, 0.0f, 1.0f, "%.2f"))
+                if (Ui::SliderFloat("Steady full frames", &steady, 0.0f, 1.0f, "%.2f"))
                     config->DlssNrDetailReuseSteady = std::clamp(steady, 0.0f, 1.0f);
                 HelpMarker("Pulls full frames toward the reused detail so the two differ less. Higher: less pumping, a "
                            "little lag on motion. Default: 0 (off).");
                 ImGui::SeparatorText("How far a moved sample is trusted");
                 float depthTolerance = DlssNr::DetailReuseDepthToleranceEffective(*config);
-                if (ImGui::SliderFloat("Depth tolerance", &depthTolerance, 0.0f, 1.0f, "%.3f"))
+                if (Ui::SliderFloat("Depth tolerance", &depthTolerance, 0.0f, 1.0f, "%.3f"))
                     config->DlssNrDetailReuseDepthTolerance = std::clamp(depthTolerance, 0.0f, 1.0f);
                 HelpMarker(
                     "How different the depth may be before moved detail is dropped. Higher: keeps detail on water "
                     "and glass, may smear. Lower: drops more. Default: 0.051 (RDR2: 0.267).");
                 float clipGamma = config->DlssNrDetailReuseClipGamma.value_or_default();
-                if (ImGui::SliderFloat("Colour box", &clipGamma, 0.0f, 10.0f, "%.2f sigma"))
+                if (Ui::SliderFloat("Colour box", &clipGamma, 0.0f, 10.0f, "%.2f sigma"))
                     config->DlssNrDetailReuseClipGamma = std::clamp(clipGamma, 0.0f, 10.0f);
                 HelpMarker("How different the colour may be before moved detail is dropped. Higher: keeps detail on "
                            "busy, noisy content. Lower: drops more. Default: 1.25.");
                 float clipFalloff = config->DlssNrDetailReuseClipFalloff.value_or_default();
-                if (ImGui::SliderFloat("Colour falloff", &clipFalloff, 0.01f, 10.0f, "%.2f sigma"))
+                if (Ui::SliderFloat("Colour falloff", &clipFalloff, 0.01f, 10.0f, "%.2f sigma"))
                     config->DlssNrDetailReuseClipFalloff = std::clamp(clipFalloff, 0.01f, 10.0f);
                 HelpMarker(
                     "How gradually trust fades past that limit. Higher: softer. Lower: all-or-nothing (speckles). "
                     "Never 0. Default: 1.00.");
                 float sigmaFloor = config->DlssNrDetailReuseSigmaFloor.value_or_default();
-                if (ImGui::SliderFloat("Flat area floor", &sigmaFloor, 0.0f, 1.0f, "%.3f"))
+                if (Ui::SliderFloat("Flat area floor", &sigmaFloor, 0.0f, 1.0f, "%.3f"))
                     config->DlssNrDetailReuseSigmaFloor = std::clamp(sigmaFloor, 0.0f, 1.0f);
                 HelpMarker(
                     "Smallest colour range used on flat areas, so their noise doesn't drop their detail. Higher: "
                     "keeps more on flat areas. Default: 0.010.");
                 bool withFg = config->DlssNrDetailReuseWithFg.value_or_default();
-                if (ImGui::Checkbox("Keep on with frame generation", &withFg))
+                if (Ui::Checkbox("Keep on with frame generation", &withFg))
                     config->DlssNrDetailReuseWithFg = withFg;
                 HelpMarker("Keeps detail reuse running with frame generation. Off: reuse pauses while frame generation "
                            "runs. On by default.");
                 float minFps = config->DlssNrDetailReuseMinFps.value_or_default();
-                if (ImGui::SliderFloat("Minimum frame rate", &minFps, 0.0f, 120.0f, "%.0f fps"))
+                if (Ui::SliderFloat("Minimum frame rate", &minFps, 0.0f, 120.0f, "%.0f fps"))
                     config->DlssNrDetailReuseMinFps = std::clamp(minFps, 0.0f, 240.0f);
                 HelpMarker(
                     "Reuse runs only above this rendered frame rate; below it every frame runs the model. Higher: "
                     "stops reusing sooner. 0: no minimum. Default: 25.");
                 float maxDropped = config->DlssNrDetailReuseMaxDropped.value_or_default();
-                if (ImGui::SliderFloat("Pause while moving fast", &maxDropped, 0.0f, 50.0f, "%.0f%% dropped"))
+                if (Ui::SliderFloat("Pause while moving fast", &maxDropped, 0.0f, 50.0f, "%.0f%% dropped"))
                     config->DlssNrDetailReuseMaxDropped = std::clamp(maxDropped, 0.0f, 50.0f);
                 HelpMarker("Runs the model every frame while more than this share of the picture is new (fast turns), "
                            "where reuse flickers at the edges. Lower: pauses sooner. 0: never. Default: 10%.");
@@ -4715,7 +4788,7 @@ static void RenderOptionsPage(Config* config, float menuResScale, const NrCommon
         // The NR toggle key is shown beside Enable Neural Rendering at the top of every NR page.
 
         bool applyModel = config->DlssNrApplyModel.value_or_default();
-        if (ImGui::Checkbox("Apply the model", &applyModel))
+        if (Ui::Checkbox("Apply the model", &applyModel))
             config->DlssNrApplyModel = applyModel;
 
         HelpMarker("Show or hide the NR effect. The model still runs when hidden.\nDisable Enable Neural Rendering to "
@@ -4736,7 +4809,7 @@ static void RenderLutSection(Config* config)
     const std::string current = config->DlssNrLutFile.value_or_default();
     const std::string preview = current.empty() ? "(none)" : std::filesystem::path(current).filename().string();
 
-    if (ImGui::BeginCombo("Input LUT", preview.c_str()))
+    if (Ui::BeginCombo("Input LUT", preview.c_str()))
     {
         const bool noneSelected = current.empty();
         if (ImGui::Selectable("(none)", noneSelected))
@@ -4757,7 +4830,7 @@ static void RenderLutSection(Config* config)
     }
 
     ImGui::SameLine();
-    if (ImGui::SmallButton("Rescan##lut"))
+    if (Ui::SmallButton("Rescan##lut"))
         lutFiles = ScanLutFolder();
 
     HelpMarker("Applies a colour grade (.cube LUT) to the picture NR works from. Put files in OptiScaler\\LUTs and "
@@ -4767,11 +4840,11 @@ static void RenderLutSection(Config* config)
     if (!current.empty())
     {
         float strength = config->DlssNrLutStrength.value_or_default();
-        if (ImGui::SliderFloat("LUT strength", &strength, 0.0f, 1.0f, "%.2f"))
+        if (Ui::SliderFloat("LUT strength", &strength, 0.0f, 1.0f, "%.2f"))
             config->DlssNrLutStrength = strength;
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##lutstrength"))
+        if (Ui::SmallButton("Reset##lutstrength"))
             config->DlssNrLutStrength = 1.0f;
 
         HelpMarker("How much of the LUT's grade reaches the image. 0 = no effect, 1 = the full grade.");
@@ -4799,7 +4872,7 @@ static void RenderLutSection(Config* config)
             // necessarily mean nothing is loaded -- a working LUT stays active if a later, different
             // path fails (DlssNr_Lut.h's documented contract) -- so this is shown alongside, not
             // instead of, the line above.
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+            ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
             ImGui::TextWrapped("%s: %s", std::filesystem::path(lutStatus.attemptedPath).filename().string().c_str(),
                                lutStatus.error.c_str());
             ImGui::PopStyleColor();
@@ -4835,6 +4908,10 @@ static std::string LookInputPreview(int setting, const DlssNr::LayerInput* found
         text += std::string(", but gets ") + DlssNr::LutSpaceName(found->given);
     return text;
 }
+
+static const char* const kLutStrengthHelp =
+    "Fades all LUTs and Adjustments together. 0: the picture without them. 1 (default): the full grade. Each LUT keeps "
+    "its own strength.";
 
 // F5LUT: a stack of up to four .cube LUTs graded onto the picture NR returns, or the upscaler's output with NR off
 // (memory/plans/2026-10-31-nr-lut-chain.md, 2026-11-01-f5lut-image-page.md). Unlike the Input LUT the model never sees
@@ -4876,10 +4953,28 @@ static void RenderPostLutSection(Config* config)
 
     // The whole page's switch. Off greys the list out and keeps every setting; Status stays readable.
     bool stackOn = config->DlssNrPostLutStackEnabled.value_or_default();
-    if (ImGui::Checkbox("Enable LUTs##postlutstack", &stackOn))
+    if (Ui::Checkbox("Enable LUTs##postlutstack", &stackOn))
         config->DlssNrPostLutStackEnabled = stackOn;
-    ImGui::Spacing();
     ImGui::BeginDisabled(!stackOn);
+
+    // A layer's row: list, label, tick box, two arrows, x. Where that is wider than the window (the Compact view's side
+    // panel) the lists and sliders give way, so the x stays in reach.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 arrowSize(ImGui::GetFontSize() + style.FramePadding.x * 2.0f, ImGui::GetFontSize());
+    const float rowRest = style.ItemInnerSpacing.x + ImGui::CalcTextSize("LUT strength 4").x +
+                          style.ItemSpacing.x * 4.0f + ImGui::GetFrameHeight() * 1.6f + arrowSize.x * 2.0f +
+                          Ui::ButtonWidth("x");
+    ImGui::PushItemWidth(std::min(ImGui::CalcItemWidth(),
+                                  std::max(ImGui::GetContentRegionAvail().x - rowRest, ImGui::GetFontSize() * 7.0f)));
+
+    float overall = DlssNr::PostLutStackStrength(*config);
+    if (Ui::SliderFloat("Overall strength##postlutstack", &overall, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+        config->DlssNrPostLutStackStrength = overall;
+    ImGui::SameLine();
+    if (Ui::SmallButton("Reset##postlutstackstrength"))
+        config->DlssNrPostLutStackStrength = 1.0f;
+    HelpMarker(kLutStrengthHelp);
+    ImGui::Spacing();
 
     // The empty row follows a layer, so it goes with the last one (and at the cap there is no room for it).
     if (addRow && (layers.empty() || (int) layers.size() >= kMax))
@@ -4893,10 +4988,8 @@ static void RenderPostLutSection(Config* config)
     // Every row's buttons start in one column, past the widest label any row can have, and a button that does not apply
     // to a row (up on the first, down on the last) is shown disabled rather than left out, so nothing shifts between
     // rows. The move buttons are drawn arrows (the menu font has no ▲ ▼ glyphs), as tall as the small x beside them.
-    const ImGuiStyle& style = ImGui::GetStyle();
     const float buttonsX = ImGui::GetCursorPosX() + ImGui::CalcItemWidth() + style.ItemInnerSpacing.x +
                            ImGui::CalcTextSize("LUT strength 4").x + style.ItemSpacing.x;
-    const ImVec2 arrowSize(ImGui::GetFontSize() + style.FramePadding.x * 2.0f, ImGui::GetFontSize());
 
     for (int row = 0; row < rows; ++row)
     {
@@ -4907,7 +5000,7 @@ static void RenderPostLutSection(Config* config)
         // "###": the ID stays the row's when its label gains a number.
         const std::string label = (rows > 1 ? "Post LUT " + id : std::string("Post LUT")) + "###postlut" + id;
 
-        if (ImGui::BeginCombo(label.c_str(), preview.c_str()))
+        if (Ui::BeginCombo(label.c_str(), preview.c_str()))
         {
             if (ImGui::Selectable("(none)", current.empty()) && filled)
                 removeRow = row;
@@ -4936,7 +5029,7 @@ static void RenderPostLutSection(Config* config)
         {
             ImGui::SameLine(buttonsX);
             bool enabled = layers[row].enabled;
-            if (ImGui::Checkbox(("##postluton" + id).c_str(), &enabled))
+            if (Ui::Checkbox(("##postluton" + id).c_str(), &enabled))
             {
                 layers[row].enabled = enabled;
                 store();
@@ -4964,13 +5057,13 @@ static void RenderPostLutSection(Config* config)
             ImGui::EndDisabled();
 
             ImGui::SameLine();
-            if (ImGui::SmallButton(("x##postlutremove" + id).c_str()))
+            if (Ui::SmallButton(("x##postlutremove" + id).c_str()))
                 removeRow = row;
         }
         else if (addRow)
         {
             ImGui::SameLine(buttonsX);
-            if (ImGui::SmallButton(("x##postlutremove" + id).c_str()))
+            if (Ui::SmallButton(("x##postlutremove" + id).c_str()))
                 addRow = false;
         }
 
@@ -4983,7 +5076,7 @@ static void RenderPostLutSection(Config* config)
                 LookInputPreview(layers[row].input, reported ? &status.inputs[row] : nullptr);
             const std::string inputLabel =
                 (rows > 1 ? "Look input " + id : std::string("Look input")) + "###postlutinput" + id;
-            if (ImGui::BeginCombo(inputLabel.c_str(), inputPreview.c_str()))
+            if (Ui::BeginCombo(inputLabel.c_str(), inputPreview.c_str()))
             {
                 for (int choice = DlssNr::kLookInputAuto; choice < (int) DlssNr::LutSpace::Count; ++choice)
                 {
@@ -5003,14 +5096,14 @@ static void RenderPostLutSection(Config* config)
             float strength = layers[row].strength;
             const std::string sliderLabel =
                 (rows > 1 ? "LUT strength " + id : std::string("LUT strength")) + "###postlutstrength" + id;
-            if (ImGui::SliderFloat(sliderLabel.c_str(), &strength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+            if (Ui::SliderFloat(sliderLabel.c_str(), &strength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
             {
                 layers[row].strength = strength;
                 store();
             }
 
             ImGui::SameLine(buttonsX);
-            if (ImGui::SmallButton(("Reset##postlutstrengthreset" + id).c_str()))
+            if (Ui::SmallButton(("Reset##postlutstrengthreset" + id).c_str()))
             {
                 layers[row].strength = 1.0f;
                 store();
@@ -5021,6 +5114,8 @@ static void RenderPostLutSection(Config* config)
         if (row + 1 < rows)
             ImGui::Spacing();
     }
+
+    ImGui::PopItemWidth();
 
     if (removeRow >= 0 && removeRow < (int) layers.size())
     {
@@ -5039,11 +5134,11 @@ static void RenderPostLutSection(Config* config)
     // One toolbar under the list: Add LUT (when there is a layer and room for another), Rescan, and the help.
     if (!layers.empty() && (int) layers.size() < kMax && !addRow)
     {
-        if (ImGui::SmallButton("Add LUT##postlut"))
+        if (Ui::SmallButton("Add LUT##postlut"))
             addRow = true;
         ImGui::SameLine();
     }
-    if (ImGui::SmallButton("Rescan##postlut"))
+    if (Ui::SmallButton("Rescan##postlut"))
         lutFiles = ScanLutFolder();
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -5101,7 +5196,7 @@ static void RenderPostLutSection(Config* config)
         }
         else if (!status.failedPath.empty() || !status.error.empty())
         {
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+            ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
             if (!status.failedPath.empty())
                 ImGui::TextWrapped("%s: %s", std::filesystem::path(status.failedPath).filename().string().c_str(),
                                    status.error.c_str());
@@ -5112,7 +5207,7 @@ static void RenderPostLutSection(Config* config)
         else if (status.loaded && status.endsIn != DlssNr::LutSpace::Display)
         {
             // A conversion LUT with no look after it: the screen shows the flat log signal.
-            ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+            ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
             ImGui::TextWrapped(
                 "The stack ends in %s, not a picture: add or switch on a look made for it after this LUT.",
                 DlssNr::LutSpaceName(status.endsIn));
@@ -5165,7 +5260,7 @@ static void RenderEdgeCompression(Config* config, float menuResScale, const NrCo
 
     bool on = config->DlssNrSpatialCompression.value_or_default();
 
-    if (ImGui::Checkbox("Compress screen edges (experimental)", &on))
+    if (Ui::Checkbox("Compress screen edges (experimental)", &on))
         config->DlssNrSpatialCompression = on;
 
     HelpMarker("NR works on fewer pixels: the middle stays sharp, the edges are squeezed and stretched back. Saves "
@@ -5184,7 +5279,7 @@ static void RenderEdgeCompression(Config* config, float menuResScale, const NrCo
     { return settings.smoothCurve && autoAdjust ? n.smoothCenter : n.center; };
 
     bool smoothCurve = settings.smoothCurve;
-    if (ImGui::Checkbox("Smooth curve##edgecompression", &smoothCurve))
+    if (Ui::Checkbox("Smooth curve##edgecompression", &smoothCurve))
     {
         settings.smoothCurve = smoothCurve;
 
@@ -5205,7 +5300,7 @@ static void RenderEdgeCompression(Config* config, float menuResScale, const NrCo
     if (settings.smoothCurve)
     {
         bool autoAdjustValue = autoAdjust;
-        if (ImGui::Checkbox("Smaller middle for the smooth curve##edgecompression", &autoAdjustValue))
+        if (Ui::Checkbox("Smaller middle for the smooth curve##edgecompression", &autoAdjustValue))
         {
             config->DlssNrSpatialAutoAdjustCenter = autoAdjustValue;
 
@@ -5225,7 +5320,7 @@ static void RenderEdgeCompression(Config* config, float menuResScale, const NrCo
     }
 
     bool areaPacking = settings.areaPacking;
-    if (ImGui::Checkbox("Area packing##edgecompression", &areaPacking))
+    if (Ui::Checkbox("Area packing##edgecompression", &areaPacking))
     {
         settings.areaPacking = areaPacking;
         StoreSpatialSettings(config, settings);
@@ -5241,7 +5336,7 @@ static void RenderEdgeCompression(Config* config, float menuResScale, const NrCo
     else
         std::snprintf(preview, sizeof(preview), "Custom");
 
-    if (ImGui::BeginCombo("Layout", preview))
+    if (Ui::BeginCombo("Layout", preview))
     {
         for (int i = 0; i != 3; ++i)
         {
@@ -5281,7 +5376,7 @@ static void RenderEdgeCompression(Config* config, float menuResScale, const NrCo
 
     // The layout on screen: not saved, and only while the menu is open.
     static bool showLayout = false;
-    ImGui::Checkbox("Show the layout on screen##edgecompression", &showLayout);
+    Ui::Checkbox("Show the layout on screen##edgecompression", &showLayout);
     HelpMarker("Draws two outlines over the game while this menu is open: cyan around the sharp middle, orange around the "
                "part of the picture NR works on. Outside the orange line the picture is not used by NR's model at all. "
                "It is not saved and never appears in what NR is shown.");
@@ -5441,7 +5536,7 @@ static void RenderSeveralViews(Config* config, float menuResScale, bool beforeSr
         const std::string label =
             ViewName(v, views.screens) + "  " + ViewText(v.rect) + "##multiviewslot" + std::to_string(v.slot);
 
-        if (ImGui::Checkbox(label.c_str(), &on))
+        if (Ui::Checkbox(label.c_str(), &on))
         {
             mask = on ? (mask | bit) : (mask & ~bit);
             config->DlssNrMultiViewScreens = mask;
@@ -5462,11 +5557,11 @@ static void RenderSeveralViews(Config* config, float menuResScale, bool beforeSr
     // A single screen of a shared picture has to be handled before SR; after it the model would run on every screen.
     if (screenTicked && !beforeSr)
     {
-        ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+        ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
         ImGui::TextWrapped("A screen needs \"Run before SR\": after SR the model would run on every screen, so NR does "
                            "not run on the ticked screens until it is on.");
         ImGui::PopStyleColor();
-        if (ImGui::SmallButton("Set in NR Options##multiviewbeforesr"))
+        if (Ui::SmallButton("Set in NR Options##multiviewbeforesr"))
             MenuPages::RequestPage(MenuPages::Page::NrOptions);
     }
 }
@@ -5493,7 +5588,7 @@ static void RenderOtherFeatures(Config* config, float menuResScale)
 
     static const char* const kModes[] = { "Leave as they are", "A model of their own", "Share the main model" };
     int selected = (int) (mode < 3 ? mode : 0);
-    if (ImGui::Combo("Other DLSS features##secondaryfeatures", &selected, kModes, 3))
+    if (Ui::Combo("Other DLSS features##secondaryfeatures", &selected, kModes, 3))
         config->DlssNrSecondaryFeatures = (uint32_t) selected;
     HelpMarker("Leave as they are: NR works on the main picture only; the others stay as DLSS made them.\n"
                "A model of their own: each gets its own model and history (more GPU time and video memory). It uses "
@@ -5540,7 +5635,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
                                                : (int) lroundf(config->DlssNrWorkingScale.value_or_default() * 100.0f);
 
         ImGui::BeginDisabled(autoActive);
-        if (ImGui::SliderInt("Model resolution", &scalePercent, 25, 200, "%d%%"))
+        if (Ui::SliderInt("Model resolution", &scalePercent, 25, 200, "%d%%"))
             pendingScale = scalePercent;
 
         // Captured right here, before the Reset button below becomes the new "last item" --
@@ -5550,7 +5645,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
         const bool sliderReleased = ImGui::IsItemDeactivatedAfterEdit();
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##modelresolution"))
+        if (Ui::SmallButton("Reset##modelresolution"))
         {
             config->DlssNrWorkingScale = 1.0f;
             pendingScale = -1;
@@ -5567,15 +5662,9 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
         }
 
         if (DlssNr::SuperiorScaling::Enabled(*config))
-            HelpMarker(
-                "Size NR works at, relative to its input. Lower: faster, less fine detail. Above 100%: costs more. "
-                "The game's resolution is unchanged.\n\n"
-                "With Superior Scaling, some percentages may look unusual or differ noticeably from NR at full "
-                "resolution. If so, try a few percentage points higher or lower.");
+            HelpMarker((std::string(kModelResolutionHelp) + kSuperiorResolutionHelp).c_str());
         else
-            HelpMarker(
-                "Size NR works at, relative to its input. Lower: faster, less fine detail. Above 100%: costs more. "
-                "The game's resolution is unchanged.");
+            HelpMarker(kModelResolutionHelp);
 
         {
             unsigned int modelWidth = 0;
@@ -5592,7 +5681,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
                                     (modelWidth + 1) / 2, (modelHeight + 1) / 2);
         }
 
-        if (ImGui::Checkbox("Auto (post-SR only)", &resolutionAuto))
+        if (Ui::Checkbox("Auto (post-SR only)", &resolutionAuto))
             config->DlssNrModelResolutionAuto = resolutionAuto;
         HelpMarker("Sets Model resolution to the upscaler's own render-to-output ratio when NR runs after SR. Ignored "
                    "when NR runs before SR.");
@@ -5613,7 +5702,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
             if (ds < 0 || ds >= IM_ARRAYSIZE(dsNames))
                 ds = (int) Scaler::Lanczos3;
 
-            if (ImGui::Combo("Downscaler (NR)", &ds, dsNames, IM_ARRAYSIZE(dsNames)))
+            if (Ui::Combo("Downscaler (NR)", &ds, dsNames, IM_ARRAYSIZE(dsNames)))
                 config->DlssNrScalingDownscaler = (Scaler) ds;
 
             HelpMarker("Filter used to reduce NR output when Model resolution exceeds 100%.\nSharper filters may "
@@ -5646,7 +5735,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
             ImGui::Indent();
             float shown = std::min(value, most);
 
-            if (ImGui::SliderFloat(label, &shown, 0.0f, most, "%.2f"))
+            if (Ui::SliderFloat(label, &shown, 0.0f, most, "%.2f"))
             {
                 value = shown;
                 changed = true;
@@ -5654,7 +5743,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
 
             ImGui::SameLine();
 
-            if (ImGui::SmallButton(resetId))
+            if (Ui::SmallButton(resetId))
             {
                 value = 1.0f;
                 changed = true;
@@ -5684,7 +5773,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
             strength("Strength##inputflattenstrength", "Reset##inputflattenstrength", styles.flattenStrength,
                      DlssNrInput::FlattenStyle(styles.flatten));
 
-        changed |= ImGui::Checkbox("Structure hint##inputstructure", &styles.structure);
+        changed |= Ui::Checkbox("Structure hint##inputstructure", &styles.structure);
         HelpMarker("Raises local contrast (brightness only) so NR has more structure to follow; high strength blurs "
                    "with a composed curve. Strength 0 to 3.");
 
@@ -5694,7 +5783,7 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
 
         if (DlssNrInput::Any(styles))
         {
-            changed |= ImGui::Checkbox("Faces only (skin mask)##inputstyle", &styles.facesOnly);
+            changed |= Ui::Checkbox("Faces only (skin mask)##inputstyle", &styles.facesOnly);
             HelpMarker(
                 "Apply the input styles only on skin, by the same mask as the skin controls (Colour: skin and "
                 "environment, mask source). By colour, warm materials can match too and coloured light can hide "
@@ -5724,15 +5813,19 @@ static void RenderInputPage(Config* config, float menuResScale, const NrCommon& 
 
 // The model resolution NR applies, as a percentage: the slider, or with Auto (post-SR only) the
 // ratio the runtime derived from render:output. The same rule the Input page uses for its slider.
-static float AppliedModelScale(Config* config, const NrCommon& nr)
+static bool ModelResolutionAutoActive(Config* config, const NrCommon& nr)
 {
     const bool beforeSr = config->DlssNrRunBeforeSr.value_or_default() ||
                           (nr.finishedPicture && config->DlssNrDeferredDlss.value_or_default());
     const auto activeFeature = State::Instance().currentFeature;
     const bool rayReconstruction = activeFeature && activeFeature->GetUpscalerType() == Upscaler::DLSSD;
-    const bool autoActive = config->DlssNrModelResolutionAuto.value_or_default() && (!beforeSr || rayReconstruction);
+    return config->DlssNrModelResolutionAuto.value_or_default() && (!beforeSr || rayReconstruction);
+}
 
-    return autoActive ? DlssNr::CurrentModelResolutionPercent() / 100.0f : config->DlssNrWorkingScale.value_or_default();
+static float AppliedModelScale(Config* config, const NrCommon& nr)
+{
+    return ModelResolutionAutoActive(config, nr) ? DlssNr::CurrentModelResolutionPercent() / 100.0f
+                                                 : config->DlssNrWorkingScale.value_or_default();
 }
 
 // NR Output, including Effect strength.
@@ -5760,7 +5853,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         const char* preview = !reduced && !superior && enlarge == 1   ? "Classic (saved: Matched residual)"
                               : !reduced && !superior && enlarge == 2 ? "Classic (saved: NVIDIA residual)"
                                                                       : enlargeNames[enlarge];
-        if (ImGui::BeginCombo("Upscale Mode", preview))
+        if (Ui::BeginCombo("Upscale Mode", preview))
         {
             for (int i = 0; i < IM_ARRAYSIZE(enlargeNames); ++i)
             {
@@ -5803,7 +5896,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
             const bool srUnavailable =
                 nr.vulkan ? DlssNr::SuperiorSrUnavailableVk() : DlssNr::SuperiorScaling::SrUnavailable();
             ImGui::BeginDisabled(srUnavailable);
-            if (ImGui::Combo("DLSS to temporally stabilize NR", &preset, presets, IM_ARRAYSIZE(presets)))
+            if (Ui::Combo("DLSS to temporally stabilize NR", &preset, presets, IM_ARRAYSIZE(presets)))
                 config->DlssNrSuperiorScalingPreset = choices[preset];
             ImGui::EndDisabled();
             HelpMarker("No DLSS - Best performance, lowest NR stability. Use when the current game and OptiScaler "
@@ -5818,7 +5911,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
                                                       config->DlssNrSuperiorScalingPreset.value_or_default()) ==
                                                       DlssNr::SuperiorScaling::NoPrivateDlss);
             bool atNative = config->DlssNrSuperiorAtNative.value_or_default();
-            if (ImGui::Checkbox("Also at 100% and above", &atNative))
+            if (Ui::Checkbox("Also at 100% and above", &atNative))
                 config->DlssNrSuperiorAtNative = atNative;
             ImGui::EndDisabled();
             HelpMarker(
@@ -5851,7 +5944,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         static const char* upscaleMethodNames[] = { "Bilinear (fast)", "SGSR1" };
         int upscaleMethod = (int) std::min(config->DlssNrReducedUpscaleMethod.value_or_default(), 1u);
 
-        if (ImGui::Combo("Upscale Method", &upscaleMethod, upscaleMethodNames, IM_ARRAYSIZE(upscaleMethodNames)))
+        if (Ui::Combo("Upscale Method", &upscaleMethod, upscaleMethodNames, IM_ARRAYSIZE(upscaleMethodNames)))
             config->DlssNrReducedUpscaleMethod = (uint32_t) upscaleMethod;
 
         if (!reduced || superior)
@@ -5880,7 +5973,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         const char* encodingItems[IM_ARRAYSIZE(encodingNames)];
         std::copy(std::begin(encodingNames), std::end(encodingNames), encodingItems);
         encodingItems[0] = autoEncoding.c_str();
-        if (ImGui::Combo("Colour Encoding", &encoding, encodingItems, IM_ARRAYSIZE(encodingItems)))
+        if (Ui::Combo("Colour Encoding", &encoding, encodingItems, IM_ARRAYSIZE(encodingItems)))
         {
             config->DlssNrColourEncoding = (uint32_t) encoding;
             LOG_INFO("DLSS-NR colour encoding set to {}", encodingNames[encoding]);
@@ -5899,7 +5992,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
             if (!status.warning.empty())
             {
                 // Wrapped: the sentence is longer than the menu is wide.
-                ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+                ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
                 ImGui::TextWrapped("%s", status.warning.c_str());
                 ImGui::PopStyleColor();
             }
@@ -5937,7 +6030,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         {
             static const char* sdrNames[] = { "Composed (curve skipped)", "Replace (model answer as is)" };
             int sdrChoice = DlssNrProxyCurve::IsReplace((uint32_t) reversible) ? 1 : 0;
-            if (ImGui::Combo("Final Image Composition (SDR)", &sdrChoice, sdrNames, IM_ARRAYSIZE(sdrNames)))
+            if (Ui::Combo("Final Image Composition (SDR)", &sdrChoice, sdrNames, IM_ARRAYSIZE(sdrNames)))
             {
                 // Only the composed / replace half changes; the curve stays for when the game sends HDR frames
                 // (Reversible and Balanced keep their twin; a curve without a replace twin goes to Reversible replace)
@@ -5954,7 +6047,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
                 config->DlssNrReversibleMode = mode;
             }
         }
-        else if (ImGui::BeginCombo("Final Image Composition (experimental)", reversibleNames[reversible]))
+        else if (Ui::BeginCombo("Final Image Composition (experimental)", reversibleNames[reversible]))
         {
             for (int i = 0; i < (int) DlssNrProxyCurve::kPickable; ++i)
             {
@@ -5982,7 +6075,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         // card already does for its own settings.
         if (toneMapped)
         {
-            ImGui::TextColored(kWarnAmber, "This frame is already tone mapped: the curve is skipped here.");
+            ImGui::TextColored(WarnAmber(), "This frame is already tone mapped: the curve is skipped here.");
             HelpMarker("Neural Rendering gets this picture as it is, so every curve (soft knee, Reversible, Balanced, "
                        "HLG, PQ, Linear) gives the same composed picture, and the two replace curves give the same "
                        "replaced picture. Only Composed or Replace changes the result here. Your curve is kept for "
@@ -5993,11 +6086,11 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         if (DlssNrProxyCurve::IsReplace((uint32_t) reversible))
         {
             float replaceDetail = config->DlssNrReplaceDetailStrength.value_or_default();
-            if (ImGui::SliderFloat("Restore Sharpness", &replaceDetail, 0.0f, 2.0f, "%.2f"))
+            if (Ui::SliderFloat("Restore Sharpness", &replaceDetail, 0.0f, 2.0f, "%.2f"))
                 config->DlssNrReplaceDetailStrength = replaceDetail;
 
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##replacedetail"))
+            if (Ui::SmallButton("Reset##replacedetail"))
                 config->DlssNrReplaceDetailStrength = 0.5f;
 
             HelpMarker("Sharpens fine edges using the original frame. Higher: sharper. 0: off. Only below 100% Model "
@@ -6008,7 +6101,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
     if (NrCard card("Depth fade (new)##depthfadecard", menuResScale); card.IsOpen())
     {
         bool fade = config->DlssNrDepthFade.value_or_default();
-        if (ImGui::Checkbox("Fade NR with distance", &fade))
+        if (Ui::Checkbox("Fade NR with distance", &fade))
             config->DlssNrDepthFade = fade;
 
         HelpMarker(
@@ -6025,7 +6118,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
                 ImGui::TextDisabled("Reading the game's depth.");
                 break;
             case DlssNrDepthFade::State::NoDepth:
-                ImGui::TextColored(kWarnAmber, "The game gives no depth, so the fade does nothing.");
+                ImGui::TextColored(WarnAmber(), "The game gives no depth, so the fade does nothing.");
                 break;
             default:
                 ImGui::TextDisabled("Waiting for a frame with NR.");
@@ -6038,11 +6131,11 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
         const auto slider = [&](const char* label, const char* resetId, auto& option, float resetTo, const char* help)
         {
             float v = option.value_or_default();
-            if (ImGui::SliderFloat(label, &v, 0.0f, 1.0f, "%.2f"))
+            if (Ui::SliderFloat(label, &v, 0.0f, 1.0f, "%.2f"))
                 option = std::clamp(v, 0.0f, 1.0f);
 
             ImGui::SameLine();
-            if (ImGui::SmallButton(resetId))
+            if (Ui::SmallButton(resetId))
                 option = resetTo;
 
             HelpMarker(help);
@@ -6077,21 +6170,21 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
     if (NrCard card("Effect strength", menuResScale); card.IsOpen())
     {
         float transfer = config->DlssNrTransferStrength.value_or_default();
-        if (ImGui::SliderFloat("Detail strength", &transfer, 0.0f, 2.0f, "%.2f"))
+        if (Ui::SliderFloat("Detail strength", &transfer, 0.0f, 2.0f, "%.2f"))
             config->DlssNrTransferStrength = transfer;
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##detail"))
+        if (Ui::SmallButton("Reset##detail"))
             config->DlssNrTransferStrength = 1.0f;
 
         HelpMarker("Higher: more NR detail (above 1 exaggerated). Lower: less. 0: none. Default: 1.");
 
         float colour = config->DlssNrColourStrength.value_or_default();
-        if (ImGui::SliderFloat("Colour strength", &colour, 0.0f, 4.0f, "%.2f"))
+        if (Ui::SliderFloat("Colour strength", &colour, 0.0f, 4.0f, "%.2f"))
             config->DlssNrColourStrength = colour;
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##colour"))
+        if (Ui::SmallButton("Reset##colour"))
             config->DlssNrColourStrength = 1.0f;
 
         HelpMarker("Higher: stronger NR colour (above 1 more saturated). 0: keeps the game's colours. Default: 1.");
@@ -6100,7 +6193,7 @@ static void RenderOutputPage(Config* config, float menuResScale, const NrCommon&
     // The LUT stack that grades NR's result has its own page (it also runs without NR).
     ImGui::TextDisabled("Colour grades (.cube LUTs) for NR's result:");
     ImGui::SameLine();
-    if (ImGui::SmallButton("Open the F5LUT page##outputf5lut"))
+    if (Ui::SmallButton("Open the F5LUT page##outputf5lut"))
         MenuPages::RequestPage(MenuPages::Page::F5Lut);
 
     ImGui::PopItemWidth();
@@ -6131,16 +6224,16 @@ static void SkinReaderAdvice(Config* config, const char* prefix, const char* nee
     switch (SkinReaderNow(config))
     {
     case DlssNrSkinMask::ReaderState::GaveUp:
-        TextWrappedColoured(kWarnAmber, "%s%s.", prefix, DlssNrSkinMask::ReaderGaveUpText());
+        TextWrappedColoured(WarnAmber(), "%s%s.", prefix, DlssNrSkinMask::ReaderGaveUpText());
         break;
     case DlssNrSkinMask::ReaderState::NeedsRestart:
-        TextWrappedColoured(kWarnAmber,
+        TextWrappedColoured(WarnAmber(),
                             "%sRestart the game: \"Read skin from the model\" is on now but was off at "
                             "start.",
                             prefix);
         break;
     default:
-        TextWrappedColoured(kWarnAmber, "%s%s", prefix, needsBox);
+        TextWrappedColoured(WarnAmber(), "%s%s", prefix, needsBox);
         break;
     }
 }
@@ -6154,8 +6247,18 @@ static void NoteSkinStructureUnused(unsigned passIndex)
         return;
     const uint32_t setting = DlssNrRegionLook::ClampPass(Config::Instance()->DlssNrRegionLookPass.value_or_default());
     if (DlssNrRegionLook::PassFollows(passIndex, setting, std::max(1u, DlssNrRegionLook::gStatusPasses.load())))
-        ImGui::TextColored(kWarnAmber, "Not used on this pass while Tone and structure per region is on");
+        ImGui::TextColored(WarnAmber(), "Not used on this pass while Tone and structure per region is on");
 }
+
+static const char* const kPresetNames[] = { "Default", "Preset A (main model)", "Preset B (small model)" };
+static const char* const kPresetHelp =
+    "Which model NR runs on this pass. Preset A: the main model (more detail). Preset B: the small model (about "
+    "half "
+    "the cost, softer; only in 310.9 DLLs). Default: the DLL decides, which is the small model on 310.9 DLLs. "
+    "310.8 "
+    "DLLs have only the main model, so the preset changes nothing there. Passes 4 and up use Pass 1's preset. An "
+    "engine set on the Kernels page runs Preset A, and Preset B too when the set has Model B (Default as well, "
+    "with a 310.9.16 or newer DLL).";
 
 static void RenderPassesPage(Config* config, float menuResScale)
 {
@@ -6170,37 +6273,29 @@ static void RenderPassesPage(Config* config, float menuResScale)
     // [DlssNr] Preset / Pass2Preset / Pass3Preset, the model's DLSSNR.Hint.Render.Preset: 1 and 2 named as NVIDIA names
     // its presets (A = 1, B = 2). On 310.9 DLLs 1 selects the main model and 2 the small one, and any other value (0,
     // Default, included) falls back to 2; 310.8 DLLs have only the main model. A saved 3 behaves as 2 and shows as B.
-    static const char* presets[] = { "Default", "Preset A (main model)", "Preset B (small model)" };
     static const char* inheritedPresets[] = { "Auto (inherit pass 1)", "Default", "Preset A (main model)",
                                               "Preset B (small model)" };
-    static const char* presetHelp =
-        "Which model NR runs on this pass. Preset A: the main model (more detail). Preset B: the small model (about "
-        "half "
-        "the cost, softer; only in 310.9 DLLs). Default: the DLL decides, which is the small model on 310.9 DLLs. "
-        "310.8 "
-        "DLLs have only the main model, so the preset changes nothing there. Passes 4 and up use Pass 1's preset.";
 
     // How many passes, how much each passes on and the limit, above the passes they add (the pass presets on Status &
     // Presets set the same count). This page's item width (pushed above) keeps the slider at its width.
     if (NrCard card("Passes", menuResScale); card.IsOpen())
     {
         int passes = (int) std::clamp(config->DlssNrPasses.value_or_default(), 1u, passLimit);
-        const ImVec4 colour = passes <= 1   ? ImVec4(0.35f, 0.88f, 0.38f, 1.0f)
-                              : passes == 2 ? ImVec4(0.95f, 0.70f, 0.20f, 1.0f)
-                                            : ImVec4(0.92f, 0.30f, 0.25f, 1.0f);
+        const ImVec4 colour = passes <= 1   ? MenuStyle::Ok(ImVec4(0.35f, 0.88f, 0.38f, 1.0f))
+                              : passes == 2 ? MenuStyle::Warn(ImVec4(0.95f, 0.70f, 0.20f, 1.0f))
+                                            : MenuStyle::Error(ImVec4(0.92f, 0.30f, 0.25f, 1.0f));
 
         ImGui::PushStyleColor(ImGuiCol_Text, colour);
         ImGui::PushStyleColor(ImGuiCol_SliderGrab, colour);
 
-        if (ImGui::SliderInt("Model passes", &passes, 1, (int) passLimit,
-                             passes == 1 ? "%d (normal)" : "%dx model cost"))
+        if (Ui::SliderInt("Model passes", &passes, 1, (int) passLimit, passes == 1 ? "%d (normal)" : "%dx model cost"))
             config->DlssNrPasses = (uint32_t) std::clamp(passes, 1, (int) passLimit);
 
         ImGui::PopStyleColor(2);
 
         // Reset's own label stays plain text: placed after PopStyleColor so the passes colour above does not tint it.
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##modelpasses"))
+        if (Ui::SmallButton("Reset##modelpasses"))
             config->DlssNrPasses = 1u;
 
         HelpMarker("How often the model runs per frame. Higher: stronger effect, more GPU time. Default: 1. Up to 3, "
@@ -6211,11 +6306,11 @@ static void RenderPassesPage(Config* config, float menuResScale)
             // boundary between passes to damp), which is clearer than making it vanish and reappear as Passes changes.
             ImGui::BeginDisabled(passes <= 1);
             float feedback = config->DlssNrPassFeedback.value_or_default();
-            if (ImGui::SliderFloat("Pass feedback", &feedback, 0.0f, 1.0f,
-                                   feedback >= 1.0f ? "%.2f (full, current behaviour)" : "%.2f"))
+            if (Ui::SliderFloat("Pass feedback", &feedback, 0.0f, 1.0f,
+                                feedback >= 1.0f ? "%.2f (full, current behaviour)" : "%.2f"))
                 config->DlssNrPassFeedback = std::clamp(feedback, 0.0f, 1.0f);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##passfeedback"))
+            if (Ui::SmallButton("Reset##passfeedback"))
                 config->DlssNrPassFeedback = 1.0f;
             ImGui::EndDisabled();
 
@@ -6224,7 +6319,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
         }
 
         bool unlock = unlockPasses;
-        if (ImGui::Checkbox("Lift model pass limit (up to 30; expensive)", &unlock))
+        if (Ui::Checkbox("Lift model pass limit (up to 30; expensive)", &unlock))
             config->DlssNrUnlockPasses = unlock;
         HelpMarker("Allow up to 30 passes instead of 3. More passes use more GPU time and VRAM; high values may crash "
                    "the game.");
@@ -6242,19 +6337,19 @@ static void RenderPassesPage(Config* config, float menuResScale)
     if (NrCard card("Pass 1", menuResScale); card.IsOpen())
     {
         int style = (int) std::min(config->DlssNrStyle.value_or_default(), 2u);
-        if (ImGui::Combo("Style", &style, styles, IM_ARRAYSIZE(styles)))
+        if (Ui::Combo("Style", &style, styles, IM_ARRAYSIZE(styles)))
             config->DlssNrStyle = (uint32_t) style;
         HelpMarker("Look profile: Standard, Natural or Cinematic. Intensity sets its strength.");
         int preset = (int) std::min(config->DlssNrPreset.value_or_default(), 2u);
-        if (ImGui::Combo("Preset", &preset, presets, IM_ARRAYSIZE(presets)))
+        if (Ui::Combo("Preset", &preset, kPresetNames, IM_ARRAYSIZE(kPresetNames)))
             config->DlssNrPreset = (uint32_t) preset;
-        HelpMarker(presetHelp);
+        HelpMarker(kPresetHelp);
         DeferredSlider("Intensity", &config->DlssNrIntensity, 0.0f, 2.0f, 1.0f);
         DeferredSlider("Local structure", &config->DlssNrLocalStructure, 0.0f, 2.0f, 1.0f);
         DeferredSlider("Local tone", &config->DlssNrLocalTone, 0.0f, 2.0f, 1.0f);
         DeferredSlider("Skin structure", &config->DlssNrSkinStructure, -1.0f, 2.0f, -1.0f);
         bool mask = config->DlssNrAutoMask.value_or_default();
-        if (ImGui::Checkbox("Auto skin mask", &mask))
+        if (Ui::Checkbox("Auto skin mask", &mask))
             config->DlssNrAutoMask = mask;
         HelpMarker("Uses the model's own skin detection for Skin structure. Accuracy varies. Separate from the "
                    "colour mask below.");
@@ -6272,7 +6367,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
         ImGui::TextWrapped("Defaults: inherit Pass 1; Local tone = 0. Reset restores these defaults.");
         InheritedProfileCombo("Style", &style, inheritedStyles, IM_ARRAYSIZE(inheritedStyles));
         InheritedProfileCombo("Preset", &preset, inheritedPresets, IM_ARRAYSIZE(inheritedPresets));
-        HelpMarker(presetHelp);
+        HelpMarker(kPresetHelp);
         DeferredSlider("Intensity", &intensity, 0.0f, 2.0f, config->DlssNrIntensity.value_or_default(), "%.2f", true);
         DeferredSlider("Local structure", &structure, 0.0f, 2.0f, config->DlssNrLocalStructure.value_or_default(),
                        "%.2f", true);
@@ -6280,10 +6375,10 @@ static void RenderPassesPage(Config* config, float menuResScale)
         DeferredSlider("Skin structure", &skin, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(), "%.2f",
                        true);
         bool mask = autoMask.has_value() ? autoMask.value() : config->DlssNrAutoMask.value_or_default();
-        if (ImGui::Checkbox("Auto skin mask", &mask))
+        if (Ui::Checkbox("Auto skin mask", &mask))
             autoMask = mask;
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##mask"))
+        if (Ui::SmallButton("Reset##mask"))
             autoMask = std::optional<bool> {};
         NoteSkinStructureUnused(passIndex);
     };
@@ -6316,10 +6411,10 @@ static void RenderPassesPage(Config* config, float menuResScale)
         DeferredSlider("Skin structure", &settings.skin, -1.0f, 2.0f, config->DlssNrSkinStructure.value_or_default(),
                        "%.2f", true);
         bool mask = settings.autoMask.value_or(config->DlssNrAutoMask.value_or_default());
-        if (ImGui::Checkbox("Auto skin mask", &mask))
+        if (Ui::Checkbox("Auto skin mask", &mask))
             settings.autoMask = mask;
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##mask"))
+        if (Ui::SmallButton("Reset##mask"))
             settings.autoMask = std::optional<bool> {};
         NoteSkinStructureUnused(pass);
     }
@@ -6338,7 +6433,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
         const bool tapStarted = ModelTap::StartedOn();
         ImGui::BeginDisabled(vulkanApi);
         bool readSkin = config->DlssNrModelSkinMask.value_or_default();
-        if (ImGui::Checkbox("Read skin from the model", &readSkin))
+        if (Ui::Checkbox("Read skin from the model", &readSkin))
             config->DlssNrModelSkinMask = readSkin;
         ImGui::EndDisabled();
         HelpMarker(
@@ -6347,17 +6442,18 @@ static void RenderPassesPage(Config* config, float menuResScale)
             "Direct3D 12 only. Needs a restart: press Save Settings and restart the game. While on it runs every "
             "frame, even with Mask source on Colour test and the skin features off.");
         if (vulkanApi)
-            ImGui::TextColored(kWarnAmber, "Direct3D 12 only: not available on this API");
+            ImGui::TextColored(WarnAmber(), "Direct3D 12 only: not available on this API");
         else if (SkinReaderNow(config) == DlssNrSkinMask::ReaderState::GaveUp)
-            TextWrappedColoured(kWarnAmber, "The model reader stopped after a fault (see the log); restart the game to "
-                                            "try again.");
+            TextWrappedColoured(WarnAmber(),
+                                "The model reader stopped after a fault (see the log); restart the game to "
+                                "try again.");
         else if (readSkin != tapStarted)
-            TextWrappedColoured(kWarnAmber, readSkin ? "Press Save Settings and restart the game to turn this on."
-                                                     : "Press Save Settings and restart the game to turn this off.");
+            TextWrappedColoured(WarnAmber(), readSkin ? "Press Save Settings and restart the game to turn this on."
+                                                      : "Press Save Settings and restart the game to turn this off.");
 
         static const char* sourceNames[] = { "Auto", "Colour test", "Model's skin mask" };
         int source = (int) DlssNrSkinMask::ClampSource(config->DlssNrSkinMaskSource.value_or_default());
-        if (ImGui::Combo("Mask source", &source, sourceNames, IM_ARRAYSIZE(sourceNames)))
+        if (Ui::Combo("Mask source", &source, sourceNames, IM_ARRAYSIZE(sourceNames)))
             config->DlssNrSkinMaskSource = (uint32_t) source;
         HelpMarker("Where the skin / non-skin split comes from, for these controls and the input styles' Faces only. "
                    "Colour test: a guess from the colour (warm floors and walls match, dark skin can miss). Model's "
@@ -6372,11 +6468,13 @@ static void RenderPassesPage(Config* config, float menuResScale)
         // The reason a model mask is not in use is said once: as the warning when the model's mask was asked for,
         // else as the plain "Mask in use" line
         if (EngineRunsPass(config, 0))
-            TextWrappedColoured(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
-                                "Model mask unavailable: the %s engine set runs Preset A (colour test is used)",
+            TextWrappedColoured(MenuStyle::Warn(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)),
+                                "Model mask unavailable: pass 1 uses %s, which the %s engine set runs (colour test is "
+                                "used). Another kernel set brings it back",
+                                DlssNr::EngineRules::PresetName(DlssNr::Profiles::PassPreset(*config, 0)).c_str(),
                                 DlssNr::Engine::LatchedLabel());
         else if (source == (int) DlssNrSkinMask::kModel && seen && !inUse)
-            TextWrappedColoured(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Model mask unavailable: %s",
+            TextWrappedColoured(MenuStyle::Warn(ImVec4(1.0f, 0.75f, 0.3f, 1.0f)), "Model mask unavailable: %s",
                                 vulkanApi ? "Direct3D 12 only" : DlssNrSkinMask::WhyText(why, SkinReaderNow(config)));
         else if (vulkanApi)
             ImGui::TextDisabled("Mask in use: colour (model mask: Direct3D 12 only)");
@@ -6388,10 +6486,10 @@ static void RenderPassesPage(Config* config, float menuResScale)
         ImGui::TextDisabled("Model mask reader: %s", ModelTap::Status().c_str());
 
         float stability = DlssNrSkinMask::ClampStability(config->DlssNrSkinMaskStability.value_or_default());
-        if (ImGui::SliderFloat("Mask stability", &stability, 0.0f, 1.0f, "%.2f"))
+        if (Ui::SliderFloat("Mask stability", &stability, 0.0f, 1.0f, "%.2f"))
             config->DlssNrSkinMaskStability = DlssNrSkinMask::ClampStability(stability);
         ImGui::SameLine();
-        if (ImGui::SmallButton("Reset##maskstability"))
+        if (Ui::SmallButton("Reset##maskstability"))
             config->DlssNrSkinMaskStability = DlssNrSkinMask::kDefaultStability;
         HelpMarker(std::format("How steady the model's skin mask is on a still picture. The model's skin score wobbles "
                                "a little from frame to frame, and the mask flickers where it hovers near its "
@@ -6404,7 +6502,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
 
         // A fixed id: the checkbox keeps its state when the mask in use changes
         bool preview = config->DlssNrShowSkinMask.value_or_default();
-        if (ImGui::Checkbox("Preview mask##skinpreview", &preview))
+        if (Ui::Checkbox("Preview mask##skinpreview", &preview))
             config->DlssNrShowSkinMask = preview;
         HelpMarker("Paints the mask the controls use: white is skin. The line below names the mask in use.");
         if (preview)
@@ -6426,13 +6524,17 @@ static void RenderPassesPage(Config* config, float menuResScale)
         const bool unavailable = vulkanApi || !tapOn || engineOn;
         ImGui::TextUnformatted("Skin and the rest get their own values.");
         if (engineOn)
-            TextWrappedColoured(kWarnAmber,
-                                enginePickOther ? "Off: the %s engine set runs a pass chosen in Apply on. Pick a pass "
-                                                  "on Preset B."
-                                                : "Not available while the %s engine set runs Preset A on pass 1.",
-                                DlssNr::Engine::LatchedLabel());
+            TextWrappedColoured(
+                WarnAmber(),
+                enginePickOther ? "Off: the %s engine set runs the pass chosen in Apply on. Pick a pass "
+                                  "it does not run, or use another kernel set."
+                                : "Not available: pass 1 uses %s, which the %s engine set runs. Another "
+                                  "kernel set brings it back.",
+                enginePickOther ? DlssNr::Engine::LatchedLabel()
+                                : DlssNr::EngineRules::PresetName(DlssNr::Profiles::PassPreset(*config, 0)).c_str(),
+                DlssNr::Engine::LatchedLabel());
         else if (vulkanApi)
-            ImGui::TextColored(kWarnAmber, "Direct3D 12 only: not available on this API");
+            ImGui::TextColored(WarnAmber(), "Direct3D 12 only: not available on this API");
         else if (!tapOn)
             SkinReaderAdvice(config, "",
                              "Needs \"Read skin from the model\" in the Skin mask card: turn it on, press Save "
@@ -6441,7 +6543,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
         ImGui::BeginDisabled(unavailable);
         bool on =
             DlssNrRegionLook::ClampMode(config->DlssNrRegionLookMode.value_or_default()) == DlssNrRegionLook::kModeOn;
-        if (ImGui::Checkbox("Separate tone / structure for skin", &on))
+        if (Ui::Checkbox("Separate tone / structure for skin", &on))
             config->DlssNrRegionLookMode = on ? DlssNrRegionLook::kModeOn : DlssNrRegionLook::kModeOff;
         ImGui::EndDisabled();
         HelpMarker("Skin and the rest get their own Local tone and Local structure, inside the model.\n"
@@ -6481,10 +6583,10 @@ static void RenderPassesPage(Config* config, float menuResScale)
                 items.push_back(name.c_str());
 
             ImGui::BeginDisabled((unavailable && !enginePickOther) || !on);
-            if (ImGui::Combo("Apply on##regionpass", &choice, items.data(), (int) items.size()))
+            if (Ui::Combo("Apply on##regionpass", &choice, items.data(), (int) items.size()))
                 config->DlssNrRegionLookPass = values[(size_t) choice];
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##regionpass"))
+            if (Ui::SmallButton("Reset##regionpass"))
                 config->DlssNrRegionLookPass = DlssNrRegionLook::kPassDefault;
             ImGui::EndDisabled();
             HelpMarker("Which model pass gets separate skin values. Last pass: nothing after it changes them. Every "
@@ -6515,14 +6617,14 @@ static void RenderPassesPage(Config* config, float menuResScale)
                     p = q;
                 }
                 if (zeroCount > 0)
-                    TextWrappedColoured(kWarnAmber, "%s %s Local tone 0: the tone sliders do nothing there",
+                    TextWrappedColoured(WarnAmber(), "%s %s Local tone 0: the tone sliders do nothing there",
                                         (zeroCount == 1 ? "Pass " + zero : "Passes " + zero).c_str(),
                                         zeroCount == 1 ? "has" : "have");
                 if (passState == DlssNrRegionLook::PassState::NotBuiltYet)
-                    TextWrappedColoured(kWarnAmber, "Pass %u is not built yet: no separate values until it is",
+                    TextWrappedColoured(WarnAmber(), "Pass %u is not built yet: no separate values until it is",
                                         DlssNrRegionLook::gStatusChosenPass.load());
                 else if (passState == DlssNrRegionLook::PassState::BuildFailed)
-                    TextWrappedColoured(kWarnAmber, "Pass %u could not be built: no separate values on it",
+                    TextWrappedColoured(WarnAmber(), "Pass %u could not be built: no separate values on it",
                                         DlssNrRegionLook::gStatusChosenPass.load());
             }
         }
@@ -6531,16 +6633,16 @@ static void RenderPassesPage(Config* config, float menuResScale)
         const auto multiplier = [](const char* label, const char* id, CustomOptional<float>& option)
         {
             float v = DlssNrRegionLook::ClampMultiplier(option.value_or_default());
-            if (ImGui::SliderFloat(label, &v, 0.0f, DlssNrRegionLook::kMultiplierMax, "%.2fx"))
+            if (Ui::SliderFloat(label, &v, 0.0f, DlssNrRegionLook::kMultiplierMax, "%.2fx"))
                 option = DlssNrRegionLook::ClampMultiplier(v);
             ImGui::SameLine();
             const std::string resetId = std::string("Reset##region") + id;
-            if (ImGui::SmallButton(resetId.c_str()))
+            if (Ui::SmallButton(resetId.c_str()))
                 option = 1.0f;
             if (v > 2.0f)
             {
                 ImGui::SameLine();
-                ImGui::TextColored(kWarnAmber, "above 2: untested");
+                ImGui::TextColored(WarnAmber(), "above 2: untested");
             }
         };
         multiplier("Tone on skin (x Local tone)", "toneskin", config->DlssNrRegionToneSkin);
@@ -6551,10 +6653,10 @@ static void RenderPassesPage(Config* config, float menuResScale)
         {
             ImGui::BeginDisabled(unavailable || !on);
             float gap = DlssNrRegionLook::ClampMaxGap(config->DlssNrRegionLookMaxGap.value_or_default());
-            if (ImGui::SliderFloat("Max skin / non-skin gap", &gap, 0.0f, DlssNrRegionLook::kCap, "%.2f"))
+            if (Ui::SliderFloat("Max skin / non-skin gap", &gap, 0.0f, DlssNrRegionLook::kCap, "%.2f"))
                 config->DlssNrRegionLookMaxGap = DlssNrRegionLook::ClampMaxGap(gap);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reset##regiongap"))
+            if (Ui::SmallButton("Reset##regiongap"))
                 config->DlssNrRegionLookMaxGap = DlssNrRegionLook::kMaxGapDefault;
             ImGui::EndDisabled();
             HelpMarker("Limits how far the skin value may sit from the non-skin value, so mask mistakes stay hard to "
@@ -6587,7 +6689,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
                 ImGui::TextDisabled("%s: waiting for the first frame", modelGets);
             else if (runningNow && lookMask != DlssNrSkinMask::LookMask::Used)
             {
-                TextWrappedColoured(kWarnAmber, "No model mask now: %s. Everything gets the non-skin values.",
+                TextWrappedColoured(WarnAmber(), "No model mask now: %s. Everything gets the non-skin values.",
                                     DlssNrSkinMask::LookMaskText(lookMask));
                 ImGui::TextDisabled("%s: tone %.2f, structure %.2f%s", modelGets,
                                     DlssNrRegionLook::gStatusValues[1].load(),
@@ -6612,7 +6714,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
         ImGui::TextWrapped("Adjust the final NR effect separately on skin and on everything else, split by the mask "
                            "above. Check the preview: no mask is perfect.");
         bool filter = config->DlssNrSkinProtection.value_or_default();
-        if (ImGui::Checkbox("Separate skin / non-skin controls", &filter))
+        if (Ui::Checkbox("Separate skin / non-skin controls", &filter))
             config->DlssNrSkinProtection = filter;
         if (!filter)
             ImGui::TextDisabled("Turn on Separate skin / non-skin controls to use these");
@@ -6622,11 +6724,11 @@ static void RenderPassesPage(Config* config, float menuResScale)
             const auto slider = [](const char* label, auto& option)
             {
                 float v = option.value_or_default();
-                if (ImGui::SliderFloat(label, &v, 0.0f, kSkinStrengthMax, "%.2f"))
+                if (Ui::SliderFloat(label, &v, 0.0f, kSkinStrengthMax, "%.2f"))
                     option = SkinStrength(v);
                 ImGui::SameLine();
                 const std::string resetId = std::string("Reset##") + label;
-                if (ImGui::SmallButton(resetId.c_str()))
+                if (Ui::SmallButton(resetId.c_str()))
                     option = 1.0f;
                 HelpMarker(
                     "NR strength in this region. Higher: more effect. 0: none. Default: 1 (full). Above 1 pushes "
@@ -6640,7 +6742,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
             {
                 ImGui::BeginDisabled(!filter);
                 bool tone = config->DlssNrSkinToneEnabled.value_or_default();
-                if (ImGui::Checkbox("Allow skin tone / colour changes", &tone))
+                if (Ui::Checkbox("Allow skin tone / colour changes", &tone))
                     config->DlssNrSkinToneEnabled = tone;
                 HelpMarker("Allow NR colour changes on skin. Turn off to preserve its colour; detail can still "
                            "change.");
@@ -6668,7 +6770,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
                 const bool scatterUnavailable = vulkanApi || !tapOn;
                 ImGui::BeginDisabled(scatterUnavailable);
                 bool scatter = config->DlssNrSkinScatter.value_or_default();
-                if (ImGui::Checkbox("Skin softening##scatter", &scatter))
+                if (Ui::Checkbox("Skin softening##scatter", &scatter))
                     config->DlssNrSkinScatter = scatter;
                 ImGui::EndDisabled();
                 HelpMarker("Softens the skin the model's mask marks, like light scattering under skin: a wide soft "
@@ -6679,7 +6781,7 @@ static void RenderPassesPage(Config* config, float menuResScale)
                            "it stays off, because that test also marks warm scenery.\n"
                            "Direct3D 12 only. With it on, keep Skin detail at 1 (both reduce skin detail).");
                 if (vulkanApi)
-                    ImGui::TextColored(kWarnAmber, "Skin softening: Direct3D 12 only, not available on this API");
+                    ImGui::TextColored(WarnAmber(), "Skin softening: Direct3D 12 only, not available on this API");
                 else if (!tapOn)
                     SkinReaderAdvice(config, "Skin softening: ",
                                      "needs \"Read skin from the model\" in the Skin mask card: turn "
@@ -6693,16 +6795,16 @@ static void RenderPassesPage(Config* config, float menuResScale)
                         ImGui::TextDisabled("Skin softening: %s", DlssNrSkinScatter::WhyText(why));
                     else if (why == DlssNrSkinScatter::Why::NoModelMask)
                         ImGui::TextColored(
-                            kWarnAmber, "Skin softening: %s (the mask now: %s)", DlssNrSkinScatter::WhyText(why),
+                            WarnAmber(), "Skin softening: %s (the mask now: %s)", DlssNrSkinScatter::WhyText(why),
                             DlssNrSkinMask::WhyText((DlssNrSkinMask::Why) DlssNrSkinMask::gStatusWhy.load(),
                                                     SkinReaderNow(config)));
                     else if (why != DlssNrSkinScatter::Why::On)
-                        ImGui::TextColored(kWarnAmber, "Skin softening: %s", DlssNrSkinScatter::WhyText(why));
+                        ImGui::TextColored(WarnAmber(), "Skin softening: %s", DlssNrSkinScatter::WhyText(why));
                     else
                         ImGui::TextDisabled("Skin softening: %s", DlssNrSkinScatter::WhyText(why));
                     if (config->DlssNrSkinDetail.value_or_default() < 1.0f - 1e-3f &&
                         config->DlssNrSkinProtection.value_or_default())
-                        ImGui::TextColored(kWarnAmber,
+                        ImGui::TextColored(WarnAmber(),
                                            "Skin detail is below 1: with Skin softening on both reduce skin detail");
                 }
 
@@ -6713,11 +6815,11 @@ static void RenderPassesPage(Config* config, float menuResScale)
                 {
                     ImGui::BeginDisabled(scatterOff);
                     float v = clamp(option.value_or_default());
-                    if (ImGui::SliderFloat(label, &v, minimum, maximum, format))
+                    if (Ui::SliderFloat(label, &v, minimum, maximum, format))
                         option = clamp(v);
                     ImGui::SameLine();
                     const std::string resetId = std::string("Reset##") + label;
-                    if (ImGui::SmallButton(resetId.c_str()))
+                    if (Ui::SmallButton(resetId.c_str()))
                         option = defaultValue;
                     ImGui::EndDisabled();
                     HelpMarker(help);
@@ -6757,14 +6859,14 @@ static void RenderDebugPage(Config* config, float menuResScale)
         // clean way to A/B our own settings (a moving scene confounds every other comparison). See
         // design/frame-hold.md.
         bool held = config->DlssNrHoldFrame.value_or_default();
-        if (ImGui::Checkbox("Hold frame", &held))
+        if (Ui::Checkbox("Hold frame", &held))
             config->DlssNrHoldFrame = held;
 
         HelpMarker("Freezes NR's input to compare settings. HUD may keep updating; SR/RR changes don't show.");
 
         static const char* compareNames[] = { "Off", "Side by side", "Wipe" };
         int compare = (int) config->DlssNrCompare.value_or_default();
-        if (ImGui::Combo("Compare", &compare, compareNames, IM_ARRAYSIZE(compareNames)))
+        if (Ui::Combo("Compare", &compare, compareNames, IM_ARRAYSIZE(compareNames)))
             config->DlssNrCompare = (uint32_t) compare;
 
         HelpMarker(
@@ -6773,12 +6875,12 @@ static void RenderDebugPage(Config* config, float menuResScale)
         if (compare != 0)
         {
             bool swap = config->DlssNrCompareSwap.value_or_default();
-            if (ImGui::Checkbox("Swap sides", &swap))
+            if (Ui::Checkbox("Swap sides", &swap))
                 config->DlssNrCompareSwap = swap;
             HelpMarker("Swap the original and NR sides.");
 
             bool tags = config->DlssNrCompareTags.value_or_default();
-            if (ImGui::Checkbox("Label the sides", &tags))
+            if (Ui::Checkbox("Label the sides", &tags))
                 config->DlssNrCompareTags = tags;
 
             HelpMarker("Display labels identifying the original and NR sides.");
@@ -6786,7 +6888,7 @@ static void RenderDebugPage(Config* config, float menuResScale)
             if (tags)
             {
                 float tagScale = config->DlssNrTagScale.value_or_default();
-                if (ImGui::SliderFloat("Label size", &tagScale, 0.5f, 5.0f, "%.1fx"))
+                if (Ui::SliderFloat("Label size", &tagScale, 0.5f, 5.0f, "%.1fx"))
                     config->DlssNrTagScale = std::clamp(tagScale, 0.5f, 5.0f);
             }
         }
@@ -6794,7 +6896,7 @@ static void RenderDebugPage(Config* config, float menuResScale)
         if (compare == 1)
         {
             float zoom = config->DlssNrCompareZoom.value_or_default();
-            if (ImGui::SliderFloat("Zoom", &zoom, 1.0f, 2.0f, "%.2f"))
+            if (Ui::SliderFloat("Zoom", &zoom, 1.0f, 2.0f, "%.2f"))
                 config->DlssNrCompareZoom = std::clamp(zoom, 1.0f, 2.0f);
 
             HelpMarker("Side by side only. 1: fits the whole image. 2: fills each half, cropping the sides.");
@@ -6803,7 +6905,7 @@ static void RenderDebugPage(Config* config, float menuResScale)
         if (compare == 2)
         {
             float split = config->DlssNrCompareSplit.value_or_default();
-            if (ImGui::SliderFloat("Split", &split, 0.0f, 1.0f, "%.2f"))
+            if (Ui::SliderFloat("Split", &split, 0.0f, 1.0f, "%.2f"))
                 config->DlssNrCompareSplit = std::clamp(split, 0.0f, 1.0f);
 
             HelpMarker("Where the dividing line sits.");
@@ -6815,7 +6917,7 @@ static void RenderDebugPage(Config* config, float menuResScale)
         static const char* debugNames[] = { "Off", "Proxy (what the model sees)", "Model output (raw)",
                                             "Difference (amplified)", "Depth fade (kept share)" };
         int debugView = (int) config->DlssNrDebugView.value_or_default();
-        if (ImGui::Combo("Debug view", &debugView, debugNames, IM_ARRAYSIZE(debugNames)))
+        if (Ui::Combo("Debug view", &debugView, debugNames, IM_ARRAYSIZE(debugNames)))
             config->DlssNrDebugView = (uint32_t) debugView;
 
         HelpMarker("Shows the model input, its raw output, or the difference x20 (grey = no change). Depth fade: how "
@@ -6825,7 +6927,7 @@ static void RenderDebugPage(Config* config, float menuResScale)
     if (NrCard card("Logging", menuResScale, false); card.IsOpen())
     {
         bool frameStats = config->DlssNrFrameStats.value_or_default();
-        if (ImGui::Checkbox("Log frame brightness stats", &frameStats))
+        if (Ui::Checkbox("Log frame brightness stats", &frameStats))
             config->DlssNrFrameStats = frameStats;
 
         HelpMarker("Writes the frame's brightness stats to OptiScaler.log about every 2 s. For diagnosis.");
@@ -6833,7 +6935,7 @@ static void RenderDebugPage(Config* config, float menuResScale)
         RenderMeasureDetail();
 
         bool kernelProfile = config->DlssNrKernelProfile.value_or_default();
-        if (ImGui::Checkbox("Log NR kernel profile", &kernelProfile))
+        if (Ui::Checkbox("Log NR kernel profile", &kernelProfile))
             config->DlssNrKernelProfile = kernelProfile;
 
         HelpMarker("Writes where NR's GPU time goes to OptiScaler.log about every 4 s. For diagnosis.");
@@ -6964,13 +7066,13 @@ static void DrawLeftoverFix(Config* config, const VulkanRouteState& route, const
 
     const Upscaler back = FeatureProvider_Vk::Off12For(route.backend);
 
-    ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+    ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
     ImGui::TextWrapped("%s", DlssNrVulkanRoute::LeftoverLine(VulkanBackendCode(route.backend)).c_str());
     ImGui::PopStyleColor();
 
     const std::string label = std::string("Use the Vulkan upscaler (") + VulkanBackendCode(back) + ")##leftover" + id;
 
-    if (ImGui::SmallButton(label.c_str()))
+    if (Ui::SmallButton(label.c_str()))
     {
         DropVulkanRouteCache();
         SwitchVulkanBackend(config, back);
@@ -6998,6 +7100,11 @@ StatusSummary CurrentStatusSummary(Config* config)
     return summary;
 }
 
+HeaderBanner::Line HeaderLine(Config* config, HeaderBanner::Feature feature, bool upscalerFiles)
+{
+    return HeaderBanner::Decide(HeaderInputs(config, feature, upscalerFiles)).line;
+}
+
 bool RenderHeaderBanner(Config* config, HeaderBanner::Feature feature, bool upscalerFiles,
                         const std::string& upscalerNames, const std::string& backendName, const ImVec4& offerColour,
                         void (*upscalerFileChecks)())
@@ -7015,13 +7122,8 @@ bool RenderHeaderBanner(Config* config, HeaderBanner::Feature feature, bool upsc
     case Line::NoFiles:
         return false; // the menu's own lines
     case Line::OfferWithFiles:
-        ImGui::TextColored(
-            offerColour,
-            "No upscaler call from the game. Pick %s as its upscaler and load a save, or use Optical F5Low.",
-            upscalerNames.c_str());
-        break;
     case Line::OfferNoFiles:
-        ImGui::TextColored(offerColour, "No upscaler files found. Optical F5Low can still run NR without one.");
+        ImGui::TextColored(offerColour, "%s", ProblemText(banner.line, upscalerNames, backendName).c_str());
         break;
     case Line::F5LowNrAndFrameGen:
         ImGui::TextDisabled("Optical F5Low: NR and frame generation on the finished picture (%s gives frame generation "
@@ -7079,8 +7181,8 @@ bool RenderHeaderBanner(Config* config, HeaderBanner::Feature feature, bool upsc
     {
         ImGui::SameLine();
 
-        if (ImGui::SmallButton(banner.action == Action::UseF5Low ? "Use Optical F5Low##headerf5low"
-                                                                 : "Optical F5Low settings##headerf5low"))
+        if (Ui::SmallButton(banner.action == Action::UseF5Low ? "Use Optical F5Low##headerf5low"
+                                                              : "Optical F5Low settings##headerf5low"))
             MenuPages::RequestPage(MenuPages::Page::NrF5Low);
     }
 
@@ -7093,7 +7195,7 @@ void RenderF5LowUpscalerNote()
         "Driven by Optical F5Low (the game makes no upscaler call): this upscaler runs at the same size as the game's "
         "picture and only gives frame generation its input, unless Run the upscaler on the picture is ticked there.");
 
-    if (ImGui::SmallButton("Optical F5Low settings##upscalernote"))
+    if (Ui::SmallButton("Optical F5Low settings##upscalernote"))
         MenuPages::RequestPage(MenuPages::Page::NrF5Low);
 
     ImGui::Spacing();
@@ -7110,7 +7212,7 @@ void RenderF5LowFrameGenHint(Config* config, bool noUpscalerFeature)
     ImGui::TextWrapped("No upscaler call from the game? Optical F5Low's NR + frame generation gives frame "
                        "generation its input.");
 
-    if (ImGui::SmallButton("Use Optical F5Low##framegenhint"))
+    if (Ui::SmallButton("Use Optical F5Low##framegenhint"))
         MenuPages::RequestPage(MenuPages::Page::NrF5Low);
 
     ImGui::Spacing();
@@ -7206,7 +7308,7 @@ void RenderVulkanRoute(Config* config)
     const RouteWarning warning =
         RouteWarningFor(NativeGameCallsUpscaler(api), VulkanFeatureIsOn12(), api == NativeApi::Vulkan && !bridgeUp);
 
-    ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+    ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
 
     switch (warning)
     {
@@ -7275,7 +7377,7 @@ void RenderBridgeNeeded(Config* config, uint32_t fgOutput)
     if (offer == Offer::None)
         return;
 
-    ImGui::PushStyleColor(ImGuiCol_Text, kWarnAmber);
+    ImGui::PushStyleColor(ImGuiCol_Text, WarnAmber());
 
     if (offer == Offer::UseBridge)
         ImGui::TextWrapped("%s", BridgeNeededLine(output).c_str());
@@ -7289,18 +7391,18 @@ void RenderBridgeNeeded(Config* config, uint32_t fgOutput)
 
     if (offer == Offer::UseBridge)
     {
-        if (ImGui::SmallButton("Use the bridge##fgbridge"))
+        if (Ui::SmallButton("Use the bridge##fgbridge"))
             UseBridgeRoute(config);
     }
     else
     {
-        if (ImGui::SmallButton("Set on the Optical F5Low page##fgbridge"))
+        if (Ui::SmallButton("Set on the Optical F5Low page##fgbridge"))
             MenuPages::RequestPage(MenuPages::Page::NrF5Low);
 
         // A game often makes no upscaler call only for a while (its menus): the route stays one click away
         ImGui::SameLine();
 
-        if (ImGui::SmallButton("Use the bridge##fgbridge"))
+        if (Ui::SmallButton("Use the bridge##fgbridge"))
             UseBridgeRoute(config);
     }
 
@@ -7411,16 +7513,16 @@ static void RenderPostAdjustSection(Config* config)
     for (const Control& c : controls)
     {
         float value = c.opt->value_or_default();
-        if (ImGui::SliderFloat(c.label, &value, -c.limit, c.limit, c.format, ImGuiSliderFlags_AlwaysClamp))
+        if (Ui::SliderFloat(c.label, &value, -c.limit, c.limit, c.format, ImGuiSliderFlags_AlwaysClamp))
             *c.opt = std::clamp(value, -c.limit, c.limit);
         ImGui::SameLine();
         const std::string reset = std::string("Reset##reset") + c.label;
-        if (ImGui::SmallButton(reset.c_str()))
+        if (Ui::SmallButton(reset.c_str()))
             *c.opt = 0.0f;
         HelpMarker(c.tip);
     }
 
-    if (ImGui::SmallButton("Reset all##postadjust"))
+    if (Ui::SmallButton("Reset all##postadjust"))
         for (const Control& c : controls)
             *c.opt = 0.0f;
     ImGui::EndDisabled();
@@ -7443,6 +7545,185 @@ void RenderF5LutCard(Config* config, float menuResScale)
 
     if (NrCard card("Adjustments##f5lutadjust", menuResScale); card.IsOpen())
         RenderPostAdjustSection(config);
+}
+
+void SetEnabled(Config* config, bool enabled)
+{
+    config->DlssNrEnabled = enabled;
+    NoteNrSwitch(); // the kernel set is latched at the switch
+}
+
+void SetPlacement(Config* config, int placement)
+{
+    const bool finished = placement == 2;
+    const bool changed = finished != config->DlssNrFinishedPicture.value_or_default();
+
+    if (changed)
+        RetryNr();
+
+    // Picking Finished Picture starts plain: "Run the model before Super Resolution" (the nested box) is a choice of
+    // its own, not carried over from the "Before Super Resolution" placement.
+    if (!finished || changed)
+        config->DlssNrRunBeforeSr = placement == 1;
+
+    config->DlssNrFinishedPicture = finished;
+}
+
+void SetDetailStrength(Config* config, float value)
+{
+    // Native blend takes the model's answer as it is, with the split off: the slider is the model's intensity then,
+    // and the split stays off so that Native blend does not end
+    if (config->DlssNrNativeBlend.value_or_default())
+    {
+        config->DlssNrIntensity = std::clamp(value, 0.0f, 2.0f);
+        return;
+    }
+
+    const bool split = config->DlssNrSkinProtection.value_or_default();
+    config->DlssNrSkinDetail = SkinStrength(value);
+    config->DlssNrEnvironmentDetail = SkinStrength(value);
+
+    // "Separate skin / non-skin controls": without it neither value is used. Turning it on here starts from a split
+    // that changes nothing but the detail: the colour strengths and the skin tone switch are neutral
+    if (!split && value != 1.0f)
+    {
+        config->DlssNrSkinColour = 1.0f;
+        config->DlssNrEnvironmentColour = 1.0f;
+        config->DlssNrSkinToneEnabled = true;
+        config->DlssNrSkinProtection = true;
+    }
+    else if (split && value == 1.0f && SkinStrength(config->DlssNrSkinColour.value_or_default()) == 1.0f &&
+             SkinStrength(config->DlssNrEnvironmentColour.value_or_default()) == 1.0f &&
+             config->DlssNrSkinToneEnabled.value_or_default())
+    {
+        // Reset with everything in the split neutral: the split is not needed any more
+        config->DlssNrSkinProtection = false;
+    }
+}
+
+// The F5LUT part: the LUTs in use by name, or why they are not applied
+static void FillCompactLuts(Config* config, CompactView::State& view)
+{
+    std::vector<std::string> names;
+
+    for (int i = 0; i < Config::kPostLutLayers; ++i)
+    {
+        const std::string& file = config->DlssNrPostLutFile[i].value_or_default();
+
+        if (file.empty() || !config->DlssNrPostLutEnabled[i].value_or_default() ||
+            config->DlssNrPostLutStrength[i].value_or_default() <= 0.0f)
+            continue;
+
+        try
+        {
+            names.push_back(wstring_to_string(std::filesystem::path(file).stem().wstring()));
+        }
+        catch (const std::exception&) // a name from the ini that is no text in this code page
+        {
+            names.push_back("LUT " + std::to_string(i + 1));
+        }
+    }
+
+    if (!DlssNr::IsNeutralCustomLut(DlssNr::PostLutAdjustments(*config)))
+        names.push_back("Adjustments");
+
+    view.lutsOn = config->DlssNrPostLutStackEnabled.value_or_default();
+    view.lutStrength = DlssNr::PostLutStackStrength(*config);
+    view.lutStrengthTip = kLutStrengthHelp;
+    view.lutName = names.empty() ? "None" : names.front();
+    view.lutRest = names.size() > 1 ? std::format("+ {} more", names.size() - 1) : std::string();
+    view.lutTip = "Turns the LUTs and Adjustments on or off; their settings are kept.";
+
+    for (const std::string& name : names)
+        view.lutTip += "\n" + name;
+
+    if (!view.lutsOn || names.empty())
+        return;
+
+    // A report older than a second: neither stage runs (as the F5LUT page's Status)
+    const auto status = DlssNr::ReadPostLutStatus();
+    std::string problem;
+
+    if (!status.seen || GetTickCount64() - status.reportedMs >= 1000)
+        problem = "Needs Neural Rendering or an OptiScaler upscaler.";
+    else if (!status.error.empty())
+        problem = status.error;
+    else if (status.wanted && !status.loaded && !status.preparing)
+        problem = status.note;
+
+    if (problem.empty())
+        return;
+
+    view.lutName = "Not applied";
+    view.lutRest.clear();
+    view.lutTone = CompactView::Tone::Warn;
+    view.lutTip += "\nNot applied: " + problem;
+}
+
+void FillCompactView(Config* config, CompactView::State& view)
+{
+    FillCompactLuts(config, view);
+
+    const NrCommon nr = ReadNrCommon(config);
+    StatusLine status = DescribeStatusLine(nr);
+
+    view.nrOn = nr.enabled;
+    view.nrTip = std::string(kEnableHelp) + "\nToggle key: " + MenuKeyName(config->DlssNrToggleKey.value_or_default());
+    view.nrStatus = std::move(status.text);
+    view.nrTone = status.tone;
+
+    const auto feature = State::Instance().currentFeature;
+    const bool rayReconstruction = feature && feature->GetUpscalerType() == Upscaler::DLSSD;
+
+    // The general line only says that it is not running; the Run at buttons are right below
+    if (nr.enabled && nr.finishedPicture && !nr.vulkan && status.tone == CompactView::Tone::Plain &&
+        !DlssNr::IsRunning() && DlssNr::FailureReason()[0] == 0)
+    {
+        const std::string reason = FinishedPictureGame(feature) ? DlssNr::FinishedPictureStatus()
+                                                                : std::string(FinishedPictureUnavailableText(feature));
+        view.nrStatus = reason.empty() ? "Waiting for a finished picture." : reason;
+    }
+
+    view.runAt = nr.finishedPicture ? 2 : config->DlssNrRunBeforeSr.value_or_default() ? 1 : 0;
+    view.runAtCan = nr.finishedPicture || !config->DlssNrDeferredDlss.value_or_default() || rayReconstruction;
+    view.runAtTip = view.runAtCan ? kPlacementHelp
+                                  : "Generate before SR, apply after SR (DLSS) is on and decides this. It is on the NR "
+                                    "Options page (More).";
+    view.presetLabel = config->DlssNrPasses.value_or_default() > 1 ? "Pass 1 preset" : "Preset";
+    view.presetTip = kPresetHelp;
+    view.presets.assign(std::begin(kPresetNames), std::end(kPresetNames));
+    view.preset = (int) std::min(config->DlssNrPreset.value_or_default(), 2u);
+
+    view.style = (int) std::min(config->DlssNrStyle.value_or_default(), 2u);
+    view.styleLabel = config->DlssNrPasses.value_or_default() > 1 ? "Pass 1 style" : "Style";
+    view.styleTip = "The model's own look. Changes nothing else. Passes 2 and up follow it unless they have their own "
+                    "style (More, Passes & Colour).";
+
+    // Skin and non-skin detail / lighting as one; off (no separate controls) is the same as 1
+    const bool split = config->DlssNrSkinProtection.value_or_default();
+    const bool nativeBlend = config->DlssNrNativeBlend.value_or_default();
+    const float skin = split ? SkinStrength(config->DlssNrSkinDetail.value_or_default()) : 1.0f;
+    const float rest = split ? SkinStrength(config->DlssNrEnvironmentDetail.value_or_default()) : 1.0f;
+    view.intensity = nativeBlend ? config->DlssNrIntensity.value_or_default() : (skin + rest) * 0.5f;
+    view.intensityTip = "Detail and lighting Neural Rendering adds, on skin and everything else together. 0: none. "
+                        "Default: 1. Each pass keeps its own intensity (More).";
+
+    if (std::fabs(skin - rest) > 0.005f)
+        view.intensityTip += std::format("\nNow skin {:.2f}, non-skin {:.2f}; moving this sets both.", skin, rest);
+
+    view.resolutionTip = kModelResolutionHelp;
+    view.resolutionAuto = ModelResolutionAutoActive(config, nr);
+
+    if (DlssNr::SuperiorScaling::Enabled(*config))
+        view.resolutionTip += kSuperiorResolutionHelp;
+
+    if (view.resolutionAuto)
+    {
+        view.resolutionLabel = "Auto resolution";
+        view.resolutionTip += "\nAuto (post-SR only) on the NR Input page sets it now.";
+    }
+
+    view.resolution = std::clamp(std::round(AppliedModelScale(config, nr) * 100.0f), 25.0f, 200.0f);
 }
 
 void RenderMenu(Config* config, float menuResScale, MenuPages::Page page)

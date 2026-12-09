@@ -1,0 +1,76 @@
+/* Street: a loud yellow slab with black print, slightly out of register. */
+
+/* 1. Colours */
+body {
+    --bg: #f7e600;
+    --text: #111111;
+    --dim: #4d4600;
+    --accent: #111111;
+    --accent-text: #f7e600;
+    --track: #e3d200;
+    --line: #8d8300;
+    --edge: #111111;
+    --ok: #111111;
+    --warn: #8a2b00;
+    --error: #b00020;
+    /* this theme's own: the two misprinted inks; --ink2 also marks the sliders */
+    --ink1: #00b8c9;
+    --ink2: #e8113c;
+}
+
+/* 2. Shapes */
+body { decorator: frame(cut 0 28dp 0 0 var(--bg) var(--bg) 1dp); }
+
+/* The header reaches the panel's edges: it takes back the body's padding */
+#title { box-sizing: border-box; height: 34dp; margin: -10dp -12dp 10dp -12dp; padding: 0 32dp 0 14dp; border-bottom-width: 0; decorator: frame(cut 0 28dp 0 0 var(--accent) var(--accent) 1dp); }
+#title-text { margin-left: 0; font-size: 16dp; line-height: 20dp; letter-spacing: 1dp; color: var(--accent-text); font-effect: shadow(0.8dp 0 var(--accent-text)), shadow(-2dp 0 var(--ink1)), shadow(2.5dp 0 var(--ink2)); }
+#title-mark { width: 49dp; height: 14dp; decorator: svg("/theme/images/barcode.svg"); }
+#side-close { image-color: var(--accent-text); }
+#side-close:hover, #side-close:focus-visible { image-color: var(--ink1); }
+/* The side panel's title can be long: smaller there */
+.side #title-text { font-size: 14dp; }
+#deco-1 { left: 28dp; top: auto; bottom: 0; width: 92dp; height: 6dp; decorator: svg("/theme/images/tab.svg"); }
+#fps-shown { font-effect: shadow(0.8dp 0 var(--accent)), shadow(-2dp 0 var(--ink1)), shadow(2.5dp 0 var(--ink2)); }
+
+.head .mark { display: none; }
+.head .name { height: 18dp; line-height: 18dp; padding: 0 8dp 0 7dp; color: var(--accent-text); font-size: 12dp; font-effect: shadow(0.6dp 0 var(--accent-text)); background-color: var(--accent); }
+.head .rule { height: 2dp; margin: 16dp 10dp 0 6dp; background-color: var(--accent); }
+
+.status.ok { font-effect: shadow(0.5dp 0 var(--ok)); }
+.status.warn { font-effect: shadow(0.5dp 0 var(--warn)); }
+.status.error { font-effect: shadow(0.5dp 0 var(--error)); }
+
+.btn { font-effect: shadow(0.5dp 0 var(--accent)); decorator: frame(cut 0 0 7dp 0 var(--bg) var(--accent) 1.5dp); }
+.btn:hover, .btn:focus-visible { decorator: frame(cut 0 0 7dp 0 var(--track) var(--accent) 2.5dp); }
+.btn.on { decorator: frame(cut 0 0 7dp 0 var(--accent) var(--accent) 1.5dp); }
+.btn.on:hover, .btn.on:focus-visible { decorator: frame(cut 0 0 7dp 0 var(--accent) var(--ink2) 2dp); }
+
+.check .box { decorator: frame(cut 0 0 0 0 var(--bg) var(--accent) 1.5dp); }
+.check.on .box { decorator: frame(cut 0 0 0 0 var(--bg) var(--accent) 1.5dp); }
+.check:hover .box, .check:focus-visible .box { decorator: frame(cut 0 0 0 0 var(--track) var(--accent) 2.5dp); }
+
+input.range slidertrack { margin: 6dp 0; height: 10dp; decorator: frame(cut 0 0 0 0 var(--track) var(--accent) 1dp); }
+input.range sliderprogress { height: 10dp; decorator: none; background-color: var(--accent); }
+input.range sliderbar { width: 6dp; height: 18dp; margin-top: 2dp; background-color: var(--ink2); }
+input.range:hover sliderbar, input.range:focus-visible sliderbar { background-color: var(--ink2); decorator: frame(cut 0 0 0 0 var(--ink2) var(--accent) 1.5dp); }
+
+select { decorator: frame(cut 0 0 7dp 0 var(--bg) var(--accent) 1.5dp); }
+select:hover, select:focus-visible { decorator: frame(cut 0 0 7dp 0 var(--track) var(--accent) 2.5dp); }
+select selectbox { decorator: frame(cut 0 0 7dp 0 var(--bg) var(--accent) 1.5dp); }
+select selectbox option:hover, select selectbox option:checked { color: var(--accent-text); background-color: var(--accent); }
+
+#bottom { border-top: 2dp var(--accent); }
+
+/* 3. The full menu: a black header with the barcode, the tab at the foot, plain white lists */
+body.full { decorator: frame(cut 0 28dp 0 0 var(--bg) var(--bg) 1dp); }
+body.full #title { box-sizing: border-box; height: 38dp; margin: 0; padding: 0 34dp 0 16dp; border-bottom-width: 0; decorator: frame(cut 0 28dp 0 0 var(--accent) var(--accent) 1dp); }
+body.full #title-text { margin: 0; font-size: 17dp; letter-spacing: 1dp; color: var(--accent-text); font-effect: shadow(0.8dp 0 var(--accent-text)), shadow(-2dp 0 var(--ink1)), shadow(2.5dp 0 var(--ink2)); }
+body.full #title-info { color: var(--accent-text); opacity: 0.7; text-transform: none; }
+body.full #title-mark { width: 49dp; height: 14dp; decorator: svg("/theme/images/barcode.svg"); }
+body.full #deco-1 { left: 28dp; top: auto; bottom: 0; width: 92dp; height: 6dp; decorator: svg("/theme/images/tab.svg"); }
+body.full #full-content { left: 16dp; right: 16dp; top: 52dp; bottom: 18dp; }
+body.full .pane { decorator: frame(cut 0 0 9dp 0 #00000000 var(--accent) 1.5dp); }
+.nav-row { font-family: ui; font-size: 12dp; text-transform: uppercase; letter-spacing: 0.3dp; color: var(--accent); font-effect: shadow(0.4dp 0 var(--accent)); }
+.nav-row.hover { background-color: #00000018; }
+.nav-row.on, .nav-row.on.hover { color: var(--accent-text); background-color: var(--accent); border-left-color: var(--accent); font-effect: shadow(0.5dp 0 var(--accent-text)); }
+.nav-row.active { background-color: var(--ink1); color: var(--accent); }

@@ -255,6 +255,9 @@ copy "$(SolutionDir)Licenses\RenoDX_ATTRIBUTION.txt" $(SolutionDir)x64\Release\a
 copy "$(SolutionDir)Licenses\ReShade_GenericDepth_LICENSE.txt" $(SolutionDir)x64\Release\a\Licenses\ /Y
 copy "$(SolutionDir)Licenses\DLSS5Feeder_LICENSE.txt" $(SolutionDir)x64\Release\a\Licenses\ /Y
 copy "$(SolutionDir)Licenses\Inter_OFL.txt" $(SolutionDir)x64\Release\a\Licenses\ /Y
+copy $(SolutionDir)external\RmlUi\LICENSE.txt $(SolutionDir)x64\Release\a\Licenses\RmlUi_LICENSE.txt /Y
+copy $(SolutionDir)external\lunasvg\LICENSE $(SolutionDir)x64\Release\a\Licenses\lunasvg_LICENSE.txt /Y
+copy $(SolutionDir)external\lunasvg\plutovg\LICENSE $(SolutionDir)x64\Release\a\Licenses\plutovg_LICENSE.txt /Y
 copy "$(SolutionDir)Licenses\PeripheralWarp_LICENSE.txt" $(SolutionDir)x64\Release\a\Licenses\ /Y
 copy "$(SolutionDir)Licenses\MFGUnlock_LICENSE.txt" $(SolutionDir)x64\Release\a\Licenses\ /Y
 md $(SolutionDir)x64\Release\a\OptiScaler
@@ -809,6 +812,19 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="dllmain.h" />
     <ClInclude Include="menu\menu_dx_base.h" />
     <ClInclude Include="menu\menu_common.h" />
+    <ClInclude Include="menu\rml\CompactRules.h" />
+    <ClInclude Include="menu\rml\CompactView.h" />
+    <ClInclude Include="menu\rml\FullMenu.h" />
+    <ClInclude Include="menu\rml\FullRules.h" />
+    <ClInclude Include="menu\rml\ThemedWidgets.h" />
+    <ClInclude Include="menu\rml\RmlRender.h" />
+    <ClInclude Include="menu\rml\ThemeDecorators.h" />
+    <ClInclude Include="menu\rml\ThemeFonts.h" />
+    <ClInclude Include="menu\rml\ShapeMesh.h" />
+    <ClInclude Include="menu\rml\RmlColour.h" />
+    <ClInclude Include="menu\rml\ThemeRules.h" />
+    <ClInclude Include="menu\ThemeColours.h" />
+    <ClInclude Include="menu\ThemeStyle.h" />
     <ClInclude Include="menu\overlay_sensor_parsers.h" />
     <ClInclude Include="menu\overlay_telemetry.h" />
     <ClInclude Include="plugins\PluginApi.h" />
@@ -1221,6 +1237,26 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="hooks\D3D11_Hooks.cpp" />
     <ClCompile Include="hooks\Vulkan_Hooks.cpp" />
     <ClCompile Include="menu\menu_common.cpp" />
+    <ClCompile Include="menu\rml\CompactView.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;RMLUI_STATIC_LIB;PLUTOVG_BUILD_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\RmlUi\Include;$(SolutionDir)external\lunasvg\plutovg\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="menu\rml\RmlRender.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;RMLUI_STATIC_LIB;PLUTOVG_BUILD_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\RmlUi\Include;$(SolutionDir)external\lunasvg\plutovg\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="menu\rml\ThemeDecorators.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;RMLUI_STATIC_LIB;PLUTOVG_BUILD_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\RmlUi\Include;$(SolutionDir)external\lunasvg\plutovg\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="menu\rml\ThemeFonts.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>NOMINMAX;RMLUI_STATIC_LIB;PLUTOVG_BUILD_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)external\RmlUi\Include;$(SolutionDir)external\lunasvg\plutovg\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="menu\overlay_telemetry.cpp" />
     <ClCompile Include="menu\PluginsPage.cpp" />
     <ClCompile Include="menu\NotificationsPage.cpp" />
@@ -1267,6 +1303,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="shaders\dlssnr\DlssNr_Views.h" />
     <ClInclude Include="shaders\dlssnr\DlssNr_Contexts.h" />
     <ClInclude Include="shaders\dlssnr\DlssNr_Retire.h" />
+    <ClInclude Include="shaders\dlssnr\DlssNr_EngineMotion.h" />
+    <ClInclude Include="shaders\dlssnr\DlssNr_MotionCrop.h" />
     <ClInclude Include="shaders\dlssnr\DlssNr_SkinMask.h" />
     <ClInclude Include="shaders\dlssnr\DlssNr_SkinPlausible.h" />
     <ClInclude Include="shaders\dlssnr\DlssNr_RegionLook.h" />
@@ -1333,6 +1371,12 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="OptiScaler.rc" />
+    <ResourceCompile Include="menu\rml\compact_view.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="menu\rml\rmlui_static.vcxproj">
+      <Project>{b61d0c5e-42f7-4c0b-9a35-7d18e2c4f903}</Project>
+    </ProjectReference>
   </ItemGroup>
   <ItemGroup>
     <None Include="shaders\magnifier\precompile\Magnifier_Shader_Vk.spv" />

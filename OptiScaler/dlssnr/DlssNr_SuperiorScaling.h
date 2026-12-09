@@ -195,6 +195,17 @@ template <class C> inline unsigned GainStyleSelection(const C& cfg, unsigned pas
         return std::min(cfg.DlssNrExtraPasses[pass - 3].style.value(), 2u);
     return std::min(cfg.DlssNrStyle.value_or_default(), 2u);
 }
+// The table a pass's gains are looked up in. A pass an engine set runs as its Model B is the small network whatever
+// the DLL's version says (the engine's Model B does not depend on the DLL); any other pass follows the DLL's own rule.
+struct GainTable
+{
+    unsigned preset;
+    bool mainOnly;
+};
+inline GainTable TableFor(unsigned requestedPreset, bool mainOnly, bool engineModelB)
+{
+    return engineModelB ? GainTable { 2u, false } : GainTable { requestedPreset, mainOnly };
+}
 inline float High(unsigned style, unsigned nrPreset = 1u, bool mainOnly = false)
 {
     if (!Calibrated(style, nrPreset))

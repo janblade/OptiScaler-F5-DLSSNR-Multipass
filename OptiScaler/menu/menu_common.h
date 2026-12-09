@@ -2,6 +2,9 @@
 
 #include "SysUtils.h"
 #include <Config.h>
+#include "FgStatusRule.h"
+#include "HeaderBanner.h"
+#include "MenuPages.h"
 
 #include <imgui/imgui.h>
 
@@ -27,6 +30,19 @@ const ImVec4& CardHeaderColor();
 const ImVec4& CardHeaderHoverColor();
 const ImVec4& CardHeaderActiveColor();
 ImFont* MonoFont(); // Hack; null with a custom TTF or HQ font off
+
+// A colour a page sets by itself, asked for by its meaning. `today` is the colour the page used before there were
+// themes; it comes back unchanged while the full menu is not in a theme, and the theme's own colour (mapped for HDR,
+// with today's alpha) while it is.
+ImVec4 Ok(const ImVec4& today);
+ImVec4 Warn(const ImVec4& today);
+ImVec4 Error(const ImVec4& today);
+ImVec4 Dim(const ImVec4& today);
+ImVec4 Accent(const ImVec4& today);
+bool Themed(); // the full menu is in a theme: for a colour that is a fill rather than a text colour
+
+// ImGui::CollapsingHeader; in the theme's header shape while the theme's frame or the Compact side page is shown
+bool CollapsingHeader(const char* label, ImGuiTreeNodeFlags flags);
 } // namespace MenuStyle
 
 // A key's name as the Keybinds card shows it ("Unbound" for none), for pages that mention a key next to its action.
@@ -100,7 +116,7 @@ class ScopedCollapsingHeader
             ImGui::PushStyleColor(ImGuiCol_HeaderActive, MenuStyle::CardHeaderActiveColor());
         }
 
-        _headerOpen = ImGui::CollapsingHeader(label, flags);
+        _headerOpen = MenuStyle::CollapsingHeader(label, flags);
 
         if (cardColours)
             ImGui::PopStyleColor(3);
@@ -181,7 +197,6 @@ class MenuCommon
     inline static UINT64 _frameCount = 0;
 
     // reflex
-    inline static float _limitFps = std::numeric_limits<float>::infinity();
 
     // ffx
     inline static int _ffxUpscalerIndex = -1;
@@ -261,6 +276,17 @@ class MenuCommon
     // without changing the existing ImGui layout, labels, or setting side effects.
     static void RenderMainMenuHeaderMessages(RenderMenuContext& ctx);
     static void RenderMainMenuPages(RenderMenuContext& ctx);
+    static void RenderPage(RenderMenuContext& ctx, MenuPages::Page page);
+
+    struct UpscalerFacts
+    {
+        HeaderBanner::Feature feature = HeaderBanner::Feature::None;
+        bool files = false; // nvngx, libxess or FSR inputs found
+        std::string names;  // "FSR or DLSS"
+    };
+
+    static UpscalerFacts ReadUpscalerFacts(RenderMenuContext& ctx);
+    static fgstatus::Status DescribeFg(RenderMenuContext& ctx);
     static void RenderActiveUpscalerSettings(RenderMenuContext& ctx);
     static void RenderFrameGenerationSelection(RenderMenuContext& ctx);
     static void RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx);
@@ -288,6 +314,7 @@ class MenuCommon
     static void RenderKeybindSettings(RenderMenuContext& ctx);
     static void RenderMainMenuGraphs(RenderMenuContext& ctx);
     static void RenderMainMenuBottomBar(RenderMenuContext& ctx);
+    static bool RenderCompactView(RenderMenuContext& ctx);
     static void RenderMipmapBiasWindow(RenderMenuContext& ctx, ImGuiWindowFlags flags);
     static void RenderHudlessResourcesWindow(RenderMenuContext& ctx, ImGuiWindowFlags flags);
 

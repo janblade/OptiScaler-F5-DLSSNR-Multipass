@@ -1,0 +1,96 @@
+/* Deep Space: a ship's console. Blue metal around a cyan screen, lit keys, reactor bars. */
+
+@font-face { font-family: ship; src: "fonts/ShareTechMono-Regular.ttf"; }
+
+/* 1. Colours */
+body {
+    --bg: #071420;
+    --text: #d9f3f4;
+    --dim: #7fa9b3;
+    --accent: #66dde8;
+    --accent-text: #05121c;
+    --track: #0e2636;
+    --line: #22495b;
+    --edge: #3f7d8c;
+    --ok: #7ff0a0;
+    --warn: #ffb454;
+    --error: #ff7f70;
+    /* this theme's own: metal, lit keys, console orange */
+    --metal: #1f4f80;
+    --metal-edge: #4f86b8;
+    --lit: #f5f3da;
+    --orange: #e08a3c;
+}
+
+/* 2. Shapes */
+/* The border is the metal, the screen starts inside it */
+body { font-family: ship; font-size: 14dp; border: 9dp transparent; padding: 8dp 10dp 8dp 10dp; decorator: frame(round 4dp 4dp 4dp 4dp var(--bg) #03090f 2dp) padding-box, frame(cut 10dp 10dp 10dp 10dp var(--metal) var(--metal-edge) 1dp) border-box; }
+.num, .status, .btn, .unit, .head .name, #title-text { font-family: ship; }
+
+/* Screws */
+#deco-1, #deco-2, #deco-3, #deco-4 { width: 6dp; height: 6dp; decorator: frame(round 2.7dp 2.7dp 2.7dp 2.7dp #0c2339 #8fb4d4 1dp); }
+#deco-1 { left: 22dp; top: -7.5dp; }
+#deco-2 { left: auto; right: 22dp; top: -7.5dp; }
+#deco-3 { left: 22dp; top: auto; bottom: -7.5dp; }
+#deco-4 { left: auto; right: 22dp; top: auto; bottom: -7.5dp; }
+
+#title { border-bottom: 1dp var(--edge); padding-bottom: 3dp; margin-bottom: 6dp; }
+#title-text { margin-left: 0; font-size: 15dp; letter-spacing: 1.5dp; font-effect: none; }
+#title-mark { width: 40dp; height: 11dp; background-color: var(--lit); decorator: stripes(5dp 5dp 5dp var(--orange)); }
+#fps-real { font-effect: none; }
+#fps-shown { color: var(--lit); font-effect: glow(0 4dp #66dde860); }
+.unit { font-size: 12dp; }
+.label { font-size: 12dp; }
+
+/* A solid bar with dark letters */
+.head { height: 20dp; }
+.head .mark { display: none; }
+.head .name { flex: 1; height: 18dp; line-height: 18dp; padding-left: 7dp; margin-right: 6dp; font-size: 14dp; letter-spacing: 0.5dp; color: var(--accent-text); font-effect: none; background-color: var(--accent); }
+.head .rule { display: none; }
+.head .btn { height: 18dp; line-height: 18dp; }
+
+.btn { font-size: 12dp; color: var(--accent); decorator: frame(round 4dp 4dp 4dp 4dp var(--track) var(--edge) 1dp); }
+.btn:hover, .btn:focus-visible { decorator: frame(round 4dp 4dp 4dp 4dp var(--line) var(--lit) 1.5dp); }
+.btn.on { color: var(--accent-text); font-effect: none; decorator: glow(round 4dp 4dp 4dp 4dp #f5f3da50 4dp), frame(round 4dp 4dp 4dp 4dp var(--lit) var(--lit) 1dp); }
+.btn.on:hover, .btn.on:focus-visible { decorator: frame(round 4dp 4dp 4dp 4dp var(--lit) var(--accent) 2dp); }
+/* Keys of the console itself */
+#bottom .btn { color: var(--orange); decorator: frame(round 2dp 2dp 2dp 2dp #0b0d10 var(--orange) 1dp); }
+#bottom .btn:hover, #bottom .btn:focus-visible { color: var(--accent-text); decorator: frame(round 2dp 2dp 2dp 2dp var(--orange) var(--lit) 1dp); }
+
+/* A key that lights up */
+.check .box { decorator: frame(round 3dp 3dp 3dp 3dp #0b0d10 var(--orange) 1dp); }
+.check.on .box { decorator: glow(round 3dp 3dp 3dp 3dp #f5f3da60 5dp), frame(round 3dp 3dp 3dp 3dp var(--lit) var(--orange) 1dp); }
+.check:hover .box, .check:focus-visible .box { decorator: frame(round 3dp 3dp 3dp 3dp #3a2a1a var(--lit) 1.5dp); }
+.check.on:hover .box, .check.on:focus-visible .box { decorator: frame(round 3dp 3dp 3dp 3dp var(--lit) var(--accent) 2dp); }
+.check .tick { background-color: var(--orange); width: 7dp; height: 7dp; margin: 5dp; }
+
+/* The reactor bar: a box with thick ends, filled with thin plates */
+input.range slidertrack { margin: 3dp 0; padding: 4dp 0; height: 8dp; decorator: brackets(all 0 5dp var(--accent) 2dp) border-box, segments(3dp 2dp var(--line)) content-box, frame(cut 0 0 0 0 #050e16 var(--edge) 1dp) border-box; }
+input.range sliderprogress { height: 8dp; decorator: segments(3dp 2dp var(--lit)); }
+input.range sliderbar { width: 3dp; height: 20dp; margin-top: 1dp; background-color: var(--orange); }
+input.range:hover sliderbar, input.range:focus-visible sliderbar { background-color: var(--lit); }
+
+select { decorator: frame(round 4dp 4dp 4dp 4dp var(--track) var(--edge) 1dp); }
+select:hover, select:focus-visible { decorator: frame(round 4dp 4dp 4dp 4dp var(--track) var(--lit) 1.5dp); }
+select selectbox { decorator: frame(cut 0 0 0 0 var(--track) var(--accent) 1dp); }
+select selectbox option:hover, select selectbox option:checked { color: var(--accent-text); background-color: var(--accent); }
+
+#bottom { border-top: 1dp var(--edge); padding-top: 8dp; }
+
+/* 3. The full menu: the metal frame with its four screws, the pages as orange console keys */
+body.full { font-family: ship; border: 9dp transparent; padding: 8dp 10dp 8dp 10dp; decorator: frame(round 4dp 4dp 4dp 4dp var(--bg) #03090f 2dp) padding-box, frame(cut 10dp 10dp 10dp 10dp var(--metal) var(--metal-edge) 1dp) border-box; }
+body.full #deco-1, body.full #deco-2, body.full #deco-3, body.full #deco-4 { position: absolute; width: 6dp; height: 6dp; decorator: frame(round 2.7dp 2.7dp 2.7dp 2.7dp #0c2339 #8fb4d4 1dp); }
+body.full #deco-1 { left: 22dp; top: -7.5dp; }
+body.full #deco-2 { left: auto; right: 22dp; top: -7.5dp; }
+body.full #deco-3 { left: 22dp; top: auto; bottom: -7.5dp; }
+body.full #deco-4 { left: auto; right: 22dp; top: auto; bottom: -7.5dp; }
+body.full #title { height: 26dp; margin: 0; padding-bottom: 3dp; border-bottom: 1dp var(--edge); }
+body.full #title-text { font-size: 15dp; letter-spacing: 1.5dp; color: var(--accent); }
+body.full #title-info { font-family: ship; color: var(--dim); text-transform: none; }
+body.full #title-mark { width: 40dp; height: 11dp; decorator: stripes(5dp 5dp 5dp var(--orange)); }
+body.full #full-content { left: 10dp; right: 10dp; top: 38dp; bottom: 8dp; }
+body.full .pane { decorator: frame(round 3dp 3dp 3dp 3dp #00000000 var(--edge) 1dp); }
+.nav-row { font-family: ship; font-size: 13dp; text-transform: uppercase; letter-spacing: 0.3dp; color: var(--accent); decorator: frame(round 3dp 3dp 3dp 3dp var(--track) #03090f 1dp); }
+.nav-row.hover { color: var(--lit); }
+.nav-row.on, .nav-row.on.hover { color: #1a0d00; background-color: transparent; border-left-color: transparent; decorator: frame(round 3dp 3dp 3dp 3dp var(--orange) #03090f 1dp); }
+.nav-row.active { color: #1a0d00; decorator: frame(round 3dp 3dp 3dp 3dp var(--lit) #03090f 1dp); }

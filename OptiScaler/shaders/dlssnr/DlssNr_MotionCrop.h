@@ -1,6 +1,6 @@
 #pragma once
 // The copy that hands the engine (NVFP4, INT8 or FP8) a motion texture of the motion's own size when the game's motion
-// is a rectangle of a bigger texture (DlssNr_Dx12.cpp CropEngineMotion). Kept apart so the engine's GPU test can run
+// is a rectangle of a bigger texture (DlssNr_Dx12.cpp EngineMotionFor). Kept apart so the engine's GPU test can run
 // the very same commands: both textures are at rest in NON_PIXEL_SHADER_RESOURCE before and after.
 
 #include <d3d12.h>

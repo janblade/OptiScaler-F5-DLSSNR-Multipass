@@ -98,6 +98,10 @@ The menu's Modern style uses [Inter](https://github.com/rsms/inter) by Rasmus An
 Authors (v4.1, Regular), embedded in the DLL under the SIL Open Font License 1.1. See the
 [licence](../Licenses/Inter_OFL.txt).
 
+## Compact view and menu themes
+
+The Compact view and the themed menu are drawn with [RmlUi](https://github.com/mikke89/RmlUi) 6.3 by Michael R. P. Ragazzon and the RmlUi contributors ([licence](../Licenses/RmlUi_LICENSE.txt)), and theme pictures with [lunasvg](https://github.com/sammycage/lunasvg) 3.5.0 and plutovg by Samuel Ugochukwu ([lunasvg licence](../Licenses/lunasvg_LICENSE.txt), [plutovg licence](../Licenses/plutovg_LICENSE.txt)), all MIT. Fonts that come with a theme are under the SIL Open Font License; the licence is in that theme's `fonts` folder.
+
 ## LUT looks
 
 The files in `OptiScaler\LUTs` are baked for the DLSS-NR LUT feature from the [PixelManager OCIO config by Joe Genco](https://github.com/Joegenco/PixelManager), which bundles these projects. Each file names its source in its header.

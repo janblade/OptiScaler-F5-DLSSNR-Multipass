@@ -1,6 +1,7 @@
 #pragma once
 // Engine sets: a folder in OptiScaler\nr_kernels whose set.txt says engine=nvfp4, engine=int8 or engine=fp8 is not
-// applied to the model DLL by the forwarder. It holds its own plugin DLL that runs Model A for the passes on Preset A.
+// applied to the model DLL by the forwarder. It holds its own plugin DLL that runs Model A for the passes on Preset A,
+// and Model B (the small network) for the passes on Preset B when an INT8 set carries its files (ModelFor).
 // The kind (what the engine computes in) decides which GPU may run it, whether the ViT bottleneck can be reused and the
 // words the player reads. Plain rules, no config and no ImGui, so tests/nr_engine_rules_smoke.cpp runs them: the
 // manifest, which weights names it offers, which GPU it refuses, which pass the engine runs, how often the ViT
@@ -73,15 +74,31 @@ struct Manifest
     std::string source;
     std::string
         filesFrom; // a plain folder name in the OptiScaler folder that holds the set's files; empty = the set's own
-    std::string hostVersion; // the host release the set's list and plugin were made for ("v0.10.3.2")
+    std::string hostVersion;  // the host release the plugin is built from ("v0.10.3.2")
+    std::string filesVersion; // the release the listed files come from; the host's when the list names none
     std::vector<std::pair<std::string, int>>
         weights; // the names the weights combo lists, and the set number each means
     std::vector<File> files;
+    // Model B (the small network) of an INT8 set: its weights number and its files, which sit in the set's own folder
+    // under modelB/ (also for a files_from set). Both keys or neither.
+    bool hasModelB = false;
+    int modelB = 0;
+    std::vector<File> filesB;
+    // The Model B keys had a fault (the set is still valid, Model A runs, Preset B stays on the DLL): what it was, for
+    // the log. Empty = no fault or no Model B keys.
+    std::string modelBWarning;
 
     unsigned long long TotalBytes() const
     {
         unsigned long long total = 0;
         for (const File& f : files)
+            total += f.size;
+        return total;
+    }
+    unsigned long long TotalBytesB() const
+    {
+        unsigned long long total = 0;
+        for (const File& f : filesB)
             total += f.size;
         return total;
     }
@@ -112,8 +129,9 @@ inline std::string SafeRelativePath(std::string_view raw)
     if (path.empty() || path.size() > 200 || path.front() == '/' || path.back() == '/' ||
         path.find(':') != std::string::npos || path.find_first_of("*?\"<>|") != std::string::npos)
         return {};
+    // ASCII only: a name in another script is not one the manifests of our sets use, and the file check compares bytes
     for (char c : path)
-        if ((unsigned char) c < 32)
+        if ((unsigned char) c < 32 || (unsigned char) c > 126)
             return {};
     size_t at = 0;
     while (at <= path.size())
@@ -201,6 +219,13 @@ inline bool IsEngineManifest(std::string_view text)
 //   files_from=<folder>  host_version=<release>   the files are not in the set's folder but in this one folder of the
 //       OptiScaler folder (a third party's, put there by the player); the plugin DLL stays in the set's folder and is
 //       not listed. The DLL must answer the same host release (nr_engine_host_version).
+//   files_version=<release>   the release the files come from, when only its files are newer than the host source. An
+//       OptiScaler from before this key reads such a list too (it names the host release in its texts).
+//   model_b=<weights number>  fileb.<n>=modelB/<file>|<size>|<CRC32>   INT8 only: the small network's plan and records,
+//       in the set's own folder. An OptiScaler from before these keys ignores both (unknown keys), so the set still
+//       runs Preset A there. Model B's kernels are the set's normal ones (the pack folder). The list must hold
+//       modelB/modelB_i8.plan and modelB/int8_set<model_b>.bin and .txt. Any fault in these keys means a set without
+//       Model B (modelBWarning says why): the set stays valid and Model A runs, as it does in the older OptiScaler.
 inline Manifest ParseManifest(std::string_view text)
 {
     Manifest m;
@@ -211,6 +236,8 @@ inline Manifest ParseManifest(std::string_view text)
         return m;
     };
     int format = 0;
+    bool modelBSeen = false;
+    std::string modelBFault; // the first fault in the Model B keys (they never make the set invalid)
     size_t at = 0;
     while (at < text.size())
     {
@@ -260,6 +287,12 @@ inline Manifest ParseManifest(std::string_view text)
                 return fail("the host_version is not usable");
             m.hostVersion = value;
         }
+        else if (key == "files_version")
+        {
+            if (!PlainName(value))
+                return fail("the files_version is not usable");
+            m.filesVersion = value;
+        }
         else if (key.rfind("weights.", 0) == 0)
         {
             const std::string label = key.substr(8);
@@ -268,26 +301,58 @@ inline Manifest ParseManifest(std::string_view text)
                 return fail("a weights line that is not usable");
             m.weights.emplace_back(label, (int) number);
         }
-        else if (key.rfind("file.", 0) == 0)
+        else if (key.rfind("file.", 0) == 0 || key.rfind("fileb.", 0) == 0)
         {
+            const bool modelBFile = key.front() == 'f' && key[4] == 'b';
+            const char* problem = nullptr;
             const size_t bar1 = value.find('|');
             const size_t bar2 = bar1 == std::string::npos ? bar1 : value.find('|', bar1 + 1);
-            if (bar2 == std::string::npos)
-                return fail("a file line that is not usable");
-            const size_t bar3 = value.find('|', bar2 + 1);
+            const size_t bar3 = bar2 == std::string::npos ? bar2 : value.find('|', bar2 + 1);
             File f;
-            f.path = SafeRelativePath(value.substr(0, bar1));
             unsigned long long crc = 0;
-            if (f.path.empty() || !ParseUnsigned(value.substr(bar1 + 1, bar2 - bar1 - 1), f.size) ||
-                !ParseUnsigned(bar3 == std::string::npos ? value.substr(bar2 + 1)
-                                                         : value.substr(bar2 + 1, bar3 - bar2 - 1),
-                               crc, 16) ||
-                crc > 0xFFFFFFFFull)
-                return fail("a file line that is not usable");
+            if (bar2 == std::string::npos)
+                problem = "a file line that is not usable";
+            else
+            {
+                f.path = SafeRelativePath(value.substr(0, bar1));
+                if (f.path.empty() || !ParseUnsigned(value.substr(bar1 + 1, bar2 - bar1 - 1), f.size) ||
+                    !ParseUnsigned(bar3 == std::string::npos ? value.substr(bar2 + 1)
+                                                             : value.substr(bar2 + 1, bar3 - bar2 - 1),
+                                   crc, 16) ||
+                    crc > 0xFFFFFFFFull)
+                    problem = "a file line that is not usable";
+                else if (bar3 != std::string::npos &&
+                         (modelBFile || !ParseWeightsTag(value.substr(bar3 + 1), f.weights)))
+                    problem = "a file line that is not usable";
+                // Model B's files all sit in modelB/ beside the plugin: a path out of it would read another file
+                else if (modelBFile && f.path.rfind("modelB/", 0) != 0)
+                    problem = "a Model B file outside the modelB folder";
+            }
+            if (problem != nullptr)
+            {
+                if (!modelBFile)
+                    return fail(problem);
+                if (modelBFault.empty())
+                    modelBFault = problem;
+                continue; // never read: a path that is not safe is dropped with the rest of Model B
+            }
             f.crc = (uint32_t) crc;
-            if (bar3 != std::string::npos && !ParseWeightsTag(value.substr(bar3 + 1), f.weights))
-                return fail("a file line that is not usable");
-            m.files.push_back(std::move(f));
+            (modelBFile ? m.filesB : m.files).push_back(std::move(f));
+        }
+        else if (key == "model_b")
+        {
+            unsigned long long number = 0;
+            // the INT8 host's weights numbers are 1 to 7
+            if (modelBSeen || !ParseUnsigned(value, number) || number < 1 || number > 7)
+            {
+                if (modelBFault.empty())
+                    modelBFault = "a model_b line that is not usable";
+            }
+            else
+            {
+                modelBSeen = true;
+                m.modelB = (int) number;
+            }
         }
         // other keys (format notes, gpu, ...) are for people
     }
@@ -312,6 +377,8 @@ inline Manifest ParseManifest(std::string_view text)
     // A set with its files in another folder names the host release it was made for and does not list its own plugin
     if (!m.filesFrom.empty() && m.hostVersion.empty())
         return fail("files_from without host_version");
+    if (m.filesVersion.empty())
+        m.filesVersion = m.hostVersion;
     bool dllListed = !m.filesFrom.empty();
     for (size_t i = 0; i < m.files.size(); ++i)
     {
@@ -322,6 +389,39 @@ inline Manifest ParseManifest(std::string_view text)
     }
     if (!dllListed)
         return fail("the engine DLL is not among the files");
+    // Model B: the weights number and its three files, on the INT8 engine only, none of them also in the other list.
+    // Any fault leaves the set valid without Model B (an OptiScaler from before the keys reads it the same way).
+    if (modelBFault.empty() && (modelBSeen != !m.filesB.empty()))
+        modelBFault = "model_b and fileb lines go together";
+    if (modelBFault.empty() && modelBSeen)
+    {
+        if (m.kind != Kind::Int8)
+            modelBFault = "Model B files need the INT8 engine";
+        const std::string stem = "modelB/int8_set" + std::to_string(m.modelB);
+        bool plan = false, bin = false, txt = false;
+        for (size_t i = 0; i < m.filesB.size() && modelBFault.empty(); ++i)
+        {
+            for (size_t j = i + 1; j < m.filesB.size(); ++j)
+                if (EqualsNoCase(m.filesB[i].path, m.filesB[j].path))
+                    modelBFault = "a Model B file twice";
+            for (const File& other : m.files)
+                if (EqualsNoCase(m.filesB[i].path, other.path))
+                    modelBFault = "a Model B file is also a Model A file";
+            plan = plan || EqualsNoCase(m.filesB[i].path, "modelB/modelB_i8.plan");
+            bin = bin || EqualsNoCase(m.filesB[i].path, stem + ".bin");
+            txt = txt || EqualsNoCase(m.filesB[i].path, stem + ".txt");
+        }
+        if (modelBFault.empty() && !(plan && bin && txt))
+            modelBFault = "the Model B list lacks modelB_i8.plan or the int8_set files of its weights number";
+    }
+    if (!modelBFault.empty())
+    {
+        m.filesB.clear();
+        m.modelB = 0;
+        m.modelBWarning = modelBFault;
+    }
+    else
+        m.hasModelB = modelBSeen;
     m.valid = true;
     return m;
 }
@@ -497,7 +597,7 @@ inline SetPaths PathsFor(const Manifest& m, const std::filesystem::path& setDir,
     return p;
 }
 
-inline std::string HostRelease(const Manifest& m) { return "wilsjo2's OptiScaler NR " + m.hostVersion; }
+inline std::string HostRelease(const Manifest& m) { return "wilsjo2's OptiScaler NR " + m.filesVersion; }
 
 // What the Kernels page says about a folder set whose folder is not right (empty when it is, or for a set with its own
 // files)
@@ -514,13 +614,26 @@ inline std::string FilesFromLine(const Manifest& m, FilesState state)
            " (copy only its OptiScaler\\" + m.filesFrom + " folder)";
 }
 
+// An INT8 set whose list has sm75 kernels runs on RTX 20 too (the host has no other engine for those cards)
+inline bool HasRtx20Code(const Manifest& m)
+{
+    if (m.kind != Kind::Int8)
+        return false;
+    for (const auto& f : m.files)
+        if (f.path.ends_with(".sm75.cubin"))
+            return true;
+    return false;
+}
+
 // Why the engine cannot run on this GPU, by its name and vendor ("RTX 20", "RTX 30", "RTX 40", "GTX", "a non-NVIDIA
 // GPU"), or empty when it may. NVFP4 needs an RTX 50; INT8 and FP8 run on RTX 30, 40 and 50 (the lists name the code:
 // sm86 for RTX 30, sm89 for RTX 40, where the shared helper file falls back to sm86, sm120 for RTX 50). A vendor id of
 // 0 means unknown. A name this does not know is tried (workstation cards such as "RTX A4000" are Ampere). Turing cards
 // named "Quadro RTX nnnn" and "TITAN RTX" are RTX 20, the mobile "RTX 2050" is Ampere (RTX 30), and "RTX 2000 Ada"
 // style names are Ada (RTX 40).
-inline std::string GpuRefusal(const std::string& adapterName, Kind kind = Kind::Nvfp4, unsigned vendorId = 0)
+// `rtx20` = the set carries RTX 20 code (HasRtx20Code), so a Turing card may run it.
+inline std::string GpuRefusal(const std::string& adapterName, Kind kind = Kind::Nvfp4, unsigned vendorId = 0,
+                              bool rtx20 = false)
 {
     if (vendorId != 0 && vendorId != 0x10DE)
         return "a non-NVIDIA GPU";
@@ -530,7 +643,7 @@ inline std::string GpuRefusal(const std::string& adapterName, Kind kind = Kind::
     if (n.find("GTX") != std::string::npos)
         return "GTX";
     if (n.find("QUADRO RTX") != std::string::npos || n.find("TITAN RTX") != std::string::npos)
-        return "RTX 20";
+        return rtx20 ? std::string() : "RTX 20";
     size_t at = n.find("RTX ");
     if (at == std::string::npos)
         return {};
@@ -543,7 +656,7 @@ inline std::string GpuRefusal(const std::string& adapterName, Kind kind = Kind::
         int family = (n[at] - '0') * 10 + (n[at + 1] - '0');
         if (family == 20 && n[at + 2] == '5' && n[at + 3] == '0')
             family = 30; // RTX 2050 (mobile) is an Ampere part
-        if (family == 20 || (kind == Kind::Nvfp4 && (family == 30 || family == 40)))
+        if ((family == 20 && !rtx20) || (kind == Kind::Nvfp4 && (family == 30 || family == 40)))
             return "RTX " + std::to_string(family);
     }
     return {};
@@ -618,20 +731,60 @@ inline std::string ReasonText(const std::string& raw, Kind kind = Kind::Nvfp4)
     return text.empty() ? label + " could not start" : text;
 }
 
-// Which passes the engine runs: Preset A (1) of a set that is latched and ready. Every other pass runs the DLL's own
-// kernels through the forwarder.
-inline bool PassUsesEngine(bool engineSetLatched, bool engineReady, unsigned preset)
+// Which model, if any, the engine runs for a pass. The one rule: the router, the surfaces, the per-region look and the
+// page all ask it, none has a copy.
+enum class Net
 {
-    return engineSetLatched && engineReady && preset == 1;
+    None = 0, // the DLL's own kernels run the pass
+    A = 1,    // the main network (Preset A)
+    B = 2     // the small network (Preset B), from the files of an INT8 set that has them
+};
+
+struct PassFacts
+{
+    bool latched = false;     // the latched set is an engine set
+    bool ready = false;       // its files were checked, the plugin is loaded, nothing failed
+    bool modelBReady = false; // ... and its Model B files too, and the plugin can run them
+    bool dllHasSmall = false; // the model DLL is known to have the small network (SmallModelIn)
+};
+
+// Preset A (1) is Model A. Preset B (2) is Model B whenever the set has it ready. Default (0) and the legacy 3 are the
+// small network on a DLL that has one (what the DLL's own rule does), so the engine runs Model B for them only when the
+// DLL is known to have it; otherwise the DLL's kernels run them as before.
+inline Net ModelFor(const PassFacts& f, unsigned preset)
+{
+    if (!f.latched || !f.ready)
+        return Net::None;
+    if (preset == 1)
+        return Net::A;
+    if (!f.modelBReady)
+        return Net::None;
+    if (preset == 2)
+        return Net::B;
+    return f.dllHasSmall ? Net::B : Net::None;
+}
+
+// nvngx_dlssnr.dll 310.9.16 is the first with the small network (the weights card says the same: 310.9.16 is needed)
+inline bool SmallModelIn(unsigned major, unsigned minor, unsigned patch)
+{
+    return major > 310u || (major == 310u && (minor > 9u || (minor == 9u && patch >= 16u)));
+}
+
+// Which passes the engine runs (ModelFor != None). Every other pass runs the DLL's own kernels through the forwarder.
+inline bool PassUsesEngine(bool engineSetLatched, bool engineReady, unsigned preset, bool modelBReady = false,
+                           bool dllHasSmall = false)
+{
+    return ModelFor({ engineSetLatched, engineReady, modelBReady, dllHasSmall }, preset) != Net::None;
 }
 
 // Does any of the first `passes` passes run on the engine (the surfaces are shared by every pass: they must be readable
-// by the engine when one of them is on Preset A, not only the first). presetOf(pass) is that pass's preset.
+// by the engine when one of them is on it, not only the first). presetOf(pass) is that pass's preset.
 template <class PresetFn>
-inline bool AnyPassUsesEngine(bool engineSetLatched, bool engineReady, unsigned passes, PresetFn presetOf)
+inline bool AnyPassUsesEngine(bool engineSetLatched, bool engineReady, unsigned passes, PresetFn presetOf,
+                              bool modelBReady = false, bool dllHasSmall = false)
 {
     for (unsigned pass = 0; pass < passes; ++pass)
-        if (PassUsesEngine(engineSetLatched, engineReady, (unsigned) presetOf(pass)))
+        if (PassUsesEngine(engineSetLatched, engineReady, (unsigned) presetOf(pass), modelBReady, dllHasSmall))
             return true;
     return false;
 }
@@ -647,15 +800,65 @@ inline std::string PresetName(unsigned preset)
     return "Preset " + std::to_string(preset);
 }
 
-// One line per pass that does not run on the engine ("Pass 2 uses Preset B: the DLL's own kernels run for it")
-inline std::vector<std::string> PassLines(const std::vector<unsigned>& presets)
+// One line per pass that does not run on the engine ("Pass 2 uses Preset B: the DLL's own kernels run for it"). The
+// set is taken as ready here: the lines say what the set would not run.
+// dllKnown: the model DLL's version is read once Neural Rendering starts; until then whether Default (and the old 3)
+// run on the engine is not known, and no line says they do not.
+inline std::vector<std::string> PassLines(const std::vector<unsigned>& presets, bool modelBReady = false,
+                                          bool dllHasSmall = false, bool dllKnown = true)
 {
     std::vector<std::string> lines;
     for (size_t i = 0; i < presets.size(); ++i)
-        if (presets[i] != 1)
+        if (!PassUsesEngine(true, true, presets[i], modelBReady, dllHasSmall) &&
+            !(modelBReady && !dllKnown && (presets[i] == 0 || presets[i] == 3)))
             lines.push_back("Pass " + std::to_string(i + 1) + " uses " + PresetName(presets[i]) +
                             ": the DLL's own kernels run for it");
     return lines;
+}
+
+// The grey line of the Kernels page under the set: which presets it runs (the same rule as ModelFor)
+inline std::string PresetsLine(bool modelBReady, bool dllHasSmall, bool dllKnown = true)
+{
+    if (!modelBReady)
+        return "Preset A runs this set; Preset B and Default run the DLL's own kernels.";
+    if (!dllKnown)
+        return "Preset A and Preset B run this set; Default is not known yet (it depends on the model DLL).";
+    if (dllHasSmall)
+        return "Preset A, Preset B and Default run this set.";
+    return "Preset A and Preset B run this set; Default runs the DLL's own kernels.";
+}
+
+// What the page may say about Preset B for a set that is chosen but not (yet) running: a set that has Model B is taken
+// to run it until a fault is known (files damaged, plugin too old, a create that failed), so no line says Preset B runs
+// on the DLL while the files are still being checked or the set is not latched. The same answer for the pass lines and
+// the grey line.
+inline bool ModelBShown(bool manifestHasModelB, bool refused) { return manifestHasModelB && !refused; }
+
+// The set has Model B files but they cannot be used (`file` is the first that is missing or damaged): Preset B stays on
+// the DLL, Model A runs
+inline std::string ModelBLine(const std::string& file)
+{
+    return "Preset B runs the DLL's own kernels: " + file + " is missing or damaged. Copy the nr_kernels folder again";
+}
+
+// The set's plugin does not have the Model B export (a copy from before it): not damage, and looking again does not
+// help
+inline std::string ModelBOldLine(const std::string& dll)
+{
+    return "Preset B runs the DLL's own kernels: " + dll +
+           " is too old for it. Close the game and copy the nr_kernels folder again";
+}
+
+// A Model B create or evaluate failed: Model A goes on, Preset B stays on the DLL until the player tries again
+inline std::string ModelBFailedLine(const std::string& reason)
+{
+    return "Preset B runs the DLL's own kernels: " + (reason.empty() ? std::string("Model B did not start") : reason);
+}
+
+// A Preset B weights set is chosen while the engine runs Model B: the engine reads its own weights only
+inline std::string WeightsBLine(const std::string& setName)
+{
+    return "Preset B weights set not used with " + setName + ": its own weights run";
 }
 
 // Reuse bottleneck, per evaluation, for an engine feature: what the plugin is asked (nr_engine_set_reuse)
@@ -847,7 +1050,7 @@ struct EngineInput
     unsigned long long totalBytes = 0;
     std::string damagedFile;  // the first file that does not match the manifest
     std::string filesFrom;    // the set's files_from folder ("" = its own files)
-    std::string hostVersion;  // the host release the set was made for
+    std::string filesVersion; // the release the set's files come from
     std::string filesRefusal; // FilesFromLine: the folder is missing or another version ("" = fine)
     bool dllFailed = false;   // the plugin is missing or would not load
     std::string dllReason;    // why, when the plugin said (too old for the kind, ...); empty = the generic words
@@ -855,7 +1058,15 @@ struct EngineInput
     bool failedEarlier = false;
     bool featureBuilt = false;
     bool engineRunning = false;  // the last create of an engine pass came back
-    bool anyPassOnEngine = true; // at least one pass is on Preset A
+    bool anyPassOnEngine = true; // at least one pass is on the engine (ModelFor)
+    bool hasModelB = false;      // the set's manifest lists Model B
+    bool modelBReady = false;    // the set has Model B and it can run (the "no pass" line then says "on this set")
+    std::string modelBFile;      // the first Model B file that is missing or damaged ("" = none; ModelBLine)
+    bool modelBOld = false;      // the plugin has no Model B export (ModelBOldLine)
+    bool modelBDidFail = false; // a Model B create or evaluate failed (a flag of its own: the reason text may be empty)
+    std::string modelBFailed;   // the reason it failed (ModelBFailedLine)
+    // Model B is known not to run on this set (the page says Preset B uses the DLL); false while it is only unchecked
+    bool ModelBRefused() const { return !modelBFile.empty() || modelBOld || modelBDidFail; }
 };
 
 // The Reuse bottleneck line of the page for the kind of the set
@@ -893,7 +1104,7 @@ inline EngineStatus StatusFor(const EngineInput& in)
     if (!in.damagedFile.empty() && !in.filesFrom.empty())
         return { "Base is running: " + in.damagedFile +
                      " is not the one this set expects (another version, or damaged). Put the " + in.filesFrom +
-                     " folder from wilsjo2's OptiScaler NR " + in.hostVersion + " there again (copy only that folder)",
+                     " folder from wilsjo2's OptiScaler NR " + in.filesVersion + " there again (copy only that folder)",
                  2, true };
     if (!in.damagedFile.empty())
         return { "Base is running: " + in.damagedFile + " is damaged. Copy the nr_kernels folder again", 2, true };
@@ -910,9 +1121,21 @@ inline EngineStatus StatusFor(const EngineInput& in)
                      : "Base is running: " + ReasonText(in.createReason, in.kind),
                  2, true };
     if (in.featureBuilt && !in.anyPassOnEngine)
-        return { std::string("No pass runs Preset A: ") + KindLabel(in.kind) + " is not used", 2, false };
+    {
+        // Every pass is on Preset B or Default, and Model B has a fault: Try again is the one thing that can help
+        if (!in.modelBFile.empty() || in.modelBDidFail)
+            return { std::string("No pass runs on this set: its Model B ") +
+                         (!in.modelBFile.empty() ? "files are missing or damaged" : "stopped") +
+                         ", so Preset B uses the DLL's own kernels. Try again",
+                     2, true };
+        return { std::string(in.modelBReady ? "No pass runs on this set: " : "No pass runs Preset A: ") +
+                     KindLabel(in.kind) + " is not used",
+                 2, false };
+    }
     if (!in.featureBuilt || !in.engineRunning)
         return { "Restarting Neural Rendering", 0, false };
-    return { "Active: " + in.name + (in.gpuName.empty() ? std::string() : " on " + in.gpuName), 1, false };
+    // Active, but Model B's files are damaged or its create failed: Try again is still offered (the status stays good)
+    const bool tryAgain = !in.modelBFile.empty() || in.modelBDidFail;
+    return { "Active: " + in.name + (in.gpuName.empty() ? std::string() : " on " + in.gpuName), 1, tryAgain };
 }
 } // namespace DlssNr::EngineRules

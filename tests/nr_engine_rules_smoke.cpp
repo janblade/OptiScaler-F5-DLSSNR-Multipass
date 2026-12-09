@@ -53,6 +53,8 @@ int main()
     CHECK(!ParseManifest("format=1\nname=x\nengine=nvfp4\nengine_dll=..\\a.dll\nweights.A=0\nfile.1=a.dll|1|0\n").valid);
     CHECK(!ParseManifest("not a manifest").valid);
     CHECK(SafeRelativePath("nvfp4\\a\\b.bin") == "nvfp4/a/b.bin");
+    CHECK(SafeRelativePath("nvfp4/cafÃ©.bin").empty() && SafeRelativePath("a/.bin").empty() &&
+          SafeRelativePath("nvfp4/cafe.bin") == "nvfp4/cafe.bin"); // ASCII only
     CHECK(SafeRelativePath("a/./b").empty() && SafeRelativePath("/a").empty() && SafeRelativePath("a/").empty());
     CHECK(PlainName("NVFP4 (RTX 50)"));
     CHECK(PlainName("2xPass") && !PlainName("a/b") && !PlainName("") && !PlainName("end."));
@@ -167,6 +169,178 @@ int main()
     const auto lines = PassLines({ 1, 2, 0 });
     CHECK(lines.size() == 2 && lines[0] == "Pass 2 uses Preset B: the DLL's own kernels run for it" &&
           lines[1] == "Pass 3 uses Default: the DLL's own kernels run for it");
+
+    // Model B on the engine (INT8 sets that carry the small model's files): ONE rule says which model, if any, runs a pass
+    {
+        const auto net = [](bool latched, bool ready, bool modelB, bool small, unsigned preset)
+        { return ModelFor({ latched, ready, modelB, small }, preset); };
+        // no Model B in the set: exactly the old rule, whatever the DLL is
+        for (const bool small : { false, true })
+        {
+            CHECK(net(true, true, false, small, 1) == Net::A);
+            CHECK(net(true, true, false, small, 0) == Net::None && net(true, true, false, small, 2) == Net::None &&
+                  net(true, true, false, small, 3) == Net::None);
+        }
+        // Preset B is the small model on every DLL that has one; the set's Model B runs it
+        CHECK(net(true, true, true, false, 2) == Net::B && net(true, true, true, true, 2) == Net::B);
+        CHECK(net(true, true, true, false, 1) == Net::A && net(true, true, true, true, 1) == Net::A);
+        // Default (0) and the legacy 3 are the small model only on a DLL known to have it: else the DLL's own
+        CHECK(net(true, true, true, true, 0) == Net::B && net(true, true, true, true, 3) == Net::B);
+        CHECK(net(true, true, true, false, 0) == Net::None && net(true, true, true, false, 3) == Net::None);
+        // nothing runs on a set that is not latched or not ready (Model B ready alone is not enough)
+        for (unsigned preset = 0; preset <= 3; ++preset)
+        {
+            CHECK(net(false, true, true, true, preset) == Net::None);
+            CHECK(net(true, false, true, true, preset) == Net::None);
+        }
+        CHECK(PassUsesEngine(true, true, 2, true, false) && !PassUsesEngine(true, true, 2));
+        CHECK(!PassUsesEngine(true, true, 0, true, false) && PassUsesEngine(true, true, 0, true, true));
+        // the surfaces are made for the engine when a Preset B pass runs on it too
+        CHECK(!AnyPassUsesEngine(true, true, 2, [](unsigned) { return 2u; }));
+        CHECK(AnyPassUsesEngine(true, true, 2, [](unsigned) { return 2u; }, true, false));
+        CHECK(!AnyPassUsesEngine(true, true, 2, [](unsigned) { return 0u; }, true, false));
+        // which DLLs have the small model: 310.9.16 and newer (310.8 and 310.9.0 have the main model only)
+        CHECK(!SmallModelIn(310, 8, 0) && !SmallModelIn(310, 9, 0) && !SmallModelIn(310, 9, 15));
+        CHECK(SmallModelIn(310, 9, 16) && SmallModelIn(310, 9, 17) && SmallModelIn(310, 10, 0) && SmallModelIn(311, 0, 0));
+        CHECK(!SmallModelIn(0, 0, 0) && !SmallModelIn(3, 9, 16));
+        // the lines: passes that stay on the DLL, and the grey line of what the set runs
+        CHECK(PassLines({ 1, 2, 0 }, true, true).empty());
+        const auto notDefault = PassLines({ 1, 2, 0 }, true, false);
+        CHECK(notDefault.size() == 1 && notDefault[0] == "Pass 3 uses Default: the DLL's own kernels run for it");
+        CHECK(PassLines({ 1, 2, 0 }, false, true).size() == 2);
+        CHECK(PassLines({ 3, 3 }, true, false).size() == 2 && PassLines({ 3, 3 }, true, true).empty());
+        CHECK(PresetsLine(false, false) == "Preset A runs this set; Preset B and Default run the DLL's own kernels." &&
+              PresetsLine(false, true) == PresetsLine(false, false));
+        CHECK(PresetsLine(true, true) == "Preset A, Preset B and Default run this set.");
+        CHECK(PresetsLine(true, false) ==
+              "Preset A and Preset B run this set; Default runs the DLL's own kernels.");
+        CHECK(ModelBLine("int8_set3.bin") ==
+              "Preset B runs the DLL's own kernels: int8_set3.bin is missing or damaged. Copy the nr_kernels folder "
+              "again");
+        CHECK(WeightsBLine("INT8 (RTX 30+)") ==
+              "Preset B weights set not used with INT8 (RTX 30+): its own weights run");
+        // the status when no pass is on the engine names the passes it could have run
+        EngineInput idle;
+        idle.kind = Kind::Int8;
+        idle.name = "INT8 (RTX 30+)";
+        idle.featureBuilt = true;
+        idle.engineRunning = true;
+        idle.anyPassOnEngine = false;
+        CHECK(StatusFor(idle).text == "No pass runs Preset A: INT8 is not used");
+        idle.modelBReady = true;
+        CHECK(StatusFor(idle).text == "No pass runs on this set: INT8 is not used" && StatusFor(idle).severity == 2);
+    }
+
+    // Model B keys of set.txt: model_b=<weights number> and fileb.<n>=modelB/<file>|<size>|<CRC32>. The list must hold
+    // modelB/modelB_i8.plan and modelB/int8_set<N>.bin and .txt. Any fault leaves the set valid without Model B (what an
+    // OptiScaler from before the keys sees), with the reason in modelBWarning; Model A's list is never touched.
+    {
+        const std::string i8 =
+            "format=1\nname=INT8 A+B\nengine=int8\nengine_dll=nr_engine.dll\nweights.Original=1\nfile.1=nr_engine.dll|1|0\n";
+        const auto filesFor = [](int n)
+        {
+            const std::string stem = "modelB/int8_set" + std::to_string(n);
+            return "fileb.1=modelB/modelB_i8.plan|100|A1B2C3D4\nfileb.2=" + stem + ".bin|2000|FF\nfileb.3=" + stem +
+                   ".txt|50|1\n";
+        };
+        const std::string b = "model_b=3\n" + filesFor(3);
+        const Manifest plain = ParseManifest(i8);
+        CHECK(plain.valid && !plain.hasModelB && plain.filesB.empty() && plain.modelB == 0 && plain.modelBWarning.empty());
+        const Manifest withB = ParseManifest(i8 + b);
+        CHECK(withB.valid && withB.hasModelB && withB.modelB == 3 && withB.filesB.size() == 3 &&
+              withB.modelBWarning.empty());
+        CHECK(withB.filesB[0].path == "modelB/modelB_i8.plan" && withB.filesB[0].size == 100 &&
+              withB.filesB[0].crc == 0xA1B2C3D4u && withB.filesB[1].crc == 0xFFu);
+        CHECK(withB.files.size() == 1);                                // Model A's list is not touched
+        CHECK(withB.TotalBytes() == 1 && withB.TotalBytesB() == 2150); // each model's bytes apart
+        CHECK(NeededFiles(withB, 1).size() == 1);                      // Model A's files only
+        CHECK(ParseManifest(i8 + "model_b=7\n" + filesFor(7)).hasModelB);
+        // Every fault: the set stays valid and runs Model A, without Model B and with a reason
+        const auto noB = [&](const std::string& text)
+        {
+            const Manifest m = ParseManifest(text);
+            return m.valid && !m.hasModelB && m.filesB.empty() && m.modelB == 0 && !m.modelBWarning.empty() &&
+                   !m.files.empty();
+        };
+        CHECK(noB(i8 + "model_b=3\n"));
+        CHECK(noB(i8 + filesFor(3)));
+        CHECK(noB(i8 + "model_b=0\n" + filesFor(0)));
+        CHECK(noB(i8 + "model_b=8\n" + filesFor(8)));
+        CHECK(noB(i8 + "model_b=x\n" + filesFor(3)));
+        CHECK(noB(i8 + "model_b=3\nfileb.1=modelB/modelB_i8.plan|100|A\nfileb.2=modelB/int8_set3.bin|2000|FF\n")); // no .txt
+        CHECK(noB(i8 + "model_b=3\nfileb.1=modelB/int8_set3.bin|2000|FF\nfileb.2=modelB/int8_set3.txt|5|1\n"));   // no plan
+        CHECK(noB(i8 + "model_b=4\n" + filesFor(3))); // the files are for another weights number
+        CHECK(noB(i8 + b + "fileb.4=int8/a|1|0\n"));
+        CHECK(noB(i8 + b + "fileb.4=modelB/../a|1|0\n")); // path safety stays strict: never read
+        CHECK(noB(i8 + b + "fileb.4=/modelB/a|1|0\n"));
+        CHECK(noB(i8 + b + "fileb.4=modelb/INT8_SET3.BIN|1|0\n")); // twice
+        CHECK(noB(i8 + b + "fileb.4=modelB/a|x|0\n"));
+        CHECK(noB(i8 + b + "fileb.4=modelB/a|1|0|w=1\n"));
+        CHECK(noB(i8 + b + "model_b=4\n"));
+        CHECK(noB(i8 + b + "file.2=modelB/modelB_i8.plan|1|0\n")); // also in file.
+        // a fault in Model A's own list is still a damaged set (the Model B keys do not soften it)
+        CHECK(!ParseManifest(i8 + "file.2=../x|1|0\n" + b).valid);
+        for (const char* kind : { "nvfp4", "fp8" })
+        {
+            std::string other = i8;
+            other.replace(other.find("engine=int8"), 11, std::string("engine=") + kind);
+            CHECK(ParseManifest(other).valid);
+            CHECK(noB(other + b)); // Model B is for the INT8 engine only
+        }
+        // a files_from set keeps Model B's files in its own folder (beside the plugin)
+        CHECK(ParseManifest(std::string(i8) + "files_from=nvfp4\nhost_version=v0.10.3.2\n" + b).hasModelB);
+        // What the page may say while a set that has Model B is being checked or is not latched yet
+        CHECK(ModelBShown(true, false) && !ModelBShown(true, true) && !ModelBShown(false, false));
+        CHECK(PassLines({ 1u, 2u }, ModelBShown(true, false), true).empty());
+        CHECK(PassLines({ 1u, 2u }, ModelBShown(true, true), true).size() == 1);
+        CHECK(ModelBOldLine("nr_engine.dll") ==
+              "Preset B runs the DLL's own kernels: nr_engine.dll is too old for it. Close the game and copy the "
+              "nr_kernels folder again");
+        CHECK(ModelBFailedLine("out of memory") == "Preset B runs the DLL's own kernels: out of memory");
+        // The status stays Active; Try again is offered when Model B's files are damaged or its create failed, not for
+        // an old plugin (looking again does not help) and not when nothing is wrong
+        EngineInput active;
+        active.kind = Kind::Int8;
+        active.name = "INT8 A+B";
+        active.featureBuilt = true;
+        active.engineRunning = true;
+        CHECK(StatusFor(active).severity == 1 && !StatusFor(active).retry);
+        active.modelBFile = "int8_set3.bin";
+        CHECK(StatusFor(active).severity == 1 && StatusFor(active).retry && active.ModelBRefused());
+        active.modelBFile.clear();
+        active.modelBOld = true;
+        CHECK(StatusFor(active).severity == 1 && !StatusFor(active).retry && active.ModelBRefused());
+        active.modelBOld = false;
+        active.modelBDidFail = true;
+        active.modelBFailed = "x";
+        CHECK(StatusFor(active).retry && active.ModelBRefused());
+        // the flag counts, not the text: a failure with no reason text is a failure too
+        active.modelBFailed.clear();
+        CHECK(StatusFor(active).retry && active.ModelBRefused());
+        active.modelBDidFail = false;
+        CHECK(!StatusFor(active).retry && !active.ModelBRefused());
+
+        // Only Preset B / Default passes (none on the engine): a Model B fault still offers Try again, in its own words
+        EngineInput onlyB = active;
+        onlyB.anyPassOnEngine = false;
+        CHECK(!StatusFor(onlyB).retry && StatusFor(onlyB).severity == 2);
+        onlyB.modelBDidFail = true;
+        onlyB.modelBFailed = "x";
+        CHECK(StatusFor(onlyB).retry && StatusFor(onlyB).severity == 2 &&
+              StatusFor(onlyB).text.find("Model B stopped") != std::string::npos);
+        onlyB.modelBDidFail = false;
+        onlyB.modelBFailed.clear();
+        onlyB.modelBFile = "int8_set3.bin";
+        CHECK(StatusFor(onlyB).retry && StatusFor(onlyB).text.find("files are missing or damaged") != std::string::npos);
+
+        // Default is not known to run on the engine before the model DLL's version is read: no line says it does not
+        CHECK(PassLines({ 1u, 0u }, true, false, false).empty() && PassLines({ 1u, 3u }, true, false, false).empty());
+        CHECK(PassLines({ 1u, 0u }, true, false, true).size() == 1);
+        CHECK(PassLines({ 1u, 2u }, false, false, false).size() == 1); // Preset B on a set without Model B: still said
+        CHECK(PresetsLine(true, false, false).find("Default is not known yet") != std::string::npos);
+        CHECK(PresetsLine(true, true, true) == "Preset A, Preset B and Default run this set.");
+        CHECK(PresetsLine(false, false, false) == PresetsLine(false, false, true));
+    }
 
     // Reuse: VitEvery = 1 costs nothing (never asks for a save), 2 alternates, and nothing is restored from a list that
     // was discarded
@@ -292,6 +466,19 @@ int main()
         CHECK(GpuRefusal("NVIDIA GeForce RTX 2060", Kind::Int8) == "RTX 20" && GpuRefusal("NVIDIA GeForce RTX 2070 SUPER", Kind::Fp8) == "RTX 20");
         CHECK(GpuRefusal("Quadro RTX 4000", Kind::Int8) == "RTX 20" && GpuRefusal("NVIDIA Quadro RTX 5000", Kind::Fp8) == "RTX 20");
         CHECK(GpuRefusal("NVIDIA TITAN RTX", Kind::Int8) == "RTX 20");
+        // A set with RTX 20 kernels (INT8 only) takes those cards, still no GTX
+        CHECK(GpuRefusal("NVIDIA GeForce RTX 2060", Kind::Int8, 0x10DE, true).empty() && GpuRefusal("NVIDIA TITAN RTX", Kind::Int8, 0x10DE, true).empty());
+        CHECK(GpuRefusal("NVIDIA GeForce GTX 1660", Kind::Int8, 0x10DE, true) == "GTX");
+        {
+            Manifest m;
+            m.kind = Kind::Int8;
+            m.files.push_back({ "int8/a.sm86.cubin" });
+            CHECK(!HasRtx20Code(m));
+            m.files.push_back({ "int8/a.sm75.cubin" });
+            CHECK(HasRtx20Code(m));
+            m.kind = Kind::Fp8;
+            CHECK(!HasRtx20Code(m));
+        }
         CHECK(GpuRefusal("NVIDIA RTX A4000", Kind::Int8).empty() && GpuRefusal("NVIDIA RTX 2000 Ada Generation", Kind::Fp8).empty());
         CHECK(GpuRefusal("AMD Radeon RX 7900", Kind::Int8, 0x1002) == "a non-NVIDIA GPU");
         CHECK(GpuRefusal("Intel(R) Arc(TM) B580", Kind::Nvfp4, 0x8086) == "a non-NVIDIA GPU");
@@ -553,12 +740,20 @@ int main()
         CHECK(FilesFromLine(f, FilesState::OtherVersion) ==
               "The nvfp4 folder is another version: this set needs wilsjo2's OptiScaler NR v0.10.3.2 (copy only its "
               "OptiScaler\\nvfp4 folder)");
+        {
+            // Files newer than the host source: the plugin check keeps the host release, the words name the files' one
+            CHECK(f.filesVersion == "v0.10.3.2");
+            const Manifest n = ParseManifest(head + "files_version=v0.10.3.3\n" + files);
+            CHECK(n.valid && n.hostVersion == "v0.10.3.2" && n.filesVersion == "v0.10.3.3");
+            CHECK(FilesFromLine(n, FilesState::OtherVersion).find("NR v0.10.3.3 (") != std::string::npos);
+            CHECK(!ParseManifest(head + "files_version=../x\n" + files).valid);
+        }
         CHECK(FilesFromLine(f, FilesState::Ok).empty() && FilesFromLine(old, FilesState::MissingFolder).empty());
         EngineInput e;
         e.kind = Kind::Int8;
         e.filesRefusal = FilesFromLine(f, FilesState::MissingFolder);
         e.filesFrom = "nvfp4";
-        e.hostVersion = "v0.10.3.2";
+        e.filesVersion = "v0.10.3.2";
         CHECK(StatusFor(e).text == e.filesRefusal + ". Base is running." && StatusFor(e).severity == 2 &&
               StatusFor(e).retry);
         e.filesRefusal.clear();

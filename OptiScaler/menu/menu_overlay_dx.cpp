@@ -20,7 +20,7 @@
 // menu
 // DXGI allows up to 16 buffers; XeFG with many generated frames (6X) has more than 8
 static int const NUM_BACK_BUFFERS = 16;
-static int const SRV_HEAP_SIZE = 64;
+static int const SRV_HEAP_SIZE = 128; // the Compact view may use 96 (RmlRender::kMaxAllTextures)
 static bool _dx11Device = false;
 static bool _dx12Device = false;
 

@@ -1,0 +1,116 @@
+/* Layout of the Compact view. Loaded before every theme; a theme changes the look on top of it (docs/THEMES.md). */
+body { display: block; position: absolute; left: 0; top: 0; width: 336dp; padding: 10dp 12dp 12dp 12dp; font-family: ui; font-size: 13dp; line-height: 16dp; color: var(--text); }
+div { display: block; }
+span { display: inline-block; }
+#deco-1, #deco-2, #deco-3, #deco-4 { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+body.side { width: 460dp; box-sizing: border-box; }
+#title .space { flex: 1; }
+#side-page { position: absolute; left: 12dp; right: 8dp; top: 44dp; bottom: 14dp; }
+#side-close { width: 14dp; height: 14dp; margin-left: 12dp; decorator: svg("/builtin/close.svg"); image-color: var(--text); }
+#side-close:hover, #side-close:focus-visible { image-color: var(--accent); }
+#c-bg { color: var(--bg); } #c-text { color: var(--text); } #c-dim { color: var(--dim); } #c-accent { color: var(--accent); }
+#c-accent-text { color: var(--accent-text); } #c-track { color: var(--track); } #c-line { color: var(--line); } #c-edge { color: var(--edge); }
+#c-ok { color: var(--ok); } #c-warn { color: var(--warn); } #c-error { color: var(--error); }
+#c-bg, #c-text, #c-dim, #c-accent, #c-accent-text, #c-track, #c-line, #c-edge, #c-ok, #c-warn, #c-error { position: absolute; width: 0; height: 0; pointer-events: none; }
+.num { font-family: mono; }
+
+#title { display: flex; height: 20dp; align-items: center; justify-content: space-between; margin-bottom: 8dp; }
+#fps { display: flex; height: 34dp; align-items: flex-end; margin-bottom: 6dp; }
+#fps .num { font-size: 29dp; line-height: 32dp; }
+#fps .unit { margin: 0 14dp 2dp 5dp; font-size: 11dp; color: var(--dim); }
+#fps-arrow { width: 20dp; height: 14dp; margin: 0 14dp 8dp 0; decorator: svg("/builtin/forward.svg"); image-color: var(--accent); }
+#notice { margin-top: 8dp; }
+
+.group { margin-bottom: 10dp; }
+.head { display: flex; align-items: center; height: 22dp; margin-bottom: 6dp; }
+.head .name { white-space: nowrap; }
+.head .rule { flex: 1; height: 1dp; margin: 0 10dp; }
+.row { display: flex; align-items: center; height: 22dp; margin-bottom: 6dp; }
+.label { width: 72dp; white-space: nowrap; }
+#nr .label { width: 106dp; }
+.field { display: block; width: 170dp; height: 22dp; }
+.field.wide { width: 276dp; }
+.value { width: 40dp; text-align: right; }
+.status { min-height: 16dp; white-space: pre-line; margin-bottom: 6dp; font-family: mono; font-size: 12dp; color: var(--dim); }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.error { color: var(--error); }
+
+button { display: block; cursor: pointer; tab-index: auto; nav: auto; }
+.btn { height: 22dp; line-height: 22dp; padding: 0 11dp; text-align: center; white-space: nowrap; font-family: mono; font-size: 11dp; }
+.btn.more { width: 30dp; }
+.check { display: flex; align-items: center; height: 18dp; }
+.check.short { width: 72dp; }
+.check .box { display: block; width: 17dp; height: 17dp; margin-right: 9dp; }
+.check .tick { display: none; width: 9dp; height: 9dp; margin: 4dp; }
+.check.on .tick { display: block; }
+.check.off { opacity: 0.45; }
+.choices { display: flex; flex: 1; justify-content: flex-end; }
+.choice { flex: 0 1 34dp; padding: 0; margin-left: 4dp; }
+.choices.off { opacity: 0.45; }
+#run-at .choice, #style .choice { flex: 1 1 0; }
+#run-at .choice:first-child, #style .choice:first-child { margin-left: 0; }
+#lut .check { flex: 0 0 106dp; }
+#lut-names { display: flex; height: 16dp; margin-bottom: 6dp; }
+#lut .status { height: 16dp; margin-bottom: 0; white-space: nowrap; }
+#lut-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#lut-rest { flex: 0 0 auto; margin-left: 8dp; }
+.reset { width: 14dp; height: 14dp; margin-left: 6dp; decorator: svg("/builtin/reset.svg"); image-color: var(--dim); }
+.reset.off { opacity: 0.3; }
+.reset:hover, .reset:focus-visible { image-color: var(--text); }
+#bottom { display: flex; align-items: center; }
+#bottom .space { flex: 1; }
+#close { margin-left: 8dp; }
+
+input.range { tab-index: auto; nav: auto; }
+input.range:disabled { opacity: 0.45; }
+input.range sliderarrowdec, input.range sliderarrowinc { width: 0; height: 0; }
+input.range slidertrack { height: 22dp; }
+input.range sliderbar { width: 8dp; height: 22dp; margin-top: 0; }
+input.range sliderprogress { height: 22dp; }
+
+select { tab-index: auto; nav: auto; line-height: 22dp; }
+select selectvalue { height: 22dp; padding-left: 10dp; }
+select selectarrow { width: 22dp; height: 22dp; }
+select selectbox { margin-top: 2dp; padding: 3dp; }
+select selectbox option { display: block; width: auto; height: 22dp; padding-left: 8dp; }
+
+/* The full menu's window (full.rml) and the stamps its page list and card headers are made from (parts.rml). A theme
+   changes their look with `body.full ...`, `.nav-row ...` and `.pane ...` on top of Tech's. The panel's ids come back
+   in the window: this takes them back to a plain start, so that a theme made for the panel alone still gets Tech's
+   frame in its own colours. The window's size and the panes' places are set by the menu. */
+body.full, body.parts { display: block; position: absolute; left: 0; top: 0; margin: 0; padding: 0; border-width: 0dp; decorator: none; box-sizing: border-box; }
+body.full { width: 960dp; height: 680dp; }
+body.parts { width: 600dp; }
+body.full #deco-1, body.full #deco-2, body.full #deco-3, body.full #deco-4 { position: absolute; left: 0; top: 0; right: auto; bottom: auto; width: 0; height: 0; margin: 0; padding: 0; border-width: 0dp; decorator: none; z-index: auto; background-color: transparent; }
+body.full #full-content { position: absolute; left: 14dp; top: 44dp; right: 14dp; bottom: 14dp; pointer-events: none; }
+body.full .pane { position: absolute; left: 0; top: 0; width: 0; height: 0; box-sizing: border-box; margin: 0; padding: 4dp; border-width: 0dp; decorator: none; background-color: transparent; pointer-events: none; }
+body.full #title { display: flex; box-sizing: border-box; height: 24dp; margin: 10dp 16dp 0 16dp; padding: 0; border-width: 0dp; decorator: none; background-color: transparent; align-items: center; justify-content: flex-start; }
+body.full #title-text { margin: 0; padding: 0; font-size: 15dp; line-height: 20dp; letter-spacing: 0; text-transform: none; color: var(--text); font-effect: none; decorator: none; white-space: nowrap; }
+body.full #title-info { flex: 1 1 0; min-width: 0; margin: 2dp 12dp 0 12dp; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11dp; line-height: 14dp; letter-spacing: 0; text-transform: none; color: var(--dim); font-effect: none; }
+body.full #title-mark { display: block; flex: 0 0 auto; width: 44dp; height: 10dp; margin: 0; background-color: transparent; decorator: none; }
+body.full #title .space { display: none; }
+
+body.parts .head { margin: 0; padding: 0; }
+body.parts #p-nav, body.parts #p-head { position: relative; display: none; }
+body.parts #p-nav.show, body.parts #p-head.show { display: flex; }
+.nav-row { display: flex; align-items: center; box-sizing: border-box; margin: 0; padding: 0 4dp 0 2dp; border-left: 3dp transparent; white-space: nowrap; overflow: hidden; }
+.nav-row .fold { flex: 0 0 11dp; width: 11dp; height: 14dp; margin-right: 2dp; }
+.nav-row .text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav-row.indent { padding-left: 9dp; }
+.head .fold { display: none; flex: 0 0 12dp; width: 12dp; height: 12dp; margin-left: 6dp; }
+.head.open .fold, .head.shut .fold { display: block; }
+.open .fold { decorator: fold(down var(--accent) 1.6dp); }
+.shut .fold { decorator: fold(right var(--accent) 1.6dp); }
+
+/* The control samples (a checkbox, a slider, a button) the full menu's controls are stamped from. They use the panel's own
+   classes, so a theme made for the panel needs nothing more. A stamp shows one of them, and of a slider one part. */
+body.parts #p-check, body.parts #p-range, body.parts #p-btn, body.parts #p-select { position: relative; display: none; }
+body.parts #p-range, body.parts #p-btn, body.parts #p-select { box-sizing: border-box; }
+body.parts #p-check.show { display: flex; }
+body.parts #p-range.show, body.parts #p-btn.show, body.parts #p-select.show { display: block; }
+body.parts #p-select.no-arrow selectarrow { display: none; }
+body.parts #p-range.only-track sliderprogress, body.parts #p-range.only-track sliderbar { visibility: hidden; }
+body.parts #p-range.only-progress slidertrack { decorator: none; background-color: transparent; }
+body.parts #p-range.only-progress sliderbar { visibility: hidden; }
+body.parts #p-range.only-bar slidertrack, body.parts #p-range.only-bar sliderprogress { visibility: hidden; }

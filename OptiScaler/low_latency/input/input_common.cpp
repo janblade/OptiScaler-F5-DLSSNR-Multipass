@@ -1653,6 +1653,7 @@ void InputCommon::update()
         in.xefgShownPerRendered = native::lowlatency::XefgShownPerRendered();
         in.vkF5Low = state.activeFgOutput == FGOutput::F5Low && state.currentVkFG != nullptr;
         in.xellCountsShown = native::lowlatency::XellCountsShown();
+        in.xellCountShort = native::lowlatency::XellCountShort();
         in.driverMultipliesCap = native::lowlatency::DriverMultipliesReflexCap();
         in.dlssgFramesToGenerate = ReflexHooks::dlssgFrameCountToGenerate();
         in.driverReflexVk = activeOutput == LowLatencyMode::Reflex && output_api == API::Vulkan;

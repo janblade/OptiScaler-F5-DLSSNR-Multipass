@@ -23,14 +23,24 @@ static bool creatingD3D12DeviceForLuma = false;
 
 #pragma intrinsic(_ReturnAddress)
 
-// Special K calls our exports from its DXGI init and when passing on the game's calls
+// Special K calls our exports from its DXGI init and when passing on the game's calls. Once it is in the process, any
+// factory waits for its patch, not only its own: ReShade loaded by Special K makes the first factories (FF7 Rebirth,
+// an exe with TLS callbacks loads Special K late), and hooking those first put Special K's detour above ours.
 static bool IsFromSpecialK(void* returnAddress)
 {
     if (!Config::Instance()->LoadSpecialK.value_or_default())
         return false;
 
+    auto skLoaded = GetModuleHandleW(L"SpecialK64.dll");
+
+    if (skLoaded == nullptr)
+        return false;
+
+    if (skModule != nullptr)
+        return true;
+
     auto module = Util::GetCallerModule(returnAddress);
-    return module != nullptr && module == GetModuleHandleW(L"SpecialK64.dll");
+    return module != nullptr && module == skLoaded;
 }
 
 static void InitD3D12DeviceForLuma(IDXGIFactory* factory)

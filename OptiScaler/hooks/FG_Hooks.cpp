@@ -2241,11 +2241,14 @@ void FGHooks::ReleaseFGSwapchain(IUnknown* swapchain, bool releaseReferences)
 
     // The loops below release references OptiScaler never took (a backbuffer down to one, the game's wrapped
     // swapchain down to none). Next to a REFramework drawing on XeFG's frames those are REFramework's own, and it
-    // releases them again later: misc/REFrameworkCompat.h leaves both alone.
-    const bool onlyOwnReferences = releaseReferences && REFrameworkCompat::Active();
+    // releases them again later: misc/REFrameworkCompat.h leaves both alone. Special K wraps the swapchain below ours
+    // and holds references on it and its backbuffers too (same as the wrapped swapchain's Release/ResizeBuffers).
+    const bool specialK = skModule != nullptr || GetModuleHandleW(L"SpecialK64.dll") != nullptr;
+    const bool onlyOwnReferences = releaseReferences && (REFrameworkCompat::Active() || specialK);
 
     if (onlyOwnReferences)
-        LOG_INFO("REFramework compatibility: FG swapchain released, other components' references left alone");
+        LOG_INFO("{} compatibility: FG swapchain released, other components' references left alone",
+                 specialK ? "Special K" : "REFramework");
 
     // Release swapchain backbuffers to prevent errors when releasing FG swapchain
     if (releaseReferences && !onlyOwnReferences)

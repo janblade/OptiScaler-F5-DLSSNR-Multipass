@@ -1144,7 +1144,8 @@ class Config
     CustomOptional<int> BabaModel { 0 };             // 0 Model A (standard), 1 Model B (edge-enhanced)
     CustomOptional<float> BabaEdgeResponse { 0.0f }; // -1 smooths edges, +1 enhances them, 0 uniform
     CustomOptional<int> BabaDebugView { 0 };         // 0 normal, 1 sharpening map, 2 residual map
-    CustomOptional<int> OptiSharpenModel { 2 };      // 0 Natural, 1 Crisp, 2 Natural fp16 packed, 3 Crisp fp16 packed
+    CustomOptional<bool> BabaFp16 { true };          // packed fp16 on DX12/Vulkan (falls back to fp32; DX11 always fp32)
+    CustomOptional<int> OptiSharpenModel { 2 };      // 0..3 Natural/Crisp (fp32/fp16p), 4..5 V4p2, 6..7 B50-E1, 8..9 T-Sel
     CustomOptional<int> OptiSharpenDebugView { 0 };  // 0 normal, 1 sharpening map, 2 change magnitude
 
     // MAS

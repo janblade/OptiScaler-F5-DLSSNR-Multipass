@@ -116,6 +116,32 @@ void RCAS_Common::FillMotionConstants(InternalConstantsBaba& OutConstants, const
             : 0;
 }
 
+int RCAS_Common::OptiClampVariant(int InVariant) { return std::clamp(InVariant, 0, kOptiVariantCount - 1); }
+
+bool RCAS_Common::OptiIsFp16(int InVariant)
+{
+    int variant = OptiClampVariant(InVariant);
+    return variant == 2 || variant == 3 || (variant >= 4 && (variant & 1) == 1);
+}
+
+int RCAS_Common::OptiFp32Variant(int InVariant)
+{
+    int variant = OptiClampVariant(InVariant);
+    if (variant == 2 || variant == 3)
+        return variant - 2;
+    if (variant >= 4)
+        return variant & ~1;
+    return variant;
+}
+
+int RCAS_Common::OptiDx11Slot(int InVariant)
+{
+    int variant = OptiFp32Variant(InVariant);
+    if (variant <= 1)
+        return variant;
+    return 2 + (variant - 4) / 2; // 4 -> 2 (V4p2), 6 -> 3 (B50-E1), 8 -> 4 (T-Sel)
+}
+
 const char* RCAS_Common::OptiVariantName(int InVariant)
 {
     switch (InVariant)
@@ -128,6 +154,35 @@ const char* RCAS_Common::OptiVariantName(int InVariant)
         return "Natural fp16 packed";
     case 3:
         return "Crisp fp16 packed";
+    case 4:
+        return "V4p2 fp32";
+    case 5:
+        return "V4p2 fp16 packed";
+    case 6:
+        return "B50-E1 fp32";
+    case 7:
+        return "B50-E1 fp16 packed";
+    case 8:
+        return "T-Sel fp32";
+    case 9:
+        return "T-Sel fp16 packed";
+    default:
+        return "Natural fp32";
+    }
+}
+
+const char* RCAS_Common::OptiDx11Name(int InSlot)
+{
+    switch (InSlot)
+    {
+    case 1:
+        return "Crisp fp32";
+    case 2:
+        return "V4p2 fp32";
+    case 3:
+        return "B50-E1 fp32";
+    case 4:
+        return "T-Sel fp32";
     default:
         return "Natural fp32";
     }
@@ -139,7 +194,10 @@ void RCAS_Common::FillMotionConstantsOpti(InternalConstantsBaba& OutConstants, c
     FillMotionConstants(OutConstants, InConstants);
 
     OutConstants.EdgeResponse = 0.0f;
-    OutConstants.Model = std::clamp(Config::Instance()->OptiSharpenModel.value_or_default(), 0, 3) & 1;
+    // The preset is compiled into each shader (OPTI_MODEL), Model only keeps the constants the same as before:
+    // Crisp, B50-E1 and T-Sel are model 1 of their shader source, the others model 0
+    const int variant = OptiClampVariant(Config::Instance()->OptiSharpenModel.value_or_default());
+    OutConstants.Model = (variant == 1 || variant == 3 || variant >= 6) ? 1 : 0;
     OutConstants.ViewMode = std::clamp(Config::Instance()->OptiSharpenDebugView.value_or_default(), 0, 2);
 
     // The shader's maths is the same for SDR and HDR

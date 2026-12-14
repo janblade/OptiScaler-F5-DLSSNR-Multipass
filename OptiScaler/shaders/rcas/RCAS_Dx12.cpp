@@ -6,10 +6,17 @@
 #include "precompile/da_das_sharpen_Shader.h"
 #include "precompile/da_rcas_sharpen_Shader.h"
 #include "precompile/baba_neural_sharpen_Shader.h"
+#include "precompile/baba_neural_sharpen_fp16_Shader.h"
 #include "precompile/opti_sharpen_fp32_natural_Shader.h"
 #include "precompile/opti_sharpen_fp32_crisp_Shader.h"
 #include "precompile/opti_sharpen_fp16p_natural_Shader.h"
 #include "precompile/opti_sharpen_fp16p_crisp_Shader.h"
+#include "precompile/opti_sharpen_fp32_v4p2_Shader.h"
+#include "precompile/opti_sharpen_fp16p_v4p2_Shader.h"
+#include "precompile/opti_sharpen_fp32_b50e1_Shader.h"
+#include "precompile/opti_sharpen_fp16p_b50e1_Shader.h"
+#include "precompile/opti_sharpen_fp32_tsel_Shader.h"
+#include "precompile/opti_sharpen_fp16p_tsel_Shader.h"
 
 #include <Config.h>
 
@@ -103,11 +110,30 @@ bool RCAS_Dx12::DispatchDepthAdaptive(ID3D12PipelineState* pipelineState, ID3D12
     return true;
 }
 
-bool RCAS_Dx12::DispatchBaba(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InResource,
-                             ID3D12Resource* InMotionVectors, RcasConstants InConstants, ID3D12Resource* OutResource,
-                             FrameDescriptorHeap& currentHeap)
+ID3D12PipelineState* RCAS_Dx12::EnsureBabaFp16Pipeline()
 {
-    if (_pipelineStateBaba == nullptr || _device == nullptr)
+    if (_pipelineStateBabaFp16 != nullptr)
+        return _pipelineStateBabaFp16;
+    if (_babaFp16PipelineAttempted || _device == nullptr)
+        return nullptr;
+
+    _babaFp16PipelineAttempted = true;
+
+    if (!CreateComputePipeline(_device, &_pipelineStateBabaFp16, baba_neural_sharpen_fp16_cso,
+                               sizeof(baba_neural_sharpen_fp16_cso), nullptr))
+    {
+        LOG_ERROR("[{0}] Failed to create compute pipeline Neural (BaBa) fp16, falling back to fp32", _name);
+        _pipelineStateBabaFp16 = nullptr;
+    }
+
+    return _pipelineStateBabaFp16;
+}
+
+bool RCAS_Dx12::DispatchBaba(ID3D12PipelineState* InPipelineState, ID3D12GraphicsCommandList* InCmdList,
+                             ID3D12Resource* InResource, ID3D12Resource* InMotionVectors, RcasConstants InConstants,
+                             ID3D12Resource* OutResource, FrameDescriptorHeap& currentHeap)
+{
+    if (InPipelineState == nullptr || _device == nullptr)
         return false;
 
     CreateShaderResourceView(_device, InResource, currentHeap.GetSrvCPU(0));
@@ -135,7 +161,7 @@ bool RCAS_Dx12::DispatchBaba(ID3D12GraphicsCommandList* InCmdList, ID3D12Resourc
     ID3D12DescriptorHeap* heaps[] = { currentHeap.GetHeapCSU() };
     InCmdList->SetDescriptorHeaps(_countof(heaps), heaps);
     InCmdList->SetComputeRootSignature(_rootSignature);
-    InCmdList->SetPipelineState(_pipelineStateBaba);
+    InCmdList->SetPipelineState(InPipelineState);
     InCmdList->SetComputeRootDescriptorTable(0, currentHeap.GetTableGPUStart());
 
     // 16x16 groups: the shader shares the neighbourhood's luma inside a group
@@ -148,7 +174,7 @@ bool RCAS_Dx12::DispatchBaba(ID3D12GraphicsCommandList* InCmdList, ID3D12Resourc
 
 ID3D12PipelineState* RCAS_Dx12::EnsureOptiPipeline(int InVariant)
 {
-    int variant = std::clamp(InVariant, 0, 3);
+    int variant = OptiClampVariant(InVariant);
     if (_pipelineStateOpti[variant] != nullptr)
         return _pipelineStateOpti[variant];
     if (_optiPipelineAttempted[variant] || _device == nullptr)
@@ -175,6 +201,30 @@ ID3D12PipelineState* RCAS_Dx12::EnsureOptiPipeline(int InVariant)
     case 3:
         bytecode = opti_sharpen_fp16p_crisp_cso;
         bytecodeSize = sizeof(opti_sharpen_fp16p_crisp_cso);
+        break;
+    case 4:
+        bytecode = opti_sharpen_fp32_v4p2_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_v4p2_cso);
+        break;
+    case 5:
+        bytecode = opti_sharpen_fp16p_v4p2_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp16p_v4p2_cso);
+        break;
+    case 6:
+        bytecode = opti_sharpen_fp32_b50e1_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_b50e1_cso);
+        break;
+    case 7:
+        bytecode = opti_sharpen_fp16p_b50e1_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp16p_b50e1_cso);
+        break;
+    case 8:
+        bytecode = opti_sharpen_fp32_tsel_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_tsel_cso);
+        break;
+    case 9:
+        bytecode = opti_sharpen_fp16p_tsel_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp16p_tsel_cso);
         break;
     default:
         break;
@@ -276,25 +326,33 @@ bool RCAS_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* I
         (sharpnessShader == SharpenShader::LocalContrastDepthAware || sharpnessShader == SharpenShader::DepthAware))
         sharpnessShader = SharpenShader::RCAS;
 
-    // Neural (BaBa) uses RCAS when its pipeline could not be made
-    if (sharpnessShader == SharpenShader::BabaNeural && _pipelineStateBaba == nullptr)
+    // Neural (BaBa) uses packed fp16 when enabled, falling back to fp32, then RCAS
+    ID3D12PipelineState* babaPipeline = nullptr;
+    if (sharpnessShader == SharpenShader::BabaNeural)
     {
-        if (!_babaFallbackLogged)
+        if (Config::Instance()->BabaFp16.value_or_default())
+            babaPipeline = EnsureBabaFp16Pipeline();
+        if (babaPipeline == nullptr)
+            babaPipeline = _pipelineStateBaba;
+        if (babaPipeline == nullptr)
         {
-            LOG_WARN("[{0}] Neural (BaBa) sharpening is not available, using RCAS", _name);
-            _babaFallbackLogged = true;
-        }
+            if (!_babaFallbackLogged)
+            {
+                LOG_WARN("[{0}] Neural (BaBa) sharpening is not available, using RCAS", _name);
+                _babaFallbackLogged = true;
+            }
 
-        sharpnessShader = SharpenShader::RCAS;
+            sharpnessShader = SharpenShader::RCAS;
+        }
     }
 
     ID3D12PipelineState* optiPipeline = nullptr;
     if (sharpnessShader == SharpenShader::OptiSharpen)
     {
-        int variant = std::clamp(Config::Instance()->OptiSharpenModel.value_or_default(), 0, 3);
+        int variant = OptiClampVariant(Config::Instance()->OptiSharpenModel.value_or_default());
         optiPipeline = EnsureOptiPipeline(variant);
-        if (optiPipeline == nullptr && variant >= 2)
-            optiPipeline = EnsureOptiPipeline(variant & 1);
+        if (optiPipeline == nullptr && OptiIsFp16(variant))
+            optiPipeline = EnsureOptiPipeline(OptiFp32Variant(variant));
         if (optiPipeline == nullptr)
         {
             if (!_optiFallbackLogged)
@@ -315,7 +373,8 @@ bool RCAS_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* I
     }
     else if (sharpnessShader == SharpenShader::BabaNeural)
     {
-        return DispatchBaba(InCmdList, InResource, InMotionVectors, InConstants, OutResource, currentHeap);
+        return DispatchBaba(babaPipeline, InCmdList, InResource, InMotionVectors, InConstants, OutResource,
+                            currentHeap);
     }
     else if (sharpnessShader == SharpenShader::LocalContrastDepthAware)
     {
@@ -392,7 +451,8 @@ RCAS_Dx12::~RCAS_Dx12()
     DeferredRelease::Release(_pipelineStateDA);
     DeferredRelease::Release(_pipelineStateDASDA);
     DeferredRelease::Release(_pipelineStateBaba);
-    for (int i = 0; i < 4; i++)
+    DeferredRelease::Release(_pipelineStateBabaFp16);
+    for (int i = 0; i < kOptiVariantCount; i++)
         DeferredRelease::Release(_pipelineStateOpti[i]);
 
     for (int i = 0; i < RCAS_NUM_OF_HEAPS; i++)

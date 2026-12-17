@@ -1387,6 +1387,8 @@ class Config
     // Plugins
     CustomOptional<std::wstring, NoDefault> PluginPath;
     CustomOptional<bool> LoadSpecialK { false };
+    // Experimental: Special K loaded by OptiScaler stays on while a frame generation input is active
+    CustomOptional<bool> SpecialKWithFG { false };
     CustomOptional<bool> LoadReShade { false };
     CustomOptional<bool> LoadCustomAmdxc64OnRdna2 { false };
     CustomOptional<bool> LoadAsiPlugins { false };

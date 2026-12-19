@@ -1,0 +1,320 @@
+# This workflow uses actions that are not certified by GitHub.
+# They are provided by a third-party and are governed by
+# separate terms of service, privacy policy, and support
+# documentation.
+
+name: Scheduled Build
+
+on:
+  schedule:
+    - cron: '0 4 * * *' 
+
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to build (empty: the highest release/X.Y.Z branch, the one new work goes into)'
+        required: false
+        default: ''
+#  push:
+#    branches: [ "master" ]
+#  pull_request:
+#    branches: [ "master" ]
+    
+env:
+  # Path to the solution file relative to the root of the project.
+  SOLUTION_FILE_PATH: .
+
+  # Configuration type to build.
+  # You can convert this to a build matrix if you need coverage of multiple configuration types.
+  # https://docs.github.com/actions/learn-github-actions/managing-complex-workflows#using-a-build-matrix
+  BUILD_CONFIGURATION: Release
+
+  # f5low kit the nightly ships, pinned by its SHA-256 (the f5low-fg release asset, public). Repository variables
+  # NIGHTLY_F5LOW_KIT_URL / NIGHTLY_F5LOW_KIT_SHA256 override the pin; an empty URL packages without F5Low.
+  F5LOW_KIT_URL: ${{ vars.NIGHTLY_F5LOW_KIT_URL || 'https://github.com/janblade/f5low-fg/releases/download/v1.1.0.222/f5low-kit-1.1.0.222%2Bd69b362.zip' }}
+  F5LOW_KIT_SHA256: ${{ vars.NIGHTLY_F5LOW_KIT_SHA256 || '4acb65df525d2270b75dd380014729916c72a0cbfe586085d163272065d0b3de' }}
+
+permissions:
+  contents: write
+
+jobs:
+  pick:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      branch: ${{ steps.pick_branch.outputs.branch }}
+      sha: ${{ steps.pick_branch.outputs.sha }}
+
+    steps:
+    # New work lands in the current release/X.Y.Z branch; main only gets a release after it is published. The
+    # nightly builds that branch, so testers get what is staged, not the last release.
+    - name: Pick the branch to build
+      id: pick_branch
+      shell: pwsh
+      env:
+        WANTED: ${{ inputs.branch }}
+        REPO_URL: https://github.com/${{ github.repository }}
+      run: |
+        $branch = $env:WANTED
+        if (-not $branch) {
+            $heads = git ls-remote --heads $env:REPO_URL 'refs/heads/release/*' |
+                ForEach-Object { ($_ -split "`t")[1] -replace '^refs/heads/', '' } |
+                Where-Object { $_ -match '^release/\d+(\.\d+)+$' }
+            $branch = $heads | Sort-Object { [version]($_ -replace '^release/', '') } | Select-Object -Last 1
+            if (-not $branch) { $branch = 'main' }
+        }
+        if ($branch -notmatch '^[A-Za-z0-9._/-]+$') { throw "Not a branch name: $branch" }
+        Write-Output "Building $branch"
+        # The commit is fixed here, so OptiScaler and the setup come from the same one
+        $sha = ((git ls-remote --heads $env:REPO_URL "refs/heads/$branch") -split "`t")[0]
+        if ($sha -notmatch '^[0-9a-f]{40}$') { throw "No such branch: $branch" }
+        "branch=$branch" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+  setup:
+    needs: pick
+    permissions:
+      contents: read
+    uses: ./.github/workflows/setup_build.yml
+    with:
+      ref: ${{ needs.pick.outputs.sha }}
+
+  build:
+    needs: [pick, setup]
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        ref: ${{ needs.pick.outputs.sha }}
+        fetch-depth: 0
+        submodules: 'true'
+        
+    - name: Extract OptiScaler Version
+      id: get_version
+      working-directory: ${{ github.workspace }}
+      shell: powershell
+      run: |
+        # Ensure the file exists before proceeding
+        $resourceFile = ".\OptiScaler\resource.h"
+        if (-Not (Test-Path $resourceFile)) {
+            Write-Error "File not found: $resourceFile"
+            exit 1
+        }
+        
+        # Helper function to extract the first matching line for a version component
+        function Get-Version-Component {
+            param (
+                [string]$pattern,
+                [string]$replacement
+            )
+            # Use Select-String and take only the first match
+            $line = Get-Content $resourceFile | Select-String -Pattern $pattern | Select-Object -First 1
+            if ($line) {
+                return ($line.Line -replace $replacement).Trim()
+            } else {
+                Write-Error "Pattern not found: $pattern"
+                exit 1
+            }
+        }
+        
+        # This fork tracks its own release line in NR_RELEASE_*, separately from upstream's VER_*
+        # fields (which this workflow used to read, so every nightly carried the same frozen
+        # "v0.7.7" regardless of how much NR work had actually landed). NR_RELEASE_* is also what
+        # package_release.ps1 checks a -Version string against below, so reading it here keeps
+        # the two in agreement.
+        $majorVersion = Get-Version-Component 'NR_RELEASE_MAJOR_VERSION' '#define NR_RELEASE_MAJOR_VERSION\s+'
+        $minorVersion = Get-Version-Component 'NR_RELEASE_MINOR_VERSION' '#define NR_RELEASE_MINOR_VERSION\s+'
+        $hotfixVersion = Get-Version-Component 'NR_RELEASE_HOTFIX_VERSION' '#define NR_RELEASE_HOTFIX_VERSION\s+'
+
+        # Get the current date in a specific format (e.g., YYYYMMDD)
+        $date = Get-Date -Format "yyyyMMdd"
+
+        # The date is what makes each nightly unique; a build counter isn't, so it is dropped here
+        # rather than carried over from upstream's VER_BUILD_NUMBER.
+        $version = "v$majorVersion.$minorVersion.$hotfixVersion-nightly-$date"
+        $outputFileName = "OptiScaler-DLSSNR-F5-${version}"
+        
+        # Output the generated filename
+        Write-Output "Generated Filename: $outputFileName"
+        
+        # Write outputs to GITHUB_OUTPUT
+        "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        "filename=$outputFileName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+        
+      continue-on-error: false
+      
+    - name: Debug Outputs
+      run: |
+        echo "Version: ${{ steps.get_version.outputs.version }}"
+        echo "Filename: ${{ steps.get_version.outputs.filename }}"
+        
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Build
+      working-directory: ${{env.GITHUB_WORKSPACE}}
+      # Add additional options to the MSBuild command line here (like platform or verbosity level).
+      # See https://docs.microsoft.com/visualstudio/msbuild/msbuild-command-line-reference
+      run: msbuild /m /p:Configuration=${{env.BUILD_CONFIGURATION}} ${{env.SOLUTION_FILE_PATH}} /verbosity:minimal
+
+    # The Kernels kit (nr_kernels_kit.exe) goes into the package: package_release.ps1 -SkipBuild stages the exe built here.
+    # Not part of the solution. A tree without the project skips the step.
+    - name: Build the Kernels kit
+      shell: pwsh
+      run: |
+        if (Test-Path tools/nr_kernels_kit/nr_kernels_kit.vcxproj) {
+            msbuild /m /p:Configuration=Release /p:Platform=x64 tools/nr_kernels_kit/nr_kernels_kit.vcxproj /verbosity:minimal
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if (-not (Test-Path tools/nr_kernels_kit/x64/Release/nr_kernels_kit.exe)) { throw 'nr_kernels_kit.exe was not built' }
+        }
+        else { Write-Host 'tools/nr_kernels_kit is not in this tree, skipped' }
+
+    # Same host tests every PR runs (tests/host_tests.txt). Before anything is uploaded: a failing night keeps
+    # yesterday's nightly on the release.
+    - name: Host tests
+      shell: pwsh
+      run: |
+        ./tools/run_host_tests.ps1
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Fetch f5low kit
+      if: env.F5LOW_KIT_URL != ''
+      shell: pwsh
+      run: |
+        if ($env:F5LOW_KIT_URL -notmatch '^https://') { throw 'F5LOW_KIT_URL must be an https URL' }
+        if ($env:F5LOW_KIT_SHA256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'F5LOW_KIT_SHA256 must be a 64-digit SHA-256' }
+        $zip = Join-Path $env:RUNNER_TEMP 'f5low_kit.zip'
+        Invoke-WebRequest -Uri $env:F5LOW_KIT_URL -OutFile $zip
+        $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+        if ($hash -ne $env:F5LOW_KIT_SHA256.ToUpper()) { throw "f5low kit hash $hash, expected $($env:F5LOW_KIT_SHA256)" }
+        "F5LOW_KIT_ZIP=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+    - name: Package via package_release.ps1
+      # The Build step above already built every project in OptiScaler.sln (OptiScaler, the
+      # dlssnr_forwarder and the nr_engine plugin), and the forwarder's own OutDir lands in the same shared x64\Release\a\
+      # folder package_release.ps1 falls back to -- so -SkipBuild is correct here, not a shortcut
+      # taken for speed. This is what gets the nightly the same file allowlist, forwarder-export
+      # check, and ini safety checks every tagged F5 release gets, instead of a raw copy of the
+      # build directory.
+      shell: powershell
+      run: |
+        # With the pinned f5low kit (F5LOW_KIT_URL, checked again by package_release.ps1) the nightly carries F5Low
+        # like a release; without one it is packaged without F5Low.
+        if ($env:F5LOW_KIT_ZIP) {
+            & .\package_release.ps1 -Version "${{ steps.get_version.outputs.version }}" -SkipBuild -F5LowKit $env:F5LOW_KIT_ZIP -F5LowKitSha256 $env:F5LOW_KIT_SHA256
+        }
+        else {
+            & .\package_release.ps1 -Version "${{ steps.get_version.outputs.version }}" -SkipBuild -NoF5Low
+        }
+        if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit $LASTEXITCODE }
+      continue-on-error: false
+
+    - uses: actions/upload-artifact@v7.0.0
+      with:
+        name: ${{ steps.get_version.outputs.filename }}
+        path: ${{ github.workspace }}\release\*.zip
+        compression-level: 0
+        archive: false
+        if-no-files-found: error
+
+    - name: Fetch the setup
+      if: needs.setup.outputs.built == 'true'
+      uses: actions/download-artifact@v7
+      with:
+        name: OptiScaler-F5-Setup
+        path: ${{ runner.temp }}/setup
+
+    # The nightly release is made again every night on the commit just built: the "nightly" tag and the release's
+    # source downloads match the zip, and the release sorts first on the Releases page (GitHub sorts by creation;
+    # the one release made in 2026-09 was sitting below all later versions with its tag on a 2026-09 commit). It
+    # stays a pre-release, so the stable release keeps "Latest". The download link .../releases/download/nightly/<zip>
+    # does not change.
+    - name: Publish the nightly release
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        $sha = git rev-parse HEAD
+        $zips = @(Get-ChildItem "${{ github.workspace }}/release/*.zip")
+        if ($zips.Count -eq 0) { throw 'No zip to publish' }
+        $files = @($zips.FullName)
+        if ('${{ needs.setup.outputs.built }}' -eq 'true') {
+            $files += (Get-Item "${{ runner.temp }}/setup/OptiScaler-F5-Setup.exe" -ErrorAction Stop).FullName
+        }
+
+        gh release view nightly *> $null
+        if ($LASTEXITCODE -eq 0) {
+            gh release delete nightly --cleanup-tag --yes
+            if ($LASTEXITCODE -ne 0) { throw 'Could not delete the old nightly release' }
+        }
+        else {
+            # A tag without its release (a run that failed between the two calls)
+            git push origin :refs/tags/nightly 2>$null
+        }
+        $global:LASTEXITCODE = 0
+
+        gh release create nightly $files --target $sha --prerelease --title "Nightly Builds" --notes "Nightly build, notes follow."
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the nightly release' }
+
+    - name: Write the nightly release notes
+      id: commit_messages
+      working-directory: ${{ github.workspace }}
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      shell: powershell
+      run: |
+        $branch = "${{ needs.pick.outputs.branch }}"
+        $builtFrom = "Built from ``$branch`` at $(git rev-parse --short HEAD)"
+
+        # Work reaches the release branch as merged PRs: list the branch's own first-parent commits (merges included;
+        # with --no-merges as well nothing was left) and show a PR merge as "#N <PR title> (author)". Syncs of main
+        # into the release branch are plumbing and left out.
+        function Get-ChangeLines([string[]]$range) {
+            $us = [string][char]0x1f
+            $rs = [string][char]0x1e
+            $raw = (git log @range --first-parent --pretty=format:"%h$us%s$us%b$us%an$rs") -join "`n"
+            $lines = @()
+            foreach ($record in ($raw -split $rs)) {
+                $fields = $record.Trim() -split $us
+                if ($fields.Count -lt 4 -or -not $fields[0]) { continue }
+                $subject = $fields[1]
+                if ($subject -match '^Merge pull request #(\d+) from ([^/]+)/(\S+)') {
+                    $number = $Matches[1]; $author = $Matches[2]; $head = $Matches[3]
+                    if ($head -like 'sync/*') { continue }
+                    $title = ($fields[2] -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1)
+                    if (-not $title) { $title = $subject }
+                    $title = ($title.Trim() -replace '\s*\(draft\)$', '')
+                    $lines += "- #$number $title ($author)"
+                }
+                elseif ($subject -notmatch '^Merge ') {
+                    $lines += "- $($fields[0]) $subject ($($fields[3].Trim()))"
+                }
+            }
+            return ,$lines
+        }
+
+        $lastDay = Get-ChangeLines @('--since=1 day ago', 'HEAD')
+        $lastDayText = if ($lastDay.Count -gt 0) { $lastDay -join "`n" } else { 'No changes...' }
+        $notes = "$builtFrom`n`n### Changes in the Last 24 Hours`n`n$lastDayText"
+
+        # Everything the coming release carries so far: every change since the last published release tag
+        $version = if ($branch -match '^release/(.+)$') { $Matches[1] } else { 'the next release' }
+        $lastTag = git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>$null
+        $global:LASTEXITCODE = 0
+        if ($lastTag) {
+            $all = Get-ChangeLines @("$lastTag..HEAD")
+            if ($all.Count -gt 0) {
+                $notes += "`n`n### Everything in $version So Far (since $lastTag)`n`n$($all -join "`n")"
+            }
+        }
+
+        if ('${{ needs.setup.outputs.built }}' -eq 'true') {
+            $notes = "**New here?** Run ``OptiScaler-F5-Setup.exe`` and choose Get the nightly build. It downloads this build and sets up your game.`n`n$notes"
+        }
+
+        Write-Output $notes
+        gh release edit nightly --notes "$notes"
+        if ($LASTEXITCODE -ne 0) { throw 'Could not write the nightly release notes' }
+        

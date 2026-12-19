@@ -1320,10 +1320,15 @@ bool StreamlineHooks::hkdlssg_slOnPluginLoad(sl::param::IParameters* params, con
 
     nlohmann::json configJson = nlohmann::json::parse(*pluginJSON);
 
-    // Kill the DLSSG streamline swapchain hooks
+    // Kill the DLSSG streamline swapchain hooks (never during OptiScaler's own Streamline init)
+    const bool optiSlInit = StreamlineProxy::IsInitializingOnCurrentThread();
     const bool ownsFgSwapchain = OwnsFrameGenerationSwapchainD3D12(renderApi);
-    if (State::Instance().activeFgInput == FGInput::DLSSG || State::Instance().activeFgOutput == FGOutput::DLSSG ||
-        ownsFgSwapchain)
+    if (optiSlInit)
+    {
+        LOG_WARN("hkdlssg_slOnPluginLoad called during OptiScaler's Streamline init; keeping DLSS-G hooks intact");
+    }
+    else if (State::Instance().activeFgInput == FGInput::DLSSG || State::Instance().activeFgOutput == FGOutput::DLSSG ||
+             ownsFgSwapchain)
     {
         if (State::Instance().activeFgInput != FGInput::DLSSG)
             State::Instance().gameDlssgReplacedByOwnFg = true;

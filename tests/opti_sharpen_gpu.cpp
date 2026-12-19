@@ -1,5 +1,6 @@
 // GPU test for the OptiSharpen shaders (OptiScaler/shaders/rcas/precompile/opti_sharpen_*.hlsl), no game. Runs the
-// committed D3D11 bytecode of both presets on WARP and checks:
+// committed D3D11 bytecode of every preset (Natural, Crisp and the V4p2, B50-E1 and T-Sel test models) on WARP and
+// checks:
 //   texture    a textured picture is sharpened (more contrast between neighbours), Crisp differs from Natural, and no
 //              channel runs away; sizes that are not a multiple of the 16x16 group, down to 1x1
 //   flat       a flat picture, also with a negative channel (scRGB), comes out bit exact
@@ -29,6 +30,9 @@
 
 #include "OptiScaler/shaders/rcas/precompile/opti_sharpen_fp32_natural_Shader_Dx11.h"
 #include "OptiScaler/shaders/rcas/precompile/opti_sharpen_fp32_crisp_Shader_Dx11.h"
+#include "OptiScaler/shaders/rcas/precompile/opti_sharpen_fp32_v4p2_Shader_Dx11.h"
+#include "OptiScaler/shaders/rcas/precompile/opti_sharpen_fp32_b50e1_Shader_Dx11.h"
+#include "OptiScaler/shaders/rcas/precompile/opti_sharpen_fp32_tsel_Shader_Dx11.h"
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "d3dcompiler.lib")
@@ -256,14 +260,20 @@ int main()
         return 1;
     }
 
-    ComPtr<ID3D11ComputeShader> natural, crisp;
+    ComPtr<ID3D11ComputeShader> natural, crisp, v4p2, b50e1, tsel;
     g_device->CreateComputeShader(opti_sharpen_fp32_natural_cso, sizeof(opti_sharpen_fp32_natural_cso), nullptr,
                                   &natural);
     g_device->CreateComputeShader(opti_sharpen_fp32_crisp_cso, sizeof(opti_sharpen_fp32_crisp_cso), nullptr, &crisp);
+    g_device->CreateComputeShader(opti_sharpen_fp32_v4p2_cso, sizeof(opti_sharpen_fp32_v4p2_cso), nullptr, &v4p2);
+    g_device->CreateComputeShader(opti_sharpen_fp32_b50e1_cso, sizeof(opti_sharpen_fp32_b50e1_cso), nullptr, &b50e1);
+    g_device->CreateComputeShader(opti_sharpen_fp32_tsel_cso, sizeof(opti_sharpen_fp32_tsel_cso), nullptr, &tsel);
     auto natural16 = FromSource(L"OptiScaler\\shaders\\rcas\\precompile\\opti_sharpen_fp16p_natural.hlsl");
     auto crisp16 = FromSource(L"OptiScaler\\shaders\\rcas\\precompile\\opti_sharpen_fp16p_crisp.hlsl");
+    auto v4p216 = FromSource(L"OptiScaler\\shaders\\rcas\\precompile\\opti_sharpen_fp16p_v4p2.hlsl");
+    auto b50e116 = FromSource(L"OptiScaler\\shaders\\rcas\\precompile\\opti_sharpen_fp16p_b50e1.hlsl");
+    auto tsel16 = FromSource(L"OptiScaler\\shaders\\rcas\\precompile\\opti_sharpen_fp16p_tsel.hlsl");
 
-    if (!natural || !crisp || !natural16 || !crisp16)
+    if (!natural || !crisp || !v4p2 || !b50e1 || !tsel || !natural16 || !crisp16 || !v4p216 || !b50e116 || !tsel16)
     {
         printf("FAIL shaders could not be made\n");
         return 1;
@@ -271,9 +281,16 @@ int main()
 
     TestPreset("Natural", natural.Get(), natural16.Get());
     TestPreset("Crisp", crisp.Get(), crisp16.Get());
+    TestPreset("V4p2", v4p2.Get(), v4p216.Get());
+    TestPreset("B50-E1", b50e1.Get(), b50e116.Get());
+    TestPreset("T-Sel", tsel.Get(), tsel16.Get());
 
     const Picture in = Texture(67, 45);
-    Check(MaxDiff(Run(natural.Get(), in, 67, 45), Run(crisp.Get(), in, 67, 45)) > 1e-3f, "both", "presets differ");
+    const Picture outNatural = Run(natural.Get(), in, 67, 45);
+    Check(MaxDiff(outNatural, Run(crisp.Get(), in, 67, 45)) > 1e-3f, "both", "presets differ");
+    Check(MaxDiff(outNatural, Run(v4p2.Get(), in, 67, 45)) > 1e-3f, "V4p2", "differs from Natural");
+    Check(MaxDiff(Run(v4p2.Get(), in, 67, 45), Run(b50e1.Get(), in, 67, 45)) > 1e-3f, "B50-E1", "differs from V4p2");
+    Check(MaxDiff(Run(v4p2.Get(), in, 67, 45), Run(tsel.Get(), in, 67, 45)) > 1e-3f, "T-Sel", "differs from V4p2");
 
     printf(g_failed ? "%d checks FAILED\n" : "all passed\n", g_failed);
     return g_failed ? 1 : 0;

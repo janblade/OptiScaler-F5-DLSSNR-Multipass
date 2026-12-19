@@ -19,9 +19,11 @@ class RCAS_Dx12 : public Shader_Dx12, public RCAS_Common
     ID3D12PipelineState* _pipelineStateDA = nullptr;
     ID3D12PipelineState* _pipelineStateDASDA = nullptr;
     ID3D12PipelineState* _pipelineStateBaba = nullptr;
+    ID3D12PipelineState* _pipelineStateBabaFp16 = nullptr;
+    bool _babaFp16PipelineAttempted = false;
     bool _babaFallbackLogged = false;
-    ID3D12PipelineState* _pipelineStateOpti[4] = {};
-    bool _optiPipelineAttempted[4] = {};
+    ID3D12PipelineState* _pipelineStateOpti[kOptiVariantCount] = {};
+    bool _optiPipelineAttempted[kOptiVariantCount] = {};
     bool _optiFallbackLogged = false;
 
     uint32_t InNumThreadsX = 16;
@@ -33,9 +35,11 @@ class RCAS_Dx12 : public Shader_Dx12, public RCAS_Common
                                ID3D12Resource* InResource, ID3D12Resource* InMotionVectors, ID3D12Resource* InDepth,
                                RcasConstants InConstants, ID3D12Resource* OutResource,
                                FrameDescriptorHeap& currentHeap);
+    ID3D12PipelineState* EnsureBabaFp16Pipeline();
     ID3D12PipelineState* EnsureOptiPipeline(int InVariant);
-    bool DispatchBaba(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InResource, ID3D12Resource* InMotionVectors,
-                      RcasConstants InConstants, ID3D12Resource* OutResource, FrameDescriptorHeap& currentHeap);
+    bool DispatchBaba(ID3D12PipelineState* InPipelineState, ID3D12GraphicsCommandList* InCmdList,
+                      ID3D12Resource* InResource, ID3D12Resource* InMotionVectors, RcasConstants InConstants,
+                      ID3D12Resource* OutResource, FrameDescriptorHeap& currentHeap);
     bool DispatchOpti(ID3D12PipelineState* InPipelineState, ID3D12GraphicsCommandList* InCmdList,
                       ID3D12Resource* InResource, ID3D12Resource* InMotionVectors, RcasConstants InConstants,
                       ID3D12Resource* OutResource, FrameDescriptorHeap& currentHeap);

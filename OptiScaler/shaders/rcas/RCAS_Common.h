@@ -123,7 +123,20 @@ class RCAS_Common
     // The constant buffers are made with the size of InternalConstantsDA
     static_assert(sizeof(InternalConstantsBaba) <= sizeof(InternalConstantsDA));
 
+    // OptiSharpen presets (OptiSharpenModel): 0 Natural D10, 1 Crisp D10, 2 Natural D10 fp16 packed, 3 Crisp D10
+    // fp16 packed, 4 V4p2, 5 V4p2 fp16 packed, 6 B50-E1, 7 B50-E1 fp16 packed, 8 T-Sel, 9 T-Sel fp16 packed
+    static constexpr int kOptiVariantCount = 10;
+    // D3D11 has the fp32 shaders only: Natural, Crisp, V4p2, B50-E1, T-Sel
+    static constexpr int kOptiDx11Count = 5;
+
+    static int OptiClampVariant(int InVariant);
+    static bool OptiIsFp16(int InVariant);
+    // The fp32 preset of the same model (used when the fp16 packed pipeline cannot be made)
+    static int OptiFp32Variant(int InVariant);
+    // The D3D11 shader slot of a preset (fp16 packed presets run their fp32 shader on D3D11)
+    static int OptiDx11Slot(int InVariant);
     static const char* OptiVariantName(int InVariant);
+    static const char* OptiDx11Name(int InSlot);
 
     void FillMotionConstants(InternalConstants& OutConstants, const RcasConstants& InConstants);
     void FillMotionConstants(InternalConstantsDA& OutConstants, const RcasConstants& InConstants);

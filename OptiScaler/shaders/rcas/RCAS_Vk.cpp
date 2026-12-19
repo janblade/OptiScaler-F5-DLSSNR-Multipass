@@ -4,12 +4,21 @@
 #include "precompile/da_das_sharpen_Shader_Vk.h"
 #include "precompile/da_rcas_sharpen_Shader_Vk.h"
 #include "precompile/baba_neural_sharpen_Shader_Vk.h"
+#include "precompile/baba_neural_sharpen_fp16_Shader_Vk.h"
 #include "precompile/opti_sharpen_fp32_natural_Shader_Vk.h"
 #include "precompile/opti_sharpen_fp32_crisp_Shader_Vk.h"
 #include "precompile/opti_sharpen_fp16p_natural_Shader_Vk.h"
 #include "precompile/opti_sharpen_fp16p_crisp_Shader_Vk.h"
+#include "precompile/opti_sharpen_fp32_v4p2_Shader_Vk.h"
+#include "precompile/opti_sharpen_fp16p_v4p2_Shader_Vk.h"
+#include "precompile/opti_sharpen_fp32_b50e1_Shader_Vk.h"
+#include "precompile/opti_sharpen_fp16p_b50e1_Shader_Vk.h"
+#include "precompile/opti_sharpen_fp32_tsel_Shader_Vk.h"
+#include "precompile/opti_sharpen_fp16p_tsel_Shader_Vk.h"
 #include <Config.h>
 #include <misc/DeferredRelease.h>
+
+#include <array>
 
 RCAS_Vk::RCAS_Vk(std::string InName, VkDevice InDevice, VkPhysicalDevice InPhysicalDevice)
     : Shader_Vk(InName, InDevice, InPhysicalDevice)
@@ -129,8 +138,8 @@ RCAS_Vk::~RCAS_Vk()
          descriptorPoolDA = _descriptorPoolDA, descriptorSetLayoutDA = _descriptorSetLayoutDA,
          pipelineLayoutDA = _pipelineLayoutDA, constantBufferDA = _constantBufferDA,
          constantBufferMemoryDA = _constantBufferMemoryDA, pipelineBaba = _pipelineBaba,
-         pipelineOpti0 = _pipelineOpti[0], pipelineOpti1 = _pipelineOpti[1], pipelineOpti2 = _pipelineOpti[2],
-         pipelineOpti3 = _pipelineOpti[3]]()
+         pipelineBabaFp16 = _pipelineBabaFp16,
+         pipelinesOpti = std::to_array(_pipelineOpti)]()
         {
             if (pipelineDA != VK_NULL_HANDLE)
                 vkDestroyPipeline(device, pipelineDA, nullptr);
@@ -138,14 +147,13 @@ RCAS_Vk::~RCAS_Vk()
                 vkDestroyPipeline(device, pipelineDASDA, nullptr);
             if (pipelineBaba != VK_NULL_HANDLE)
                 vkDestroyPipeline(device, pipelineBaba, nullptr);
-            if (pipelineOpti0 != VK_NULL_HANDLE)
-                vkDestroyPipeline(device, pipelineOpti0, nullptr);
-            if (pipelineOpti1 != VK_NULL_HANDLE)
-                vkDestroyPipeline(device, pipelineOpti1, nullptr);
-            if (pipelineOpti2 != VK_NULL_HANDLE)
-                vkDestroyPipeline(device, pipelineOpti2, nullptr);
-            if (pipelineOpti3 != VK_NULL_HANDLE)
-                vkDestroyPipeline(device, pipelineOpti3, nullptr);
+            if (pipelineBabaFp16 != VK_NULL_HANDLE)
+                vkDestroyPipeline(device, pipelineBabaFp16, nullptr);
+            for (VkPipeline pipelineOpti : pipelinesOpti)
+            {
+                if (pipelineOpti != VK_NULL_HANDLE)
+                    vkDestroyPipeline(device, pipelineOpti, nullptr);
+            }
             if (descriptorPoolDA != VK_NULL_HANDLE)
                 vkDestroyDescriptorPool(device, descriptorPoolDA, nullptr);
             if (descriptorSetLayoutDA != VK_NULL_HANDLE)
@@ -236,10 +244,31 @@ bool RCAS_Vk::DispatchRCAS(VkCommandBuffer InCmdList, RcasConstants InConstants,
     return true;
 }
 
-bool RCAS_Vk::DispatchBaba(VkCommandBuffer InCmdList, RcasConstants InConstants, const VkImageInfo& InResourceInfo,
-                           const VkImageInfo& InMotionVectorsInfo, const VkImageInfo& OutResourceInfo)
+VkPipeline RCAS_Vk::EnsureBabaFp16Pipeline()
 {
-    if (_pipelineBaba == VK_NULL_HANDLE)
+    if (_pipelineBabaFp16 != VK_NULL_HANDLE)
+        return _pipelineBabaFp16;
+    if (_babaFp16PipelineAttempted || _device == VK_NULL_HANDLE)
+        return VK_NULL_HANDLE;
+
+    _babaFp16PipelineAttempted = true;
+
+    std::vector<char> shaderCode(baba_neural_sharpen_fp16_spv,
+                                 baba_neural_sharpen_fp16_spv + sizeof(baba_neural_sharpen_fp16_spv));
+    if (!CreateComputePipeline(_device, _pipelineLayout, &_pipelineBabaFp16, shaderCode))
+    {
+        LOG_ERROR("Failed to create pipeline for Neural (BaBa) fp16, falling back to fp32");
+        _pipelineBabaFp16 = VK_NULL_HANDLE;
+    }
+
+    return _pipelineBabaFp16;
+}
+
+bool RCAS_Vk::DispatchBaba(VkPipeline InPipeline, VkCommandBuffer InCmdList, RcasConstants InConstants,
+                           const VkImageInfo& InResourceInfo, const VkImageInfo& InMotionVectorsInfo,
+                           const VkImageInfo& OutResourceInfo)
+{
+    if (InPipeline == VK_NULL_HANDLE)
         return false;
 
     InternalConstantsBaba constants {};
@@ -256,7 +285,7 @@ bool RCAS_Vk::DispatchBaba(VkCommandBuffer InCmdList, RcasConstants InConstants,
     UpdateDescriptorSet(WriteConstants(&constants, sizeof(InternalConstantsBaba)), _currentSetIndex,
                         InResourceInfo.ImageView, InMotionVectorsInfo.ImageView, OutResourceInfo.ImageView);
 
-    vkCmdBindPipeline(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, _pipelineBaba);
+    vkCmdBindPipeline(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, InPipeline);
     vkCmdBindDescriptorSets(InCmdList, VK_PIPELINE_BIND_POINT_COMPUTE, _pipelineLayout, 0, 1,
                             &_descriptorSets[_currentSetIndex], 0, nullptr);
 
@@ -267,7 +296,7 @@ bool RCAS_Vk::DispatchBaba(VkCommandBuffer InCmdList, RcasConstants InConstants,
 
 VkPipeline RCAS_Vk::EnsureOptiPipeline(int InVariant)
 {
-    int variant = std::clamp(InVariant, 0, 3);
+    int variant = OptiClampVariant(InVariant);
     if (_pipelineOpti[variant] != VK_NULL_HANDLE)
         return _pipelineOpti[variant];
     if (_optiPipelineAttempted[variant] || _device == VK_NULL_HANDLE)
@@ -294,6 +323,30 @@ VkPipeline RCAS_Vk::EnsureOptiPipeline(int InVariant)
     case 3:
         spvData = opti_sharpen_fp16p_crisp_spv;
         spvSize = sizeof(opti_sharpen_fp16p_crisp_spv);
+        break;
+    case 4:
+        spvData = opti_sharpen_fp32_v4p2_spv;
+        spvSize = sizeof(opti_sharpen_fp32_v4p2_spv);
+        break;
+    case 5:
+        spvData = opti_sharpen_fp16p_v4p2_spv;
+        spvSize = sizeof(opti_sharpen_fp16p_v4p2_spv);
+        break;
+    case 6:
+        spvData = opti_sharpen_fp32_b50e1_spv;
+        spvSize = sizeof(opti_sharpen_fp32_b50e1_spv);
+        break;
+    case 7:
+        spvData = opti_sharpen_fp16p_b50e1_spv;
+        spvSize = sizeof(opti_sharpen_fp16p_b50e1_spv);
+        break;
+    case 8:
+        spvData = opti_sharpen_fp32_tsel_spv;
+        spvSize = sizeof(opti_sharpen_fp32_tsel_spv);
+        break;
+    case 9:
+        spvData = opti_sharpen_fp16p_tsel_spv;
+        spvSize = sizeof(opti_sharpen_fp16p_tsel_spv);
         break;
     default:
         break;
@@ -392,24 +445,32 @@ bool RCAS_Vk::Dispatch(VkDevice InDevice, VkCommandBuffer InCmdList, RcasConstan
         sharpnessShader = SharpenShader::RCAS;
 
     // Neural (BaBa) uses RCAS when its pipeline could not be made
-    if (sharpnessShader == SharpenShader::BabaNeural && _pipelineBaba == VK_NULL_HANDLE)
+    VkPipeline babaPipeline = VK_NULL_HANDLE;
+    if (sharpnessShader == SharpenShader::BabaNeural)
     {
-        if (!_babaFallbackLogged)
+        if (Config::Instance()->BabaFp16.value_or_default())
+            babaPipeline = EnsureBabaFp16Pipeline();
+        if (babaPipeline == VK_NULL_HANDLE)
+            babaPipeline = _pipelineBaba;
+        if (babaPipeline == VK_NULL_HANDLE)
         {
-            LOG_WARN("[{0}] Neural (BaBa) sharpening is not available, using RCAS", _name);
-            _babaFallbackLogged = true;
-        }
+            if (!_babaFallbackLogged)
+            {
+                LOG_WARN("[{0}] Neural (BaBa) sharpening is not available, using RCAS", _name);
+                _babaFallbackLogged = true;
+            }
 
-        sharpnessShader = SharpenShader::RCAS;
+            sharpnessShader = SharpenShader::RCAS;
+        }
     }
 
     VkPipeline optiPipeline = VK_NULL_HANDLE;
     if (sharpnessShader == SharpenShader::OptiSharpen)
     {
-        int variant = std::clamp(Config::Instance()->OptiSharpenModel.value_or_default(), 0, 3);
+        int variant = OptiClampVariant(Config::Instance()->OptiSharpenModel.value_or_default());
         optiPipeline = EnsureOptiPipeline(variant);
-        if (optiPipeline == VK_NULL_HANDLE && variant >= 2)
-            optiPipeline = EnsureOptiPipeline(variant & 1);
+        if (optiPipeline == VK_NULL_HANDLE && OptiIsFp16(variant))
+            optiPipeline = EnsureOptiPipeline(OptiFp32Variant(variant));
         if (optiPipeline == VK_NULL_HANDLE)
         {
             if (!_optiFallbackLogged)
@@ -429,7 +490,8 @@ bool RCAS_Vk::Dispatch(VkDevice InDevice, VkCommandBuffer InCmdList, RcasConstan
     }
     else if (sharpnessShader == SharpenShader::BabaNeural)
     {
-        return DispatchBaba(InCmdList, InConstants, InResourceInfo, InMotionVectorsInfo, OutResourceInfo);
+        return DispatchBaba(babaPipeline, InCmdList, InConstants, InResourceInfo, InMotionVectorsInfo,
+                            OutResourceInfo);
     }
     else if (sharpnessShader == SharpenShader::LocalContrastDepthAware)
     {

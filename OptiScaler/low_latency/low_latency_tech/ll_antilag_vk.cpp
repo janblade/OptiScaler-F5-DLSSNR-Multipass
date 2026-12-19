@@ -14,8 +14,10 @@ void* AntiLagVk::get_tech_context() { return nullptr; }
 void AntiLagVk::update(VkAntiLagStageAMD stage, std::optional<uint64_t> frame_id)
 {
     const VkDevice target = device.load();
+    // Read once: a game device without the extension clears the global on another thread
+    const auto updateFn = VulkanHooks::o_vkAntiLagUpdateAMD;
 
-    if (target == VK_NULL_HANDLE || VulkanHooks::o_vkAntiLagUpdateAMD == nullptr)
+    if (target == VK_NULL_HANDLE || updateFn == nullptr)
         return;
 
     VkAntiLagPresentationInfoAMD presentationInfo = {};
@@ -34,7 +36,7 @@ void AntiLagVk::update(VkAntiLagStageAMD stage, std::optional<uint64_t> frame_id
     LOG_TRACE_LOWLATENCY("AntiLag {}: {}, status: {}", stage == VK_ANTI_LAG_STAGE_INPUT_AMD ? "Input" : "Present",
                          frame_id.value_or(0), is_enabled());
 
-    VulkanHooks::o_vkAntiLagUpdateAMD(target, &antiLagData);
+    updateFn(target, &antiLagData);
 }
 
 void AntiLagVk::get_sleep_status(SleepParams* sleep_params)

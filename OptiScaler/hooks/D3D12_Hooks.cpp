@@ -33,6 +33,9 @@
 #include <misc/IdentifyGpu.h>
 #include <misc/GpuMemory.h>
 #include <misc/GpuMemTally.h>
+#include <misc/CustomProviders.h>
+
+#include <atomic>
 
 #include "Hook_Utils.h"
 
@@ -2650,7 +2653,33 @@ static void HookToDevice(ID3D12Device* InDevice)
 
     if (State::Instance().activeFgOutput == FGOutput::DLSSG && StreamlineProxy::LoadStreamline())
     {
-        StreamlineProxy::InitWithD3D12(InDevice);
+        // RDR2 probes D3D12 before it starts its Vulkan renderer, and slInit picks one API for the whole process.
+        // The real D3D12 swapchain path (DLSSG_Dx12) still calls InitWithD3D12; Vulkan picks its API at feature
+        // creation.
+        if (State::Instance().gameQuirks & GameQuirk::DeferStreamlineUntilRenderApi)
+        {
+            LOG_INFO("Deferring Streamline API selection for the D3D12 probe device");
+
+            // The custom DLSSG dll used to load inside the early slInit; keep that load so its hooks see
+            // vkCreateInstance too. A later Nvngx_Custom load of the same dll only adds a reference, and the plugin
+            // init skips a module it has already seen.
+            if (State::Instance().activeFgNvngx == FGNvngxReplacement::Custom)
+            {
+                // The provider may create D3D12 devices while it loads: the flag is set before the load so that
+                // nested call does not load it again
+                static std::atomic_bool preloadStarted { false };
+                if (!preloadStarted.exchange(true))
+                {
+                    const auto& name = State::Instance().activeFgNvngxCustom;
+                    LOG_INFO("Preloading custom DLSSG {} before the rendering API is known", name);
+
+                    if (!CustomProviders::Load(name, CustomProviders::Kind::Dlssg))
+                        LOG_ERROR("Custom DLSSG preload failed, check the provider path");
+                }
+            }
+        }
+        else
+            StreamlineProxy::InitWithD3D12(InDevice);
     }
 }
 

@@ -763,7 +763,11 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* p
             D3D12Hooks::CaptureDevice((ID3D12CommandQueue*) real);
         }
 
-        if (!otherWindow && State::Instance().currentD3D12Device != nullptr)
+        // The FG library's nested create carries its own queue: it must not replace the one the bridge reuses
+        if (_skipFGSwapChainCreation)
+            WithDx12::NoteNestedQueue((ID3D12CommandQueue*) real);
+
+        if (!_skipFGSwapChainCreation && !otherWindow && State::Instance().currentD3D12Device != nullptr)
         {
             WithDx12::SetD3D12Objects(State::Instance().currentD3D12Device, State::Instance().currentCommandQueue,
                                       D3D12_COMMAND_LIST_TYPE_DIRECT);
@@ -1250,7 +1254,11 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
             D3D12Hooks::CaptureDevice((ID3D12CommandQueue*) real);
         }
 
-        if (!otherWindow && State::Instance().currentD3D12Device != nullptr)
+        // The FG library's nested create carries its own queue: it must not replace the one the bridge reuses
+        if (_skipFGSwapChainCreation)
+            WithDx12::NoteNestedQueue((ID3D12CommandQueue*) real);
+
+        if (!_skipFGSwapChainCreation && !otherWindow && State::Instance().currentD3D12Device != nullptr)
         {
             WithDx12::SetD3D12Objects(State::Instance().currentD3D12Device, State::Instance().currentCommandQueue,
                                       D3D12_COMMAND_LIST_TYPE_DIRECT);
@@ -1664,7 +1672,11 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForCoreWindow(IDXGIFactory2* realFactor
             D3D12Hooks::CaptureDevice((ID3D12CommandQueue*) real);
         }
 
-        if (State::Instance().currentD3D12Device != nullptr)
+        // The FG library's nested create carries its own queue: it must not replace the one the bridge reuses
+        if (_skipFGSwapChainCreation)
+            WithDx12::NoteNestedQueue((ID3D12CommandQueue*) real);
+
+        if (!_skipFGSwapChainCreation && State::Instance().currentD3D12Device != nullptr)
             WithDx12::SetD3D12Objects(State::Instance().currentD3D12Device, State::Instance().currentCommandQueue,
                                       D3D12_COMMAND_LIST_TYPE_DIRECT);
     }
@@ -1970,7 +1982,11 @@ HRESULT DxgiFactoryHooks::DLSSGCreateSwapChain(IDXGIFactory* realFactory, IUnkno
             D3D12Hooks::CaptureDevice((ID3D12CommandQueue*) real);
         }
 
-        if (!otherWindow && State::Instance().currentD3D12Device != nullptr)
+        // The FG library's nested create carries its own queue: it must not replace the one the bridge reuses
+        if (_skipFGSwapChainCreation)
+            WithDx12::NoteNestedQueue((ID3D12CommandQueue*) real);
+
+        if (!_skipFGSwapChainCreation && !otherWindow && State::Instance().currentD3D12Device != nullptr)
             WithDx12::SetD3D12Objects(State::Instance().currentD3D12Device, State::Instance().currentCommandQueue,
                                       D3D12_COMMAND_LIST_TYPE_DIRECT);
 
@@ -2301,7 +2317,11 @@ HRESULT DxgiFactoryHooks::DLSSGCreateSwapChainForHwnd(IDXGIFactory2* realFactory
             D3D12Hooks::CaptureDevice((ID3D12CommandQueue*) real);
         }
 
-        if (!otherWindow && State::Instance().currentD3D12Device != nullptr)
+        // The FG library's nested create carries its own queue: it must not replace the one the bridge reuses
+        if (_skipFGSwapChainCreation)
+            WithDx12::NoteNestedQueue((ID3D12CommandQueue*) real);
+
+        if (!_skipFGSwapChainCreation && !otherWindow && State::Instance().currentD3D12Device != nullptr)
             WithDx12::SetD3D12Objects(State::Instance().currentD3D12Device, State::Instance().currentCommandQueue,
                                       D3D12_COMMAND_LIST_TYPE_DIRECT);
 
@@ -2564,7 +2584,11 @@ HRESULT DxgiFactoryHooks::DLSSGCreateSwapChainForCoreWindow(IDXGIFactory2* realF
             D3D12Hooks::CaptureDevice((ID3D12CommandQueue*) real);
         }
 
-        if (State::Instance().currentD3D12Device != nullptr)
+        // The FG library's nested create carries its own queue: it must not replace the one the bridge reuses
+        if (_skipFGSwapChainCreation)
+            WithDx12::NoteNestedQueue((ID3D12CommandQueue*) real);
+
+        if (!_skipFGSwapChainCreation && State::Instance().currentD3D12Device != nullptr)
             WithDx12::SetD3D12Objects(State::Instance().currentD3D12Device, State::Instance().currentCommandQueue,
                                       D3D12_COMMAND_LIST_TYPE_DIRECT);
     }

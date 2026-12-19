@@ -1,0 +1,50 @@
+{
+  "groups": [
+    { "name": "Frame generation", "settings": [
+      { "section": "FrameGen", "key": "Enabled", "name": "Frame generation", "help": "Also needs an input and an output below. Default is off, or follows the game's own setting when the input is its DLSS frame generation.",
+        "choices": [["auto", "Default"], ["true", "On"], ["false", "Off"]] },
+      { "section": "FrameGen", "key": "FGInput", "name": "Input", "help": "Where frame generation gets its data. Upscaler is the usual choice. The others need the game to have that frame generation itself: FSR only in DirectX 12 games, DLSS not in DirectX 11 games.",
+        "choices": [["auto", "Default (none)"], ["nofg", "None"], ["upscaler", "Upscaler"], ["dlssg", "Game's DLSS frame generation"], ["nvngxfg", "Game's DLSS frame generation, through Nvngx"], ["fsrfg", "Game's FSR frame generation"], ["fsrfg30", "Game's FSR 3.0 frame generation"]] },
+      { "section": "FrameGen", "key": "FGOutput", "name": "Output", "help": "What makes the extra frames. F5Low needs an NVIDIA card. DLSS needs NVIDIA's Streamline files in OptiScaler\\streamline, which are not in the release. Not used with the Nvngx input.",
+        "choices": [["auto", "Default (none)"], ["nofg", "None"], ["fsrfg", "FSR"], ["xefg", "XeFG"], ["dlssg", "DLSS"], ["f5low", "F5Low"]] },
+      { "section": "F5Low", "key": "FrameGenerator", "name": "F5Low generator", "help": "Used only when the output is F5Low. DLSS needs the same Streamline files as above.",
+        "choices": [["auto", "Default (XeFG on tensor cores)"], ["xefg_tensor", "XeFG on tensor cores"], ["dlssg", "DLSS"], ["intel", "XeFG, Intel library"]] },
+      { "section": "FrameGen", "key": "External", "name": "Leave frame generation to the game or another mod", "help": "On switches OptiScaler-F5's own frame generation off.",
+        "choices": [["false", "Off"], ["true", "On"]] }
+    ] },
+    { "name": "Plugins", "settings": [
+      { "section": "Plugins", "key": "LoadAsiPlugins", "name": "Load .asi plugins", "help": "Loads the .asi files in OptiScaler\\plugins.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] },
+      { "section": "Plugins", "key": "LoadReshade", "name": "Load ReShade", "help": "Needs ReShade's dll in the game folder, renamed to ReShade64.dll.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] },
+      { "section": "Plugins", "key": "LoadSpecialK", "name": "Load Special K", "help": "Needs SpecialK64.dll and an empty file named SpecialK.dxgi in the game folder. Not loaded while most frame generation inputs are chosen.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] }
+    ] },
+    { "name": "Display and graphics card", "settings": [
+      { "section": "HDR", "key": "Enabled", "name": "HDR output for SDR games", "help": "DirectX 11 and 12 games only, with HDR switched on in Windows. Not with DLSS frame generation.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] },
+      { "section": "Spoofing", "key": "Dxgi", "name": "Show the game an NVIDIA card (DirectX)", "help": "Lets a game offer DLSS on an AMD or Intel card.",
+        "choices": [["auto", "Default (on for AMD and Intel)"], ["true", "On"], ["false", "Off"]] },
+      { "section": "Spoofing", "key": "Vulkan", "name": "Show the game an NVIDIA card (Vulkan)", "help": "The same for Vulkan games.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] },
+      { "section": "DlssNr", "key": "NativeFrameGenerationOnly", "name": "Vulkan frame generation from the game's upscaler", "help": "For a Vulkan game with its own DLSS, FSR or XeSS. Needs the input Upscaler and an output above.",
+        "choices": [["auto", "Default (off)"], ["false", "Off"], ["true", "On"]] },
+      { "section": "DlssNr", "key": "NativeDxvkVulkan", "name": "The game runs on dxvk", "help": "Treats a DirectX 11 game on dxvk as the Vulkan game it is. Needed for frame generation there.",
+        "choices": [["auto", "Default (off)"], ["false", "Off"], ["true", "On"]] }
+    ] },
+    { "name": "Menu", "settings": [
+      { "section": "Menu", "key": "ShortcutKey", "name": "Menu key", "help": "Opens the OptiScaler-F5 menu in the game.",
+        "choices": [["auto", "Default (Insert)"], ["0x2D", "Insert"], ["0x24", "Home"], ["0x74", "F5"], ["0x77", "F8"], ["0x79", "F10"], ["0x7A", "F11"], ["0x7B", "F12"]] },
+      { "section": "Menu", "key": "Language", "name": "Menu language", "help": "",
+        "choices": [["auto", "Default (English)"], ["en", "English"], ["zh", "Simplified Chinese"]] }
+    ] },
+    { "name": "Logs for problem reports", "settings": [
+      { "section": "Log", "key": "LogToFile", "name": "Write a log file", "help": "Writes OptiScaler.log. Turn it on before reporting a problem and off again afterwards: the file grows fast.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] },
+      { "section": "Log", "key": "LogLevel", "name": "How much to log", "help": "Info is enough for most problem reports. Everything can slow the game down.",
+        "choices": [["auto", "Default (everything)"], ["0", "Everything"], ["1", "Debug"], ["2", "Info"], ["3", "Warnings"], ["4", "Errors only"]] },
+      { "section": "Log", "key": "CrashDump", "name": "Write a crash dump", "help": "Writes OptiScaler_crash.dmp when the game crashes.",
+        "choices": [["auto", "Default (off)"], ["true", "On"], ["false", "Off"]] }
+    ] }
+  ]
+}

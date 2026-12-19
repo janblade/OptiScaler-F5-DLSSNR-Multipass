@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4566"/>
+      <stop offset="0.45" stop-color="#1c2338"/>
+      <stop offset="1" stop-color="#0b0e1a"/>
+    </linearGradient>
+    <radialGradient id="tileGlow" cx="0.5" cy="0.08" r="0.7">
+      <stop offset="0" stop-color="#8aa0d0" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#8aa0d0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#f4f7fc"/>
+      <stop offset="0.35" stop-color="#b9c3d6"/>
+      <stop offset="0.6" stop-color="#5d6884"/>
+      <stop offset="0.85" stop-color="#c9d1e0"/>
+      <stop offset="1" stop-color="#7a849c"/>
+    </linearGradient>
+    <radialGradient id="disc" cx="0.5" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#2b3452"/>
+      <stop offset="1" stop-color="#0e1222"/>
+    </radialGradient>
+    <linearGradient id="glyph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#e3e8f2"/>
+      <stop offset="1" stop-color="#9aa4ba"/>
+    </linearGradient>
+    <filter id="shade" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="200" fill="url(#tile)"/>
+  <rect x="32" y="32" width="960" height="960" rx="200" fill="url(#tileGlow)"/>
+  <rect x="34" y="34" width="956" height="956" rx="198" fill="none" stroke="#6f7fa8" stroke-opacity="0.35" stroke-width="4"/>
+  <g filter="url(#shade)">
+    <circle cx="512" cy="512" r="352" fill="url(#ring)"/>
+    <circle cx="512" cy="512" r="290" fill="url(#disc)"/>
+    <circle cx="512" cy="512" r="290" fill="none" stroke="#05070f" stroke-width="10"/>
+  </g>
+  <!-- F5 as shapes, so it looks the same on every PC -->
+  <g filter="url(#shade)" fill="url(#glyph)" stroke="#0a0d18" stroke-width="10" stroke-linejoin="round">
+    <path d="M300 352 H492 V424 H384 V478 H476 V548 H384 V672 H300 Z"/>
+    <path d="M530 352 H724 V424 H606 L600 478 C612 472 630 468 650 468 C712 468 748 512 748 574 C748 640 700 684 628 684 C572 684 532 660 514 620 L586 590 C594 608 608 618 628 618 C650 618 664 602 664 576 C664 550 650 534 628 534 C610 534 596 542 588 556 L520 540 Z"/>
+  </g>
+</svg>

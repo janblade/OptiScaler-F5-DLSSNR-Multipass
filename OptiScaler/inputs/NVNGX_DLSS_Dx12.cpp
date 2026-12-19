@@ -754,10 +754,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     }
 
     // Assign handle
-    if (*OutHandle == nullptr)
-        *OutHandle = new NVSDK_NGX_Handle { handleId };
-    else
-        (*OutHandle)->Id = handleId;
+    // Always a new handle: the incoming *OutHandle is never read (a game may pass a stale or uninitialised pointer)
+    *OutHandle = new NVSDK_NGX_Handle { handleId };
 
     state.autoExposure.reset();
 

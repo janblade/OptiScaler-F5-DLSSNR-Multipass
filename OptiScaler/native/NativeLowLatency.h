@@ -151,6 +151,8 @@ OutputInputs CurrentOutputInputs();
 uint32_t XefgShownPerRendered();
 // XeFG's XeLL counts shown frames (false with a library behind XeFG's API that does not tell XeLL about its frames)
 bool XellCountsShown();
+// XeFG's XeLL is told fewer generated frames than are shown (f5low at 5x / 6x): the limiter keeps the cap (XL26)
+bool XellCountShort();
 // XeFG frames from DLSS-G (xefg_cuda Generator=dlssg): the driver multiplies a Reflex interval itself
 bool DriverMultipliesReflexCap();
 

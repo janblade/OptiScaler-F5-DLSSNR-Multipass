@@ -1,0 +1,133 @@
+{
+  "format": 1,
+  "file": "nvngx_dlssnr.dll",
+  "version": "310.9.16",
+  "files": [
+    {
+      "id": "310.9.16-nvidia",
+      "gpus": [
+        "RTX 50"
+      ],
+      "dll_sha256": "2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F",
+      "dll_size": 266424944,
+      "zip": "nvngx_dlssnr_310.9.16-nvidia.zip",
+      "zip_size": 188430082,
+      "zip_sha256": "E5A47DF515EEB7BDC6540A610AB20635DCE3481C321B134393F7A297FEBBBA1B",
+      "name": "310.9.16 NVIDIA",
+      "about": "NVIDIA's original file, with its valid signature.",
+      "kind": "original",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_310.9.16-nvidia.zip"
+    },
+    {
+      "id": "310.9.16-shortfuse",
+      "gpus": [
+        "RTX 20",
+        "RTX 30",
+        "RTX 40"
+      ],
+      "dll_sha256": "CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED",
+      "dll_size": 276162560,
+      "zip": "nvngx_dlssnr_310.9.16-shortfuse.zip",
+      "zip_size": 198205592,
+      "zip_sha256": "4D0966C87676312B6468CC513EC7EE28618BE068104FD97AF9FE58CA663A8437",
+      "name": "310.9.16 ShortFuse",
+      "about": "NVIDIA's model plus GPU programs that RTX 20, 30 and 40 cards can run. Made by ShortFuse.",
+      "kind": "modified",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_310.9.16-shortfuse.zip"
+    },
+    {
+      "id": "v7",
+      "gpus": [
+        "RTX 20",
+        "RTX 30"
+      ],
+      "dll_sha256": "30B6B599DBC593E5F9A8A0DDB2EDAC6F2F15AD0EAA967CD6BB0AB6BB224825C3",
+      "dll_size": 534586880,
+      "zip": "nvngx_dlssnr_v7.zip",
+      "zip_size": 252538542,
+      "zip_sha256": "D87E2D8B7DBB76ACBAB4FAED74707FF773FBC7DDBC0792A5848ACA033A08DD04",
+      "name": "V7",
+      "about": "Faster FP16 programs, with INT8 for one heavy part of the network.",
+      "kind": "modified",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_v7.zip"
+    },
+    {
+      "id": "v7b",
+      "gpus": [
+        "RTX 20",
+        "RTX 30"
+      ],
+      "dll_sha256": "8CB485975A3205945CFBA3C267CB4B02EE1313352E2822CFDC536544E6810A08",
+      "dll_size": 534568960,
+      "zip": "nvngx_dlssnr_v7b.zip",
+      "zip_size": 252523598,
+      "zip_sha256": "9F279844703A9253C8CF958FB4D1CCF63C97462405495F7A3228A502580B3740",
+      "name": "V7b",
+      "about": "V7 with a different register setting for RTX 30. On RTX 20 it is the same as V7.",
+      "kind": "modified",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_v7b.zip"
+    },
+    {
+      "id": "v7c",
+      "gpus": [
+        "RTX 30"
+      ],
+      "dll_sha256": "656519F3695FB64DB16395D8E4D6745EBA718ECC8E9D25E2C3C7F15A5AAD9612",
+      "dll_size": 534568960,
+      "zip": "nvngx_dlssnr_v7c.zip",
+      "zip_size": 252509271,
+      "zip_sha256": "1DEDA1964011E66BADE5D02B92F84F2A490E0E747B1D0D17DDFD2873B4C0DC86",
+      "name": "V7c",
+      "about": "V7b with one more register setting for RTX 30. Not tested on an RTX 30 card yet.",
+      "kind": "test",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_v7c.zip"
+    },
+    {
+      "id": "v8",
+      "gpus": [
+        "RTX 20",
+        "RTX 30"
+      ],
+      "dll_sha256": "B5046907FB80E90926C6AA275B48DC7FFB81CFA05D46380DDC66C72692D777BA",
+      "dll_size": 533063168,
+      "zip": "nvngx_dlssnr_v8.zip",
+      "zip_size": 246127409,
+      "zip_sha256": "B4047B8DD67476A5D40D336E0B0734E8957EF21109CD29EFDC03236276029AAE",
+      "name": "V8",
+      "about": "Faster FP16 programs in the whole network, no INT8.",
+      "kind": "modified",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_v8.zip"
+    },
+    {
+      "id": "v8b",
+      "gpus": [
+        "RTX 20",
+        "RTX 30"
+      ],
+      "dll_sha256": "E92CB312684E4C5F34D34DBBC7510AA83F57218C4AC101FE1B4D505E5D268F59",
+      "dll_size": 533019648,
+      "zip": "nvngx_dlssnr_v8b.zip",
+      "zip_size": 246087750,
+      "zip_sha256": "610316FFA7E20F9C85DA45F4D9B98BBAD1DFEFD56C696E6E13EC9AE642C7028E",
+      "name": "V8b",
+      "about": "V8 with a different register setting for RTX 30. On RTX 20 it is the same as V8.",
+      "kind": "modified",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_v8b.zip"
+    },
+    {
+      "id": "v8c",
+      "gpus": [
+        "RTX 30"
+      ],
+      "dll_sha256": "7DAB2C44B3EC923EE7EE664F7C05C97C76838F2D3DFD179FA192926384E24088",
+      "dll_size": 533019648,
+      "zip": "nvngx_dlssnr_v8c.zip",
+      "zip_size": 246023199,
+      "zip_sha256": "33A34811E1F117F7DEBC6942593ED0F48340362D4F5EB6C86178339336913F6A",
+      "name": "V8c",
+      "about": "V8b with one more register setting for RTX 30. Not tested on an RTX 30 card yet.",
+      "kind": "test",
+      "url": "https://github.com/janblade/dlssnr-runtimes/releases/download/310.9.16/nvngx_dlssnr_v8c.zip"
+    }
+  ]
+}

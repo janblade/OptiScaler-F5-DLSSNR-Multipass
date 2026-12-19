@@ -227,8 +227,10 @@ isn't listed there is on its default. If the player also uploads `OptiScaler.ini
 - Workaround: set the FG Nvngx replacement to none, or turn the game's frame generation off and use OptiScaler's own.
 
 ### The NVFP4, INT8 and FP8 kernel sets are grey on the Kernels page
-- Expected until their files are there: they need the `nvfp4` folder of wilsjo2's OptiScaler NR v0.10.3.2. The steps are in
+- Expected until their files are there: they need the `nvfp4` folder of wilsjo2's OptiScaler NR. The version and the steps are in
   `INSTALL-DLSSNR.md`. The page says when the folder is missing, is another version, or the card cannot run the set.
+- v0.1.42 asks for his v0.10.3.2, which is no longer online. With his v0.10.3.3, NVFP4 and FP8 run.
+- INT8 stays grey with v0.10.3.3: a kernel in that version makes the picture hazy. It runs with the v0.10.3.2 files.
 - They run only the passes on Preset A.
 
 ### DLSS-NR seems to do nothing on an SDR game

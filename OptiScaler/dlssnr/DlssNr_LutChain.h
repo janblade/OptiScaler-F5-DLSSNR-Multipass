@@ -276,6 +276,14 @@ inline LutSpace ResolveLookInputs(const std::vector<ChainEntry>& entries, const 
 // What the stack's description and status call the adjustments' layer.
 inline constexpr const char* kAdjustmentsName = "Adjustments";
 
+// The whole stack's strength, for the pass to multiply the bake's own with: every layer fades together, so a stack with
+// a conversion LUT in it fades too (a half applied conversion would not be a picture), and moving it bakes nothing.
+template <typename ConfigT> inline float PostLutStackStrength(const ConfigT& cfg)
+{
+    const float strength = cfg.DlssNrPostLutStackStrength.value_or_default();
+    return std::isfinite(strength) ? std::clamp(strength, 0.0f, 1.0f) : 1.0f;
+}
+
 // The post-NR stack as Config holds it (templated so this header stays free of Config.h). A layer switched off stays an
 // entry at strength 0: skipped by the bake, and every later layer keeps its index (the menu's rows and the status's
 // look inputs line up by it). The whole stack switched off is every layer off: the files stay parsed, so switching it

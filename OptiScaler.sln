@@ -9,6 +9,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "dlssnr_forwarder", "OptiSca
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "nr_engine", "OptiScaler\dlssnr\engine_nvfp4\nr_engine.vcxproj", "{3A9E4F2C-8B17-4D65-A0C3-6E5D1F7B9C24}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "rmlui_static", "OptiScaler\menu\rml\rmlui_static.vcxproj", "{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "theme_preview", "tools\theme_preview\theme_preview.vcxproj", "{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -49,6 +53,22 @@ Global
 		{3A9E4F2C-8B17-4D65-A0C3-6E5D1F7B9C24}.ReleaseDebug|x64.ActiveCfg = Release|x64
 		{3A9E4F2C-8B17-4D65-A0C3-6E5D1F7B9C24}.ReleaseDebug|x64.Build.0 = Release|x64
 		{3A9E4F2C-8B17-4D65-A0C3-6E5D1F7B9C24}.ReleaseDebug|x86.ActiveCfg = Release|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.Debug|x64.ActiveCfg = Debug|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.Debug|x64.Build.0 = Debug|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.Debug|x86.ActiveCfg = Debug|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.Release|x64.ActiveCfg = Release|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.Release|x64.Build.0 = Release|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.Release|x86.ActiveCfg = Release|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.ReleaseDebug|x64.ActiveCfg = Release|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.ReleaseDebug|x64.Build.0 = Release|x64
+		{B61D0C5E-42F7-4C0B-9A35-7D18E2C4F903}.ReleaseDebug|x86.ActiveCfg = Release|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.Debug|x64.ActiveCfg = Debug|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.Debug|x86.ActiveCfg = Debug|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.Release|x64.ActiveCfg = Release|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.Release|x64.Build.0 = Release|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.Release|x86.ActiveCfg = Release|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.ReleaseDebug|x64.ActiveCfg = Release|x64
+		{5F0A7B91-3C6E-4D28-8E57-C1B9A4D6027E}.ReleaseDebug|x86.ActiveCfg = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

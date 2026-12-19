@@ -3,6 +3,7 @@
 #include <d3dx/d3dx12.h>
 #include <shaders/Shader_Dx12Utils.h>
 #include <shaders/Shader_Dx12.h>
+#include <vector>
 
 #define RC_NUM_OF_HEAPS 3
 
@@ -18,7 +19,9 @@ class RC_Dx12 : public Shader_Dx12
         uint32_t Extent[2];
     };
 
-    FrameDescriptorHeap _frameHeaps[RC_NUM_OF_HEAPS];
+    // One slot per dispatch, reused round-robin with no fence: a user that records many dispatches per frame, with
+    // frames in flight behind it, asks for more than the default
+    std::vector<FrameDescriptorHeap> _frameHeaps;
 
     ID3D12Resource* _buffer = nullptr;
     D3D12_RESOURCE_STATES _bufferState = D3D12_RESOURCE_STATE_COMMON;
@@ -42,7 +45,7 @@ class RC_Dx12 : public Shader_Dx12
     bool CanRender() const { return _init && _buffer != nullptr; }
 
     // InDepth: the source is a depth buffer, read as depth and copied to R32_FLOAT
-    RC_Dx12(std::string InName, ID3D12Device* InDevice, bool InDepth = false);
+    RC_Dx12(std::string InName, ID3D12Device* InDevice, bool InDepth = false, size_t InSlots = RC_NUM_OF_HEAPS);
 
     ~RC_Dx12();
 };

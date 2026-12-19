@@ -130,6 +130,7 @@ std::pair<unsigned, unsigned> Architecture(ID3D12Device* device) {
     }
     Fail("no NVIDIA GPU has the D3D12 adapter's LUID");
 }
+bool IsTuring(std::pair<unsigned, unsigned> a) { return a.first == NV_GPU_ARCHITECTURE_TU100 && a.second != NV_GPU_ARCH_IMPLEMENTATION_TU116 && a.second != NV_GPU_ARCH_IMPLEMENTATION_TU117; }  // RTX 20 (the GTX 16 chips have no tensor cores)
 bool IsAmpere(std::pair<unsigned, unsigned> a) { return a.first == NV_GPU_ARCHITECTURE_GA100 && a.second != NV_GPU_ARCH_IMPLEMENTATION_GA100; }
 bool IsAda(std::pair<unsigned, unsigned> a) { return a.first == NV_GPU_ARCHITECTURE_AD100; }
 bool IsBlackwell2(std::pair<unsigned, unsigned> a) { return a.first == NV_GPU_ARCHITECTURE_GB200; }
@@ -196,7 +197,7 @@ std::shared_ptr<Records> RecordsFor(ID3D12Device* device, const fs::path& folder
     Check(upload->Map(0, nullptr, &mapped), "record upload map");
     memset(mapped, 0, size_t(bytes));
     memcpy(mapped, blob.data(), blob.size());
-    memcpy(static_cast<unsigned char*>(mapped) + r->blendAt, &kBlendWeight, 2);
+    memcpy(static_cast<unsigned char*>(mapped) + r->blendAt, &r->blendWeight, 2);
     upload->Unmap(0, nullptr);
     NrWeightUpload::Copy(device, r->buffer.Get(), upload.Get(), bytes, D3D12_RESOURCE_STATE_COMMON);
     d.records[bin.string()] = r;
@@ -409,11 +410,12 @@ std::unique_ptr<Host> Host::Create(ID3D12Device* device, const Options& options,
     for (const auto& [folder, code0] : options.kernels) {
         std::string code = code0.empty() ? options.code : code0;
         // RTX 40 prefers native sm89 cubins when present and falls back per-file to sm86 in ModuleFile().
-        if (code.empty()) code = IsAmpere(i->arch) ? "sm86" : IsAda(i->arch) ? "sm89" : IsBlackwell2(i->arch) ? "sm120" : "";
+        if (code.empty()) code = IsAmpere(i->arch) ? "sm86" : IsAda(i->arch) ? "sm89" : IsBlackwell2(i->arch) ? "sm120" : IsTuring(i->arch) && options.recordsName == "int8_set" ? "sm75" : "";
         if (code.empty()) Fail("this GPU (architecture 0x" + [&] { char b[16]; snprintf(b, sizeof b, "%x", i->arch.first); return std::string(b); }() + ") is not an RTX 30, 40 or 50 series GPU");
         const bool labOnly = code == "sm86ptx" || code == "nvidia";
         if (labOnly && !options.lab) Fail("the " + code + " code is a lab reference only (set NR_HOST_LAB=1)");
-        const bool fits = code == "sm86" ? IsAmpere(i->arch) || IsAda(i->arch)
+        const bool fits = code == "sm75" ? IsTuring(i->arch) && options.recordsName == "int8_set"
+                        : code == "sm86" ? IsAmpere(i->arch) || IsAda(i->arch)
                         : code == "sm89" ? IsAda(i->arch)
                         : code == "sm120" || code == "nvidia" ? IsBlackwell2(i->arch)
                         : code == "sm86ptx" ? (IsAmpere(i->arch) || IsAda(i->arch) || IsBlackwell2(i->arch)) : false;
@@ -421,6 +423,12 @@ std::unique_ptr<Host> Host::Create(ID3D12Device* device, const Options& options,
         codes.insert(code);
         ReadFolder(folder, code, choices);
     }
+    if (!options.fixes.empty())
+        for (auto& [launch, list] : choices)
+            for (auto& c : list) {
+                std::error_code error;
+                if (fs::exists(options.fixes / ModuleFile(c), error)) c.folder = options.fixes;
+            }
     if (options.mixedOriginal && set == 0)
         ReadFolder(options.plan.parent_path() / "mixed", "sm120", mixedChoices);
     for (const auto& c : codes) i->kindText += (i->kindText.empty() ? "" : "+") + c;

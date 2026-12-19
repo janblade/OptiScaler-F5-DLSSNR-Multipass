@@ -31,15 +31,15 @@ int main()
     const size_t to = text.find("#undef NR_VIEW_SWAP", from);
     CHECK(from != std::string::npos && to != std::string::npos);
     const std::string swap = text.substr(from, to - from);
-    for (const char* member : { "builtWeightsSet", "regsEpochAtCreate", "regsWaitingAtCreate", "engineMotion",
-                                "engineMotionW", "engineMotionH", "engineMotionFormat", "builtPreset", "feature" })
+    for (const char* member : { "builtWeightsSet", "regsEpochAtCreate", "regsWaitingAtCreate", "engineMotion[i]",
+                                "engineMotionSlot[i]", "engineMotionTick", "motionCopier", "builtPreset", "feature" })
         CHECK(swap.find(std::string("NR_VIEW_SWAP(") + member + ")") != std::string::npos);
 
     // The motion copy is parked with the view's other resources (ParkLoadedView)
     const size_t park = text.find("void ParkLoadedView()");
     const size_t parkEnd = text.find("void ParkSlot(int slot)", park);
     CHECK(park != std::string::npos && parkEnd != std::string::npos);
-    CHECK(text.substr(park, parkEnd - park).find("&g_nr.engineMotion") != std::string::npos);
+    CHECK(text.substr(park, parkEnd - park).find("g_nr.engineMotion[i]") != std::string::npos);
 
     // The compile epoch is read in the create of the view's main feature only
     const size_t select = text.find("void SelectWeights(const Config& cfg, bool primary");

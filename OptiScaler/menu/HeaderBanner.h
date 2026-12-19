@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Which line the main menu's header shows about the upscaler, and which button goes with it. Pure, so a host test can
 // run every row; the drawing (colours, the upscaler names, the file checks) stays in
 // MenuCommon::RenderMainMenuHeaderMessages. "Optical F5Low" is the player-facing name of the native modes
@@ -123,11 +125,31 @@ inline double HintQuietAfter(double quietMs, bool offerStands, double stepMs)
 
 inline bool HintDue(double quietMs) { return quietMs >= kHintQuietMs; }
 
-// Whether this session has seen the game use an upscaler of its own: once it called one, or one ran, the notice is off for
-// good. Some games turn their upscaler off in an inventory or a menu (Starfield), and a minute there would otherwise read
-// as a game without one.
+// Whether this session has seen the game use an upscaler of its own: once it called one, or one ran, the notice is off
+// for good. Some games turn their upscaler off in an inventory or a menu (Starfield), and a minute there would
+// otherwise read as a game without one.
 inline bool GameUpscalerSeen(bool seenBefore, bool gameCallsUpscaler, bool upscalerRunning)
 {
     return seenBefore || gameCallsUpscaler || upscalerRunning;
+}
+// What keeps the settings from working right now, in words; empty for the lines that only describe a running mode
+inline std::string ProblemText(Line line, const std::string& upscalerNames, const std::string& backendName)
+{
+    switch (line)
+    {
+    case Line::SelectUpscaler:
+        return "Select " + upscalerNames + " as the game's upscaler and load a save to enable these settings.";
+    case Line::NoFiles:
+        return "Can't find nvngx.dll, libxess.dll or FSR inputs. Upscaling support will NOT work.";
+    case Line::Frozen:
+        return backendName + " is active, but not currently used by the game. Please enter the game.";
+    case Line::OfferWithFiles:
+        return "No upscaler call from the game. Pick " + upscalerNames +
+               " as its upscaler and load a save, or use Optical F5Low.";
+    case Line::OfferNoFiles:
+        return "No upscaler files found. Optical F5Low can still run NR without one.";
+    default:
+        return {};
+    }
 }
 } // namespace HeaderBanner

@@ -4,6 +4,7 @@
 
 #include "DLSSFeature_Vk.h"
 #include <imgui/ImGuiNotify.hpp>
+#include <upscalers/dlss/DlssInitParamsGuard.h>
 
 PFN_VULKAN_CreateFeature DLSSFeatureVk::CreateFeature() const
 {
@@ -78,6 +79,8 @@ bool DLSSFeatureVk::InitInternal(VkCommandBuffer InCmdList, NVSDK_NGX_Parameter*
 
         if (CreateFeature() != nullptr)
         {
+            // Our changes to the create block do not outlive this create (it can be the game's, shared)
+            DlssInitParamsGuard initParamsGuard(InParameters);
             ProcessInitParams(InParameters);
 
             _p_dlssHandle = &_dlssHandle;

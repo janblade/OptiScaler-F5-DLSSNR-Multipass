@@ -1,0 +1,7 @@
+<rml>
+<head><title>OptiScaler</title></head>
+<body class="side" data-model="panel">
+  <div id="title"><span id="title-text">{{side_title}}</span><span class="space"></span><span id="title-mark"></span><button id="side-close" tip="Close" data-event-click="close_side"></button></div>
+  <div id="side-page"></div>
+</body>
+</rml>

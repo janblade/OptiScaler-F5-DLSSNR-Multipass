@@ -50,7 +50,13 @@ struct State
     std::atomic<bool> cancel { false };
     unsigned long long total = 0; // bytes to read
     std::string damaged;          // the first file that does not match
-    std::string filesRefusal;     // the files_from folder is missing or another version (EngineRules::FilesFromLine)
+    // Model B (INT8 sets that carry its files): the first of its files that is missing or damaged, and whether it can
+    // run (files fine, the plugin has the export). A fault here leaves Model A running and Preset B on the DLL.
+    std::string damagedB;
+    bool modelBOld = false; // the plugin has no Model B export (not damage: copying the folder again is the way out)
+    bool modelBOk = false;
+    bool dllHasSmall = false; // the model DLL is known to have the small network (SetModelDll)
+    std::string filesRefusal; // the files_from folder is missing or another version (EngineRules::FilesFromLine)
     bool dllFailed = false;
     std::string dllReason; // why the plugin cannot run its kind, in words (empty = it would not load)
     bool verified = false; // files matched and the plugin is loaded
@@ -86,6 +92,15 @@ inline void LogLine(const char* line)
     LOG_INFO("{} engine: {}", EngineRules::KindLabel((EngineRules::Kind) LatchedKind().load()), line ? line : "");
 }
 
+// Test hook: stands in for LoadLibrary and GetProcAddress, so the host test can reach "verified" with a stub plugin.
+// Fills the plugin and the reason and says whether the plugin loaded. Null = the real load.
+using LoaderFn = bool (*)(const std::filesystem::path& dll, EngineRouter::Plugin& plugin, std::string& reason);
+inline LoaderFn& TestLoader()
+{
+    static LoaderFn fn = nullptr;
+    return fn;
+}
+
 inline void StopWorker(State& s)
 {
     s.cancel = true;
@@ -103,6 +118,12 @@ struct Job
     std::vector<EngineRules::File> files; // the ones the chosen weights name needs
     std::wstring packDir;
     std::string stamp;
+    // Model B: its files are in the set's own folder (not filesRoot), checked apart from Model A's
+    std::filesystem::path setDir;
+    std::vector<EngineRules::File> filesB;
+    std::wstring packDirB;
+    int weightsB = 0;
+    std::string stampB;
 };
 
 // The whole check on a worker thread: files, then the plugin. Ends with the router told the engine is ready, or with
@@ -142,11 +163,46 @@ inline void Verify(State* s, Job job)
     if (damaged.empty() && !alreadyChecked)
         Verified().Add(job.stamp);
 
+    // Model B's files, only when Model A's are fine; a fault here is Preset B's alone (Model A and the plugin go on)
+    std::string damagedB;
+    if (damaged.empty() && !job.filesB.empty())
+    {
+        const bool alreadyCheckedB = Verified().Has(job.stampB);
+        for (const auto& entry : job.filesB)
+        {
+            if (alreadyCheckedB)
+                break;
+            if (s->cancel)
+            {
+                s->checking = false;
+                return;
+            }
+            if (!EngineRules::CheckFile(job.setDir / std::filesystem::path(entry.path).make_preferred(), entry,
+                                        s->cancel, &s->checked))
+            {
+                if (s->cancel)
+                {
+                    s->checking = false;
+                    return;
+                }
+                damagedB = entry.path.substr(
+                    entry.path.find_last_of('/') == std::string::npos ? 0 : entry.path.find_last_of('/') + 1);
+                break;
+            }
+        }
+        if (damagedB.empty() && !alreadyCheckedB)
+            Verified().Add(job.stampB);
+    }
+
     bool dllFailed = false;
     std::string dllReason;
     HMODULE dll = nullptr;
     EngineRouter::Plugin plugin;
-    if (damaged.empty())
+    if (damaged.empty() && TestLoader() != nullptr)
+    {
+        dll = TestLoader()(job.dllPath, plugin, dllReason) ? (HMODULE) 1 : nullptr;
+    }
+    else if (damaged.empty())
     {
         // By full path, from the set's own folder: a plugin is code that runs in the game, so it is never found by
         // searching
@@ -159,6 +215,7 @@ inline void Verify(State* s, Job job)
             plugin.release = (EngineRouter::ReleaseFn) P("dlssnr_call_release");
             plugin.error = (const char* (*) ()) P("dlssnr_call_error");
             plugin.configure = (int (*)(const wchar_t*, int)) P("nr_engine_configure");
+            plugin.configureB = (int (*)(const wchar_t*, int)) P("nr_engine_configure_b");
             plugin.setReuse = (void (*)(int)) P("nr_engine_set_reuse");
             plugin.releaseDevice = (void (*)(ID3D12Device*)) P("nr_engine_release_device");
             plugin.retireIdle = (unsigned long long (*)(ID3D12Device*, unsigned, unsigned)) P("nr_engine_retire_idle");
@@ -188,6 +245,9 @@ inline void Verify(State* s, Job job)
             if (auto setLog = (void (*)(void (*)(const char*))) P("nr_engine_set_log"))
                 setLog(&LogLine);
         }
+    }
+    if (damaged.empty())
+    {
         dllFailed = !plugin.Usable() || plugin.releaseDevice == nullptr;
         if (dllFailed && dll == nullptr)
             LOG_ERROR("{} engine: {} would not load (error {})", label, EngineRules::PathText(job.dllPath),
@@ -197,17 +257,34 @@ inline void Verify(State* s, Job job)
                       dllReason.empty() ? std::string("its exports are incomplete") : dllReason);
     }
 
+    // A plugin that cannot run Model B (no export) is a set without it, with its own words: nothing is damaged and
+    // looking again does not help
+    const bool modelBOld =
+        !job.filesB.empty() && damaged.empty() && !dllFailed && damagedB.empty() && plugin.configureB == nullptr;
+    const bool modelBOk = !job.filesB.empty() && damaged.empty() && !dllFailed && damagedB.empty() && !modelBOld;
+
     std::lock_guard<std::mutex> lock(s->mutex);
     s->damaged = damaged;
+    s->damagedB = damagedB;
+    s->modelBOld = modelBOld;
     s->dllFailed = dllFailed;
     s->dllReason = dllReason;
     s->verified = damaged.empty() && !dllFailed;
-    s->checking = false;
+    s->modelBOk = s->verified && modelBOk;
     if (s->verified)
     {
         Route().SetPlugin(plugin);
         Route().SetState(true, true, job.packDir);
+        if (s->modelBOk)
+            Route().SetModelB(true, job.packDirB, job.weightsB);
         LOG_INFO("{} engine: files checked ({} files), plugin loaded", label, job.files.size());
+        if (s->modelBOk)
+            LOG_INFO("{} engine: Model B files checked ({} files), Preset B runs on this set", label,
+                     job.filesB.size());
+        else if (!damagedB.empty())
+            LOG_ERROR("{} engine: {} is missing or damaged; Preset B runs the DLL's own kernels", label, damagedB);
+        else if (modelBOld)
+            LOG_ERROR("{} engine: {} is too old for Model B; Preset B runs the DLL's own kernels", label, manifest.dll);
     }
     else
     {
@@ -215,6 +292,8 @@ inline void Verify(State* s, Job job)
             LOG_ERROR("{} engine: {} does not match the manifest; Base runs", label, damaged);
         Route().SetState(true, false, job.packDir);
     }
+    // Last: the check is over when the router has been told what it found
+    s->checking = false;
 }
 
 // The adapter's name, for the generation check (before the first latch)
@@ -270,6 +349,9 @@ inline void OnLatch(const std::string& latched, const std::filesystem::path& roo
         s.dllFailed = false;
         s.dllReason.clear();
         s.verified = false;
+        s.damagedB.clear();
+        s.modelBOld = false;
+        s.modelBOk = false;
         s.weightsNumber = -1;
         s.total = 0;
         s.checked = 0;
@@ -298,6 +380,9 @@ inline void OnLatch(const std::string& latched, const std::filesystem::path& roo
         s.manifest = EngineRules::ParseManifest(text);
         s.manifestOk = s.manifest.valid;
         s.manifestNewer = s.manifest.needsNewer;
+        if (!s.manifest.modelBWarning.empty())
+            LOG_WARN("Engine set: the Model B lines of '{}' are not used ({}); Model A runs, Preset B stays on the DLL",
+                     latched, s.manifest.modelBWarning);
         if (!s.manifestOk)
         {
             LOG_ERROR("Engine set: set.txt of '{}' is not usable: {}", latched, s.manifest.error);
@@ -309,7 +394,7 @@ inline void OnLatch(const std::string& latched, const std::filesystem::path& roo
         // Set before any return below: "nothing moved" compares it, and a refused GPU or folder must not make every
         // call read set.txt and warn again
         s.weightsNumber = EngineRules::WeightsNumber(s.manifest, weightsName);
-        s.gpuRefusal = EngineRules::GpuRefusal(s.gpuName, s.kind, s.vendorId);
+        s.gpuRefusal = EngineRules::GpuRefusal(s.gpuName, s.kind, s.vendorId, EngineRules::HasRtx20Code(s.manifest));
         if (!s.gpuRefusal.empty())
         {
             LOG_WARN("{} engine: this GPU is {}; the set needs {}", EngineRules::KindLabel(s.kind), s.gpuRefusal,
@@ -337,10 +422,23 @@ inline void OnLatch(const std::string& latched, const std::filesystem::path& roo
         job.stamp = EngineRules::FolderStamp(job.filesRoot, job.files, text, "w=" + std::to_string(s.weightsNumber));
         for (const auto& f : job.files)
             s.total += f.size;
+        // Model B's files are in the set's own folder and have their own stamp: a damaged one does not make Model A's
+        // files be read again, and a set without them is checked exactly as before
+        if (s.manifest.hasModelB)
+        {
+            job.setDir = dir;
+            job.filesB = s.manifest.filesB;
+            job.packDirB = (dir / L"modelB").wstring();
+            job.weightsB = s.manifest.modelB;
+            job.stampB = EngineRules::FolderStamp(dir, job.filesB, text, "b=" + std::to_string(job.weightsB));
+            s.total += s.manifest.TotalBytesB();
+        }
         Route().SetState(true, false, job.packDir);
         s.checking = true;
-        // Everything read before and the plugin loaded: nothing to wait for, so no pass runs on Base in between
-        inlineNow = Verified().Has(job.stamp);
+        // Everything read before and the plugin loaded: nothing to wait for, so no pass runs on Base in between. Model
+        // B's files count too: its stamp is only kept when they matched, so a damaged one is read on the worker (a
+        // 229 MB check on the render thread is a stall of a quarter of a second)
+        inlineNow = Verified().Has(job.stamp) && (job.filesB.empty() || Verified().Has(job.stampB));
         if (!inlineNow)
             s.worker = std::thread(Verify, &s, job);
     }
@@ -354,7 +452,8 @@ inline bool NeedsRetry()
 {
     State& s = S();
     std::lock_guard<std::mutex> lock(s.mutex);
-    return !s.name.empty() && (!s.filesRefusal.empty() || !s.damaged.empty() || s.dllFailed);
+    return !s.name.empty() && (!s.filesRefusal.empty() || !s.damaged.empty() || !s.damagedB.empty() || s.dllFailed ||
+                               Route().ModelBFailed());
 }
 
 // The files of the latched engine set are being checked (a worker thread reads them, then loads the plugin). The render
@@ -370,6 +469,17 @@ inline int CheckedWeightsNumber()
     std::lock_guard<std::mutex> lock(s.mutex);
     return s.weightsNumber < 0 ? 0 : s.weightsNumber;
 }
+
+// The menu thread asks for a Try again; the render thread's next look at the latched set acts on it (TakeRetryRequest).
+// Retry itself stops the check worker and writes the router's state, which does not belong on the menu thread while a
+// frame may be using the engine.
+inline std::atomic<bool>& RetryRequested()
+{
+    static std::atomic<bool> wanted { false };
+    return wanted;
+}
+inline void RequestRetry() { RetryRequested().store(true); }
+inline bool TakeRetryRequest() { return RetryRequested().exchange(false); }
 
 // The player asked to try again after a refusal: forget the failure and check again
 inline void Retry()
@@ -412,11 +522,52 @@ inline std::string KeyPart()
     std::lock_guard<std::mutex> lock(s.mutex);
     if (s.name.empty())
         return {};
-    return s.verified && !Route().FailedEarlier() ? "|e=1" : "|e=0";
+    if (!s.verified || Route().FailedEarlier())
+        return "|e=0";
+    // Model B ready (and whether Default runs on it): the passes that moved onto or off the engine are built again. A
+    // Model B that failed at create or evaluate is another key: Preset B is on the DLL until Try again, which changes
+    // it back so Preset B is tried once more.
+    if (!s.modelBOk)
+        return "|e=1";
+    if (Route().ModelBFailed())
+        return "|e=1bf";
+    return s.dllHasSmall ? "|e=1bs" : "|e=1b";
 }
 
-// Whether the engine runs the passes on Preset A now (what the surfaces and the page are made for)
+// Whether the engine runs passes now (what the surfaces and the page are made for)
 inline bool EngineRunning() { return Route().WouldRun() && Route().EngineFeatures() > 0; }
+
+// The name of the latched engine set ("" = none)
+inline std::string LatchedSetName()
+{
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return s.name;
+}
+
+// The latched engine set lists Model B (its files may still be checked): the render path then needs the model DLL's
+// version
+inline bool LatchedHasModelB()
+{
+    State& s = S();
+    std::lock_guard<std::mutex> lock(s.mutex);
+    return !s.name.empty() && s.manifestOk && s.manifest.hasModelB;
+}
+
+// Does the engine run a pass of this preset (EngineRules::ModelFor): the one answer the render path and the page share
+inline bool PassOnEngine(unsigned preset) { return Route().PassRunsOnEngine(preset); }
+
+// The model DLL has the small network (EngineRules::SmallModelIn of its file version). Told by the render path as soon
+// as it knows the file; false until then, so Default and the legacy 3 stay on the DLL.
+inline void SetModelDll(bool hasSmall)
+{
+    State& s = S();
+    {
+        std::lock_guard<std::mutex> lock(s.mutex);
+        s.dllHasSmall = hasSmall;
+    }
+    Route().SetDllSmall(hasSmall);
+}
 
 // The kind of the latched engine set (Nvfp4 when none is latched), and its name for the player ("NVFP4")
 inline EngineRules::Kind LatchedKindNow()
@@ -498,7 +649,9 @@ inline SetInfo Inspect(const std::filesystem::path& root, const std::string& nam
     info.manifest = EngineRules::ParseManifest(text);
     if (!info.manifest.valid)
         return info; // the status line says the set is damaged (or needs a newer OptiScaler) when it is chosen
-    if (const std::string refusal = EngineRules::GpuRefusal(gpuName, info.manifest.kind, vendorId); !refusal.empty())
+    if (const std::string refusal =
+            EngineRules::GpuRefusal(gpuName, info.manifest.kind, vendorId, EngineRules::HasRtx20Code(info.manifest));
+        !refusal.empty())
     {
         info.filesLine = EngineRules::GpuLine(info.manifest.kind, refusal);
         info.greyed = true;
@@ -532,9 +685,15 @@ inline EngineRules::EngineInput Input()
     in.damagedFile = s.damaged;
     in.filesRefusal = s.filesRefusal;
     in.filesFrom = s.manifest.filesFrom;
-    in.hostVersion = s.manifest.hostVersion;
+    in.filesVersion = s.manifest.filesVersion;
     in.dllFailed = s.dllFailed;
     in.dllReason = s.dllReason;
+    in.hasModelB = s.manifest.hasModelB;
+    in.modelBReady = s.modelBOk && Route().ModelBReady();
+    in.modelBFile = s.damagedB;
+    in.modelBOld = s.modelBOld;
+    in.modelBDidFail = Route().ModelBFailed();
+    in.modelBFailed = in.modelBDidFail ? Route().ModelBReason() : std::string();
     in.createReason = Route().FailureReason();
     in.failedEarlier = Route().FailedEarlier();
     in.engineRunning = EngineRunning();

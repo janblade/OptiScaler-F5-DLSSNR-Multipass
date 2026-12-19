@@ -33,6 +33,7 @@
 #include <imgui/ImGuiNotify.hpp>
 #include <framegen/GameFsrFgRule.h>
 #include <framegen/FgWindowRule.h>
+#include <framegen/FgQueueReuseRule.h>
 #include <framegen/OpticalMotionFg_Dx12.h>
 
 #include <magic_enum.hpp>
@@ -57,23 +58,106 @@ static HANDLE _semaphore = nullptr;
 inline static std::vector<void*> oldBackBuffers;
 #endif
 
-// Keeps a reference to the FG swapchain's queue
-static void SetCurrentCommandQueue(ID3D12CommandQueue* cq)
-{
-    if (currentCommandQueue != nullptr)
-        currentCommandQueue->Release();
+// The queue the FG swapchain was made on, and the present queue of the FG library's own chain (XeFG, F5Low), each with
+// a fence of its own made on that queue's device. All of it under resizeFenceMutex. resizeFence* belong to the FG
+// queue.
+static ID3D12Fence* presentFence = nullptr;
+static UINT64 presentFenceValue = 0;
+static HANDLE presentFenceEvent = nullptr;
+static ID3D12CommandQueue* fgPresentQueue = nullptr;
 
-    currentCommandQueue = cq;
+static void CreateQueueFence(ID3D12CommandQueue* queue, ID3D12Fence** fence, HANDLE* fenceEvent)
+{
+    *fence = nullptr;
+    *fenceEvent = nullptr;
+
+    if (queue == nullptr)
+        return;
+
+    ID3D12Device* device = nullptr;
+    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr)
+        return;
+
+    const auto result = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(fence));
+    device->Release();
+
+    if (FAILED(result))
+    {
+        LOG_ERROR("Queue fence CreateFence failed: {:X}", (UINT) result);
+        *fence = nullptr;
+        return;
+    }
+
+    *fenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+    if (*fenceEvent == nullptr)
+        SAFE_RELEASE(*fence);
 }
 
-static bool WaitForQueueIdle(ID3D12CommandQueue* queue)
+static void ReleaseQueueFence(ID3D12Fence*& fence, HANDLE& fenceEvent, UINT64& value)
+{
+    SAFE_RELEASE(fence);
+    SAFE_CLOSE_HANDLE(fenceEvent);
+    value = 0;
+}
+
+// Takes over the caller's references on both queues. Replaced queues and their fences are dropped (the FG swapchain's
+// queue must not keep the game's device alive after the swapchain is gone)
+static void SetFGQueues(ID3D12CommandQueue* cq, ID3D12CommandQueue* presentQueue)
+{
+    ID3D12CommandQueue* oldQueue = nullptr;
+    ID3D12CommandQueue* oldPresentQueue = nullptr;
+
+    {
+        std::scoped_lock lock(resizeFenceMutex);
+
+        oldQueue = currentCommandQueue;
+        oldPresentQueue = fgPresentQueue;
+
+        ReleaseQueueFence(resizeFence, resizeFenceEvent, resizeFenceValue);
+        ReleaseQueueFence(presentFence, presentFenceEvent, presentFenceValue);
+
+        currentCommandQueue = cq;
+        fgPresentQueue = presentQueue;
+
+        CreateQueueFence(currentCommandQueue, &resizeFence, &resizeFenceEvent);
+        CreateQueueFence(fgPresentQueue, &presentFence, &presentFenceEvent);
+    }
+
+    if (oldQueue != nullptr)
+        oldQueue->Release();
+
+    if (oldPresentQueue != nullptr)
+        oldPresentQueue->Release();
+}
+
+// The library's present queue goes before its swapchain context does: XeFG destroys its context only with no
+// outstanding references (XL9)
+static void DropPresentQueue()
+{
+    ID3D12CommandQueue* oldPresentQueue = nullptr;
+
+    {
+        std::scoped_lock lock(resizeFenceMutex);
+
+        oldPresentQueue = fgPresentQueue;
+        fgPresentQueue = nullptr;
+        ReleaseQueueFence(presentFence, presentFenceEvent, presentFenceValue);
+    }
+
+    if (oldPresentQueue != nullptr)
+        oldPresentQueue->Release();
+}
+
+static bool HasFGQueue()
 {
     std::scoped_lock lock(resizeFenceMutex);
+    return currentCommandQueue != nullptr;
+}
 
-    auto fence = resizeFence;
-    auto fenceEvent = resizeFenceEvent;
-    auto& fenceValue = resizeFenceValue;
-
+// Signals the queue's fence and waits for it, 5 s at most. The caller holds resizeFenceMutex. An auto-reset event left
+// set by an earlier timeout must not end a later wait early: it is only ever a hint to look at the fence again
+static bool WaitForQueueIdle(ID3D12CommandQueue* queue, ID3D12Fence* fence, HANDLE fenceEvent, UINT64& fenceValue)
+{
     if (queue == nullptr || fence == nullptr || fenceEvent == nullptr)
         return true;
 
@@ -85,26 +169,107 @@ static bool WaitForQueueIdle(ID3D12CommandQueue* queue)
         return false;
     }
 
-    if (fence->GetCompletedValue() >= waitValue)
-        return true;
+    const ULONGLONG deadline = GetTickCount64() + 5000;
 
-    result = fence->SetEventOnCompletion(waitValue, fenceEvent);
-    if (FAILED(result))
+    while (fence->GetCompletedValue() < waitValue)
     {
-        LOG_ERROR("FG/present queue idle SetEventOnCompletion failed. fence {}, completed {}, result {:X}", waitValue,
-                  fence->GetCompletedValue(), (UINT) result);
-        return false;
-    }
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline)
+        {
+            LOG_ERROR("FG/present queue idle wait timed out. fence {}, completed {}", waitValue,
+                      fence->GetCompletedValue());
+            return false;
+        }
 
-    const auto waitResult = WaitForSingleObject(fenceEvent, 5000);
-    if (waitResult != WAIT_OBJECT_0)
-    {
-        LOG_ERROR("FG/present queue idle wait failed. fence {}, completed {}, waitResult {:X}", waitValue,
-                  fence->GetCompletedValue(), waitResult);
-        return false;
+        result = fence->SetEventOnCompletion(waitValue, fenceEvent);
+        if (FAILED(result))
+        {
+            LOG_ERROR("FG/present queue idle SetEventOnCompletion failed. fence {}, completed {}, result {:X}",
+                      waitValue, fence->GetCompletedValue(), (UINT) result);
+            return false;
+        }
+
+        if (WaitForSingleObject(fenceEvent, (DWORD) (deadline - now)) == WAIT_FAILED)
+        {
+            LOG_ERROR("FG/present queue idle WaitForSingleObject failed: {:X}", GetLastError());
+            return false;
+        }
     }
 
     return true;
+}
+
+// Our held FG queue first, then the library's present queue. Nothing to wait for without a queue
+static bool WaitForFGQueuesIdle()
+{
+    std::scoped_lock lock(resizeFenceMutex);
+
+    const bool fgIdle = WaitForQueueIdle(currentCommandQueue, resizeFence, resizeFenceEvent, resizeFenceValue);
+    const bool presentIdle = WaitForQueueIdle(fgPresentQueue, presentFence, presentFenceEvent, presentFenceValue);
+
+    return fgIdle && presentIdle;
+}
+
+// The present queue of the FG library's own chain per window, noted by the chain's wrapper (NoteLibraryPresentQueue)
+// and taken by the create that made it. Holds references only between those two, never across a library teardown.
+static std::mutex g_libraryQueueMutex;
+static std::unordered_map<HWND, ID3D12CommandQueue*> g_libraryPresentQueues;
+
+static void ClearLibraryPresentQueues()
+{
+    std::vector<ID3D12CommandQueue*> queues;
+
+    {
+        std::lock_guard<std::mutex> lock(g_libraryQueueMutex);
+        for (auto& entry : g_libraryPresentQueues)
+            queues.push_back(entry.second);
+
+        g_libraryPresentQueues.clear();
+    }
+
+    for (auto queue : queues)
+        queue->Release();
+}
+
+// Hands over the reference. Only a queue on the same device as the game's queue is used
+static ID3D12CommandQueue* LibraryPresentQueue(HWND hwnd, ID3D12CommandQueue* cq)
+{
+    ID3D12CommandQueue* queue = nullptr;
+
+    {
+        std::lock_guard<std::mutex> lock(g_libraryQueueMutex);
+
+        if (auto it = g_libraryPresentQueues.find(hwnd); it != g_libraryPresentQueues.end())
+        {
+            queue = it->second;
+            g_libraryPresentQueues.erase(it);
+        }
+    }
+
+    if (queue == nullptr)
+        return nullptr;
+
+    ID3D12Device* queueDevice = nullptr;
+    ID3D12Device* gameDevice = nullptr;
+    const bool sameDevice = SUCCEEDED(queue->GetDevice(IID_PPV_ARGS(&queueDevice))) && cq != nullptr &&
+                            SUCCEEDED(cq->GetDevice(IID_PPV_ARGS(&gameDevice))) && queueDevice == gameDevice;
+
+    if (queueDevice != nullptr)
+        queueDevice->Release();
+
+    if (gameDevice != nullptr)
+        gameDevice->Release();
+
+    if (!sameDevice || queue == cq)
+    {
+        LOG_WARN("FG library's present queue {:X} not used (device {:X}, game queue's device {:X}, same queue: {})",
+                 (size_t) queue, (size_t) queueDevice, (size_t) gameDevice, queue == cq);
+        queue->Release();
+        return nullptr;
+    }
+
+    LOG_INFO("FG library's present queue {:X} is waited on with the FG queue", (size_t) queue);
+    return queue;
 }
 
 // The game's own FSR Frame Generation creates this swapchain: XeFG under it crashes (Modern Warfare 4). With FG Input
@@ -181,10 +346,8 @@ static bool RefuseUnderGameFsrFg(HWND hwnd)
     // Release of the old one goes through to the end; State's game swapchain pointers follow with the game's new one.
     if (state.currentFGSwapchain != nullptr && state.currentFG != nullptr && state.currentFG->Hwnd() == hwnd)
     {
-        if (state.currentCommandQueue != nullptr && resizeFence != nullptr && resizeFenceEvent != nullptr)
-        {
-            WaitForQueueIdle(state.currentCommandQueue);
-        }
+        WaitForFGQueuesIdle();
+        DropPresentQueue();
 
         if (state.currentFG->ReleaseSwapchain(hwnd))
         {
@@ -440,6 +603,7 @@ HRESULT FGHooks::CreateSwapChain(IDXGIFactory* pFactory, IUnknown* pDevice, DXGI
     // Create FG swapchain
     auto fg = State::Instance().currentFG;
     bool scResult = false;
+    IUnknown* const priorFGSwapchain = State::Instance().currentFGSwapchain;
 
     {
         ScopedSkipDxgiLoadChecks skipDxgiLoadChecks {};
@@ -468,16 +632,20 @@ HRESULT FGHooks::CreateSwapChain(IDXGIFactory* pFactory, IUnknown* pDevice, DXGI
         {
             LOG_WARN("Looks like game is creating new swapchain, without releasing old one!");
 
-            if (State::Instance().currentCommandQueue != nullptr && resizeFence != nullptr &&
-                resizeFenceEvent != nullptr)
             {
                 LOG_DEBUG("Waiting for GPU to finish");
 
-                const auto waitResult = WaitForQueueIdle(State::Instance().currentCommandQueue);
+                const auto waitResult = WaitForFGQueuesIdle();
 
                 LOG_DEBUG("WaitForSingleObject result: {}", waitResult);
             }
         }
+
+        // The old chain's library goes inside the create below: hold nothing of it (the next queues are set after)
+        if (State::Instance().currentFGSwapchain != nullptr && State::Instance().currentFG != nullptr &&
+            State::Instance().currentFG->Hwnd() == pDesc->OutputWindow &&
+            !Config::Instance()->FGPreserveSwapChain.value_or_default())
+            DropPresentQueue();
 
         scResult = fg->CreateSwapchain(pFactory, cq, pDesc, ppSwapChain, true);
 
@@ -503,24 +671,26 @@ HRESULT FGHooks::CreateSwapChain(IDXGIFactory* pFactory, IUnknown* pDevice, DXGI
 
     if (scResult)
     {
-        if (State::Instance().currentD3D12Device != nullptr)
-        {
-            std::scoped_lock lock(resizeFenceMutex);
+        // A present queue the library noted for this create means a new chain, also at the old one's address
+        // (XeFG can free its old proxy inside the create). The kept swapchain stays on the queues it has otherwise,
+        // only the reference this create took goes
+        auto libraryPresentQueue = LibraryPresentQueue(pDesc->OutputWindow, cq);
+        const bool sameAddress = priorFGSwapchain != nullptr && (IUnknown*) *ppSwapChain == priorFGSwapchain;
 
-            SAFE_RELEASE(resizeFence);
-            SAFE_CLOSE_HANDLE(resizeFenceEvent);
+        if (FgQueues::KeepsQueues(sameAddress, libraryPresentQueue != nullptr, HasFGQueue()))
+            cq->Release();
+        else
+            SetFGQueues(cq, libraryPresentQueue);
 
-            State::Instance().currentD3D12Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&resizeFence));
-            resizeFenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-        }
+        ClearLibraryPresentQueues();
 
         SdrToHdr::NoteGameFacingFrameGenChain();
-        SetCurrentCommandQueue(cq);
         SetFGSwapchain(*ppSwapChain, pDesc->OutputWindow);
 
         return S_OK;
     }
 
+    ClearLibraryPresentQueues();
     cq->Release();
     return E_INVALIDARG;
 }
@@ -570,6 +740,7 @@ HRESULT FGHooks::CreateSwapChainForHwnd(IDXGIFactory* pFactory, IUnknown* pDevic
     // Create FG swapchain
     auto fg = State::Instance().currentFG;
     bool scResult = false;
+    IUnknown* const priorFGSwapchain = State::Instance().currentFGSwapchain;
 
     {
         ScopedSkipDxgiLoadChecks skipDxgiLoadChecks {};
@@ -598,16 +769,19 @@ HRESULT FGHooks::CreateSwapChainForHwnd(IDXGIFactory* pFactory, IUnknown* pDevic
         {
             LOG_WARN("Looks like game is creating new swapchain, without releasing old one!");
 
-            if (State::Instance().currentCommandQueue != nullptr && resizeFence != nullptr &&
-                resizeFenceEvent != nullptr)
             {
                 LOG_DEBUG("Waiting for GPU to finish");
 
-                const auto waitResult = WaitForQueueIdle(State::Instance().currentCommandQueue);
+                const auto waitResult = WaitForFGQueuesIdle();
 
                 LOG_DEBUG("WaitForSingleObject result: {}", waitResult);
             }
         }
+
+        // The old chain's library goes inside the create below: hold nothing of it (the next queues are set after)
+        if (State::Instance().currentFGSwapchain != nullptr && State::Instance().currentFG != nullptr &&
+            State::Instance().currentFG->Hwnd() == hWnd && !Config::Instance()->FGPreserveSwapChain.value_or_default())
+            DropPresentQueue();
 
         scResult = fg->CreateSwapchain1(pFactory, cq, hWnd, pDesc, pFullscreenDesc, ppSwapChain, true);
 
@@ -633,24 +807,26 @@ HRESULT FGHooks::CreateSwapChainForHwnd(IDXGIFactory* pFactory, IUnknown* pDevic
 
     if (scResult)
     {
-        if (State::Instance().currentD3D12Device != nullptr)
-        {
-            std::scoped_lock lock(resizeFenceMutex);
+        // A present queue the library noted for this create means a new chain, also at the old one's address
+        // (XeFG can free its old proxy inside the create). The kept swapchain stays on the queues it has otherwise,
+        // only the reference this create took goes
+        auto libraryPresentQueue = LibraryPresentQueue(hWnd, cq);
+        const bool sameAddress = priorFGSwapchain != nullptr && (IUnknown*) *ppSwapChain == priorFGSwapchain;
 
-            SAFE_RELEASE(resizeFence);
-            SAFE_CLOSE_HANDLE(resizeFenceEvent);
+        if (FgQueues::KeepsQueues(sameAddress, libraryPresentQueue != nullptr, HasFGQueue()))
+            cq->Release();
+        else
+            SetFGQueues(cq, libraryPresentQueue);
 
-            State::Instance().currentD3D12Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&resizeFence));
-            resizeFenceEvent = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-        }
+        ClearLibraryPresentQueues();
 
         SdrToHdr::NoteGameFacingFrameGenChain();
-        SetCurrentCommandQueue(cq);
         SetFGSwapchain((IDXGISwapChain*) *ppSwapChain, hWnd);
 
         return S_OK;
     }
 
+    ClearLibraryPresentQueues();
     cq->Release();
     return E_INVALIDARG;
 }
@@ -732,6 +908,33 @@ void FGHooks::NoteLibraryChain(IUnknown* pSwapChain)
     ++g_libraryChains[pSwapChain];
     // The finished picture and native input steps skip this chain only if it got here: say so once per chain
     LOG_INFO("Frame generation library's own swapchain {:X}: present-time steps leave it alone", (size_t) pSwapChain);
+}
+
+void FGHooks::NoteLibraryPresentQueue(HWND hwnd, IUnknown* queue)
+{
+    ID3D12CommandQueue* cq = nullptr;
+    if (hwnd == nullptr || queue == nullptr || FAILED(queue->QueryInterface(IID_PPV_ARGS(&cq))) || cq == nullptr)
+        return;
+
+    if (cq->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
+    {
+        LOG_WARN("FG library's present queue {:X} is not a direct queue (type {}): not waited on", (size_t) cq,
+                 (int) cq->GetDesc().Type);
+        cq->Release();
+        return;
+    }
+
+    ID3D12CommandQueue* previous = nullptr;
+
+    {
+        std::lock_guard<std::mutex> lock(g_libraryQueueMutex);
+        auto& slot = g_libraryPresentQueues[hwnd];
+        previous = slot;
+        slot = cq;
+    }
+
+    if (previous != nullptr)
+        previous->Release();
 }
 
 void FGHooks::ForgetLibraryChain(IUnknown* pSwapChain)
@@ -1179,11 +1382,10 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
         return o_FGSCResizeBuffers(This, BufferCount, Width, Height, NewFormat, SwapChainFlags);
     }
 
-    if (State::Instance().currentCommandQueue != nullptr && resizeFence != nullptr && resizeFenceEvent != nullptr)
     {
         LOG_DEBUG("Waiting for GPU to finish before resizing buffers");
 
-        const auto waitResult = WaitForQueueIdle(State::Instance().currentCommandQueue);
+        const auto waitResult = WaitForFGQueuesIdle();
 
         LOG_DEBUG("WaitForSingleObject result: {}", waitResult);
     }
@@ -1438,11 +1640,10 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
                                     ppPresentQueue);
     }
 
-    if (State::Instance().currentCommandQueue != nullptr && resizeFence != nullptr && resizeFenceEvent != nullptr)
     {
         LOG_DEBUG("Waiting for GPU to finish before resizing buffers");
 
-        const auto waitResult = WaitForQueueIdle(State::Instance().currentCommandQueue);
+        const auto waitResult = WaitForFGQueuesIdle();
 
         LOG_DEBUG("WaitForSingleObject result: {}", waitResult);
     }
@@ -2230,11 +2431,10 @@ void FGHooks::ReleaseFGSwapchain(IUnknown* swapchain, bool releaseReferences)
 {
     LOG_DEBUG("");
 
-    if (State::Instance().currentCommandQueue != nullptr && resizeFence != nullptr && resizeFenceEvent != nullptr)
     {
         LOG_DEBUG("Waiting for GPU to finish");
 
-        const auto waitResult = WaitForQueueIdle(State::Instance().currentCommandQueue);
+        const auto waitResult = WaitForFGQueuesIdle();
 
         LOG_DEBUG("WaitForSingleObject result: {}", waitResult);
     }
@@ -2280,6 +2480,10 @@ void FGHooks::ReleaseFGSwapchain(IUnknown* swapchain, bool releaseReferences)
         }
     }
 
+    // The library's present queue goes first so we hold nothing of the library's while it tears its context down (XL9
+    // is about references to the swapchain; whether a queue reference matters to XeFG is unverified)
+    DropPresentQueue();
+
     // To prevent deadlock when FG release the swapchain
     _skipReleaseChecks = true;
 
@@ -2304,7 +2508,7 @@ void FGHooks::ReleaseFGSwapchain(IUnknown* swapchain, bool releaseReferences)
     _releasedFGSwapchain = nullptr;
 
     // The queue goes with the swapchain, holding it would keep the game's device alive
-    SetCurrentCommandQueue(nullptr);
+    SetFGQueues(nullptr, nullptr);
 
     // The emulated full screen went with it (HDR output's own keep is released by its owner)
     if (!_hdrKeeper.Active())

@@ -331,6 +331,7 @@ CapInputs FrameCapInputs(Api api)
     in.xefgGenerating = XefgGenerating();
     in.shownPerRendered = XefgShownPerRendered();
     in.xellCountsShown = XellCountsShown();
+    in.xellCountShort = XellCountShort();
     in.driverMultipliesCap = DriverMultipliesReflexCap();
     in.vkF5Low = state.activeFgOutput == FGOutput::F5Low && state.currentVkFG != nullptr;
     in.xefgVsync = state.fgPresentVsync.load(std::memory_order_relaxed);
@@ -1060,6 +1061,8 @@ XefgLatency XefgSide()
 }
 
 bool XellCountsShown() { return XeFGProxy::XellCountsShownFrames(); }
+
+bool XellCountShort() { return XeFGProxy::XellCountShort(); }
 
 bool DriverMultipliesReflexCap() { return XeFGProxy::DriverMultipliesReflexCap(); }
 

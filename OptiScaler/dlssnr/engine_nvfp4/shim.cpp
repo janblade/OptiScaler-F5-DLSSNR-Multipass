@@ -1,14 +1,21 @@
 // nr_engine_*.dll: the NVFP4, INT8 and FP8 Neural Rendering engines as one plugin source.
 //
-// A third party's host (wilsjo/, GPL-3.0, copied unmodified, see its SOURCE.txt) records one whole Model A pass on the
-// caller's command list through the driver's CUDA-on-D3D12 entry points, from 4-bit, INT8 or FP8 kernels and weights
-// the player supplies. One build runs all three kinds. Which kind this copy of the DLL runs is told once, before
+// A third party's host (wilsjo/, GPL-3.0, copied with a few small edits of ours, see its SOURCE.txt) records one whole
+// Model A pass (or, on the INT8 engine from a plan and records of a set that has Model B, one Model B pass) on the
+// caller's command list through the driver's CUDA-on-D3D12
+// entry points, from 4-bit, INT8 or FP8 kernels and weights the player supplies. One build runs all three kinds.
+// Which kind this copy of the DLL runs is told once, before
 // anything else, by nr_engine_set_kind (no call = NVFP4, what the first packs did); it cannot change after the 4-bit
 // layers were turned on, so every set folder has its own copy of the DLL (the same name in three folders).
 // nr_engine_host_version says which release of the host this is, so a file list made for another one is refused.
 // This file gives it the shape of OptiScaler's Neural Rendering forwarder (dlssnr_call_create / _evaluate_v2
 // / _release / _error), so the pipeline can call it the way it calls the forwarder, plus a few exports the engine needs
 // (nr_engine_*).
+//
+// Model B (the small network, Preset B): the INT8 engine can run it too, from a plan and records in their own folder
+// (nr_engine_configure_b). dlssnr_call_create says which model with its preset: 2 = Model B, anything else = Model A.
+// Both use the same kernels (the pack folder) and the same device objects; every feature is one host of one model. A
+// plugin without nr_engine_configure_b is one that cannot run Model B (the caller then keeps Preset B on the DLL).
 //
 // What this file adds on top of the host:
 //   - the input mapping (sizes, motion units, styles) and the refusals the host would turn into a lost device,
@@ -32,9 +39,11 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -45,6 +54,7 @@
 #include "NrSwin4.h"
 
 #include "vit_reuse.h"
+#include "../../shaders/dlssnr/DlssNr_EngineMotion.h" // the formats the host makes motion fit
 
 #define NR_ENGINE_API extern "C" __declspec(dllexport)
 
@@ -76,6 +86,17 @@ enum class Kind
 };
 // The release of the host in wilsjo/ (its SOURCE.txt); the file lists of the sets name the same one
 constexpr const char* kHostVersion = "v0.10.3.2";
+
+// The folder this DLL was loaded from
+std::filesystem::path PluginFolder()
+{
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCWSTR) &PluginFolder, &self);
+    std::wstring path(32768, L' ');
+    path.resize(GetModuleFileNameW(self, path.data(), (DWORD) path.size()));
+    return std::filesystem::path(path).parent_path();
+}
 Kind g_kind = Kind::Nvfp4;
 const char* Label() { return g_kind == Kind::Int8 ? "INT8" : g_kind == Kind::Fp8 ? "FP8" : "NVFP4"; }
 bool FourBit() { return g_kind == Kind::Nvfp4; }
@@ -86,12 +107,16 @@ struct Feature
     NrEngine::Reuse::Saved reuse;
     ID3D12Device* device = nullptr;
     unsigned width = 0, height = 0, set = 0;
+    bool modelB = false; // the small network
 };
 
 std::recursive_mutex g_mutex; // the exports are called from the render thread; this keeps tools and tests honest
 std::set<Feature*> g_features;
 fs::path g_pack;
 unsigned g_set = 0;
+fs::path g_packB; // Model B's plan and records (INT8 only), set by nr_engine_configure_b
+unsigned g_setB = 0;
+bool g_haveB = false;
 bool g_layersOn = false;
 std::string g_error, g_status = "engine: not started";
 void (*g_userLog)(const char*) = nullptr;
@@ -103,6 +128,24 @@ void Log(const char* line)
         g_userLog(line);
     else
         fprintf(stderr, "%s\n", line);
+}
+
+// True when a records list (int8_set<n>.txt) has a "blendweight <hex>" line
+bool RecordsHaveBlendWeight(const fs::path& txt)
+{
+    std::ifstream in(txt);
+    std::string line;
+
+    while (std::getline(in, line))
+    {
+        std::istringstream words(line);
+        std::string key;
+
+        if (words >> key && key == "blendweight")
+            return true;
+    }
+
+    return false;
 }
 
 void SetStatus(const std::string& s) { g_status = std::string(Label()) + " engine: " + s; }
@@ -155,10 +198,8 @@ bool SupportedFormat(DXGI_FORMAT f)
     return f == DXGI_FORMAT_R16G16B16A16_FLOAT || f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R10G10B10A2_UNORM;
 }
 
-bool SupportedMotionFormat(DXGI_FORMAT f)
-{
-    return f == DXGI_FORMAT_R16G16_FLOAT || f == DXGI_FORMAT_R32G32_FLOAT || f == DXGI_FORMAT_R16G16B16A16_FLOAT;
-}
+// The host makes motion fit this list (DlssNr_EngineMotion.h), so it is the host's own
+bool SupportedMotionFormat(DXGI_FORMAT f) { return DlssNr::EngineMotion::EngineReads(f); }
 
 std::string Describe(const std::exception& e)
 {
@@ -209,6 +250,42 @@ NR_ENGINE_API int nr_engine_configure(const wchar_t* packDir, int weightSet)
 
         g_pack = pack;
         g_set = (unsigned) weightSet;
+        return 1;
+    }
+    catch (const std::exception& e)
+    {
+        g_error = Describe(e);
+        return 0;
+    }
+    catch (...)
+    {
+        g_error = "unknown error";
+        return 0;
+    }
+}
+
+// Model B (the small network, Preset B): the folder that holds its plan (modelB_i8.plan) and its records
+// (int8_set<n>.bin / .txt), and its weights number (1 to 7). INT8 only: the kernels are the pack's. Takes effect at the
+// next create with preset 2; features that exist keep theirs. Returns 1, or 0 with dlssnr_call_error saying why.
+NR_ENGINE_API int nr_engine_configure_b(const wchar_t* folderB, int weightSet)
+{
+    try
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_mutex);
+        g_error.clear();
+
+        if (g_kind != Kind::Int8)
+            throw std::runtime_error("Model B runs on the INT8 engine only");
+
+        if (!folderB || !*folderB)
+            throw std::runtime_error("no Model B folder");
+
+        if (weightSet < 1 || weightSet > 7)
+            throw std::runtime_error("Model B weight set out of range");
+
+        g_packB = fs::path(folderB);
+        g_setB = (unsigned) weightSet;
+        g_haveB = true;
         return 1;
     }
     catch (const std::exception& e)
@@ -280,8 +357,9 @@ NR_ENGINE_API void nr_engine_set_log(void (*log)(const char* line)) { g_userLog 
 
 NR_ENGINE_API const char* dlssnr_call_error() { return g_error.c_str(); }
 
-// Same shape as the forwarder's create. Used from it: device, width, height (the model's size; at least 64). The NGX
-// snippet and data paths, the capability block, the preset and the look values are the NVIDIA runtime's: here the
+// Same shape as the forwarder's create. Used from it: device, width, height (the model's size; at least 64) and the
+// preset, which here only says the network: 2 = Model B (the INT8 engine, after nr_engine_configure_b), anything else =
+// Model A. The NGX snippet and data paths, the capability block and the look values are the NVIDIA runtime's: here the
 // weight set comes from nr_engine_configure and the look values arrive with each evaluation. `cmd` is not used: the
 // host uploads its weights on its own queue.
 NR_ENGINE_API void* dlssnr_call_create(const wchar_t* snippetPath, const wchar_t* dataPath, ID3D12Device* device,
@@ -294,7 +372,6 @@ NR_ENGINE_API void* dlssnr_call_create(const wchar_t* snippetPath, const wchar_t
     (void) dataPath;
     (void) cmd;
     (void) capabilityParams;
-    (void) preset;
     (void) intensity;
     (void) style;
     (void) localStructure;
@@ -315,6 +392,10 @@ NR_ENGINE_API void* dlssnr_call_create(const wchar_t* snippetPath, const wchar_t
             throw std::runtime_error("no kernel pack folder (nr_engine_configure was not called)");
 
         NrHost::Options options;
+        const bool modelB = preset == 2;
+
+        if (modelB && (g_kind != Kind::Int8 || !g_haveB))
+            throw std::runtime_error("no Model B folder (nr_engine_configure_b was not called)");
 
         if (g_kind == Kind::Nvfp4)
         {
@@ -325,6 +406,18 @@ NR_ENGINE_API void* dlssnr_call_create(const wchar_t* snippetPath, const wchar_t
         {
             NrHost::SetLog(Log);
             options = NrHost::Int8Options(g_pack);
+            options.fixes = PluginFolder() / L"fixes"; // good copies of kernels his release has broken
+            if (modelB)
+            {
+                // The small network: its own plan and records, the same kernels and manifests as Model A's
+                options.plan = g_packB / L"modelB_i8.plan";
+                options.records = g_packB;
+                // Model B's history blend weight is its own (Model A's would blur it): a records list without the
+                // line is refused instead of run with the wrong value
+                if (!RecordsHaveBlendWeight(g_packB / (L"int8_set" + std::to_wstring(g_setB) + L".txt")))
+                    throw std::runtime_error("Model B's records list has no blendweight line (copy the nr_kernels "
+                                             "folder again)");
+            }
         }
         else
         {
@@ -334,14 +427,18 @@ NR_ENGINE_API void* dlssnr_call_create(const wchar_t* snippetPath, const wchar_t
 
         options.callerTracksGpuLifetime = true;
         auto feature = std::make_unique<Feature>();
-        feature->host = NrHost::Host::Create(device, options, width, height, g_set);
+        feature->set = modelB ? g_setB : g_set;
+        feature->host = NrHost::Host::Create(device, options, width, height, feature->set);
         feature->device = device;
         feature->width = width;
         feature->height = height;
-        feature->set = g_set;
+        feature->modelB = modelB;
         Feature* raw = feature.release();
         g_features.insert(raw);
         SetStatus(raw->host->Status());
+        Log((std::string(raw->modelB ? "Model B" : "Model A") + " feature made at " + std::to_string(width) + "x" +
+             std::to_string(height) + ", weights " + std::to_string(raw->set))
+                .c_str());
         return raw;
     }
     catch (const std::exception& e)
@@ -363,8 +460,9 @@ NR_ENGINE_API void* dlssnr_call_create(const wchar_t* snippetPath, const wchar_t
 //
 // Motion: the host reads the whole motion texture and divides the scale by the picture's width, so a motion texture
 // whose subrect is the whole texture works with mvScale * picture / motion size (checked against the NVIDIA runtime,
-// tests in the plugin's bench). A subrect that is not the whole texture cannot be cropped without a copy: the host
-// crops it first, and a motion that still does not fit is an error the host reads (no silent frame without history).
+// tests in the plugin's bench). A subrect that is not the whole texture, or a format the engine does not read, cannot
+// be used without a copy: the host makes one first (DlssNr_EngineMotion.h), and a motion that still does not fit is an
+// error the host reads (no silent frame without history).
 NR_ENGINE_API int dlssnr_call_evaluate_v2(ID3D12GraphicsCommandList* cmd, void* featureHandle, void* capabilityParams,
                                           ID3D12Resource* color, ID3D12Resource* depth, ID3D12Resource* motion,
                                           ID3D12Resource* output, unsigned int width, unsigned int height,
@@ -430,9 +528,19 @@ NR_ENGINE_API int dlssnr_call_evaluate_v2(ID3D12GraphicsCommandList* cmd, void* 
         // The host crops a sub-rectangle into its own texture before it gets here: one that still does not fill its
         // texture (or has a format the engine cannot read) is said, not quietly turned into a frame without history
         if (motion && !usableMotion)
+        {
+            // The host makes a texture of its own first (DlssNr_EngineMotion.h), so this is a case it could not handle:
+            // the numbers say which
+            const D3D12_RESOURCE_DESC md = motion->GetDesc();
+            char numbers[160];
+            snprintf(numbers, sizeof numbers, "texture %llux%u format %d, rectangle %ux%u at %u,%u",
+                     (unsigned long long) md.Width, (unsigned) md.Height, (int) md.Format, motionWidth, motionHeight,
+                     motionBaseX, motionBaseY);
             throw std::runtime_error(
-                "the motion vectors do not fill their texture or are in an unsupported format (the host crops a "
-                "sub-rectangle first; the engine takes RG16F or RG32F)");
+                std::string("the motion vectors do not fill their texture or are in an unsupported format (the host "
+                            "makes a texture of its own first; the engine takes RG16F, RG32F or RGBA16F): ") +
+                numbers);
+        }
 
         NrHost::Settings s;
         s.style = (unsigned) std::clamp(style, 0, 2);

@@ -7,6 +7,7 @@
 #include <proxies/Ntdll_Proxy.h>
 #include <low_latency/input/input_antilag2.h>
 #include <misc/IdentifyGpu.h>
+#include <mutex>
 #include "Streamline_Hooks.h"
 
 #pragma endregion
@@ -318,6 +319,10 @@ HRESULT STDMETHODCALLTYPE Amdxc64Hooks::hkAmdExtD3DCreateInterface(IUnknown* pOu
 
 void Amdxc64Hooks::HookFactory(IAmdExtD3DFactory* factory)
 {
+    // Held across the null check and the Detours transaction; nothing under it calls into a swap chain
+    static std::mutex installMutex;
+    std::scoped_lock lock(installMutex);
+
     if (o_FactoryCreateInterface != nullptr)
         return;
 
@@ -339,6 +344,9 @@ void Amdxc64Hooks::HookFactory(IAmdExtD3DFactory* factory)
 
 void Amdxc64Hooks::HookFlipMeter(IAmdExtFlipMeter* flipMeter)
 {
+    static std::mutex installMutex;
+    std::scoped_lock lock(installMutex);
+
     if (o_FlipMeterSetConfig != nullptr)
         return;
 

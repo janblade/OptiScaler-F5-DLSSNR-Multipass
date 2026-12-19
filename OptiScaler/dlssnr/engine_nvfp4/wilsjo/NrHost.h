@@ -38,6 +38,7 @@ struct Options {
     std::string recordsName = "fp8_set";   // <records>/<recordsName><set>.txt and .bin
     std::vector<std::pair<std::filesystem::path, std::string>> kernels;   // folder, code ("" = the default code)
     std::string code;                   // default code; "" = by GPU architecture
+    std::filesystem::path fixes;        // kernel files here are used instead of the ones with the same name in `kernels` ("" = none)
     bool lab = false, barriersAll = false;
     unsigned layout = 3109;
     std::filesystem::path trace, report;

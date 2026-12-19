@@ -71,6 +71,8 @@ class XeFGProxy
     using PFN_DriverMultipliesReflexCap = uint32_t (*)();
     inline static PFN_DriverMultipliesReflexCap _driverMultipliesReflexCap = nullptr;
     using PFN_HostRoutesMarkers = void (*)();
+    using PFN_XellCountShort = uint32_t (*)();
+    inline static PFN_XellCountShort _xellCountShort = nullptr;
     inline static PFN_xefgSwapChainSetSceneChangeThreshold _xefgSwapChainSetSceneChangeThreshold = nullptr;
     inline static PFN_xefgSwapChainGetPipelineBuildStatus _xefgSwapChainGetPipelineBuildStatus = nullptr;
     inline static PFN_xefgSwapChainSetNumInterpolatedFrames _xefgSwapChainSetNumInterpolatedFrames = nullptr;
@@ -250,6 +252,19 @@ class XeFGProxy
                         (PFN_HostRoutesMarkers) KernelBaseProxy::GetProcAddress_()(_dll, "f5lowHostRoutesMarkers");
                     routesMarkers != nullptr)
                     routesMarkers();
+                // Not Intel's: tells f5low.dll once that this OptiScaler gives XeLL its cap in the frames XeLL counts
+                // while it is told fewer generated frames than are shown (f5lowXellCountShort, read at each cap
+                // decision: 4 per rendered frame), so above XeLL's 3 generated frames f5low may keep XeLL's frame
+                // generation on (XL26). Before any context is made.
+                if (const auto keepsCap =
+                        (PFN_HostRoutesMarkers) KernelBaseProxy::GetProcAddress_()(_dll, "f5lowHostKeepsShortXellCap");
+                    keepsCap != nullptr)
+                {
+                    _xellCountShort =
+                        (PFN_XellCountShort) KernelBaseProxy::GetProcAddress_()(_dll, "f5lowXellCountShort");
+                    if (_xellCountShort != nullptr)
+                        keepsCap();
+                }
                 _xefgSwapChainSetSceneChangeThreshold =
                     (PFN_xefgSwapChainSetSceneChangeThreshold) KernelBaseProxy::GetProcAddress_()(
                         _dll, "xefgSwapChainSetSceneChangeThreshold");
@@ -346,6 +361,9 @@ class XeFGProxy
     // Support"). A replacement such as xefg_cuda that does not says so (xefgCudaXellCountsRenderedOnly, while its own
     // context runs): XeLL then caps the game's own frames.
     static bool XellCountsShownFrames() { return _xellCountsRenderedOnly == nullptr || _xellCountsRenderedOnly() == 0; }
+    // f5low above XeLL's 3 generated frames (f5lowXellCountShort): XeLL runs with frame generation on but is told 3,
+    // so it counts 4 frames per rendered one, fewer than are shown: its cap goes in that count (XellCapFps)
+    static bool XellCountShort() { return _xellCountShort != nullptr && _xellCountShort() != 0; }
     // A library that runs DLSS-G behind XeFG's API (xefgCudaDriverMultipliesReflexCap, while it does): the NVIDIA
     // driver multiplies a Reflex interval by DLSS-G's multiplier itself (NBA 2K27: 33333 us at 3x read back as 99999
     // us), so a shown-frame cap goes to real Reflex undivided, as for a game's own DLSS-G (CapForGame)

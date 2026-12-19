@@ -53,7 +53,7 @@ bool RC_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InR
     LOG_DEBUG("[{0}] Start!", _name);
 
     _counter++;
-    _counter = _counter % RC_NUM_OF_HEAPS;
+    _counter = _counter % (int) _frameHeaps.size();
     FrameDescriptorHeap& currentHeap = _frameHeaps[_counter];
 
     CreateShaderResourceView(_device, InResource, currentHeap.GetSrvCPU(0),
@@ -92,8 +92,8 @@ bool RC_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InR
     return true;
 }
 
-RC_Dx12::RC_Dx12(std::string InName, ID3D12Device* InDevice, bool InDepth)
-    : Shader_Dx12(InName, InDevice), _depth(InDepth)
+RC_Dx12::RC_Dx12(std::string InName, ID3D12Device* InDevice, bool InDepth, size_t InSlots)
+    : Shader_Dx12(InName, InDevice), _frameHeaps(std::max<size_t>(InSlots, 1)), _depth(InDepth)
 {
     if (InDevice == nullptr)
     {
@@ -115,7 +115,7 @@ RC_Dx12::RC_Dx12(std::string InName, ID3D12Device* InDevice, bool InDepth)
         return;
     }
 
-    _init = InitHeaps(InDevice, _frameHeaps, RC_NUM_OF_HEAPS);
+    _init = InitHeaps(InDevice, _frameHeaps.data(), _frameHeaps.size());
 }
 
 RC_Dx12::~RC_Dx12()
@@ -123,8 +123,8 @@ RC_Dx12::~RC_Dx12()
     if (State::Instance().isShuttingDown)
         return;
 
-    for (int i = 0; i < RC_NUM_OF_HEAPS; i++)
-        _frameHeaps[i].ReleaseHeaps();
+    for (auto& heap : _frameHeaps)
+        heap.ReleaseHeaps();
 
     DeferredRelease::Release(_buffer);
 }

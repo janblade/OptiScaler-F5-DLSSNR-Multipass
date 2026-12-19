@@ -835,6 +835,7 @@ struct CapInputs
     bool fakenvapiXell = false;      // Method::Fakenvapi has picked XeLL (Anti-Lag 2 missing: fakenvapi falls back)
     uint32_t shownPerRendered = 1;   // frames XeFG shows per frame the game renders (1 + generated); 1 when it generates none
     bool xefgVsync = false;          // frame generation presents with V-Sync (State::fgPresentVsync)
+    bool xellCountShort = false;     // XeLL is told fewer generated frames than are shown (XeFGProxy::XellCountShort)
     bool xellCountsShown = true;     // XeLL counts shown frames: the XeFG library tells it about its own (XeFGProxy)
     bool driverMultipliesCap = false; // DLSS-G behind XeFG's API: the driver multiplies the interval (XeFGProxy)
     bool vkF5Low = false;             // F5Low on a native Vulkan swapchain: the driver never hears its multiplier
@@ -881,6 +882,21 @@ inline bool SplitLimiterKeepsCap(XefgLatency side, bool d3d11Bridge)
 // instead (Arkham Knight, NVIDIA: cap 90 with XeFG 2x gave 60 rendered on a 120 Hz screen, 56 gave about 33); with
 // V-Sync off it held the cap. OptiScaler's limiter keeps it then, XeLL gets no interval and still lowers latency.
 inline bool XellKeepsCap(bool xefgVsync) { return !xefgVsync; }
+// The frames XeLL counts per rendered one while f5low tells it 3 generated frames (XeLL's most)
+constexpr uint32_t kXellMaxShownPerRendered = 4;
+
+// The cap XeFG's XeLL gets, in the frames it counts. It counts shown frames when the XeFG library tells it about its
+// own; a library that does not (xefg_cuda) leaves it counting the game's own (XL23). f5low at 5x and 6x tells it 3
+// generated frames, XeLL's most, so it keeps lowering latency (XL26): it counts 4 per rendered frame then. Handing the
+// cap to OptiScaler's limiter there instead let the game queue three frames ahead of present (NBA 2K27, cap 120 at 5x:
+// 173 ms to the real frame against 68 with XeLL holding it).
+inline float XellCapFps(float capFps, uint32_t shownPerRendered, bool xellCountsShown, bool xellCountShort)
+{
+    if (xellCountShort)
+        return CapPerRenderedFrame(capFps, shownPerRendered) * (float) kXellMaxShownPerRendered;
+
+    return xellCountsShown ? capFps : CapPerRenderedFrame(capFps, shownPerRendered);
+}
 
 struct CapPlan
 {
@@ -942,11 +958,10 @@ inline CapPlan PlanCap(const CapInputs& in)
         return { CapOwner::LowLatency, 0 };
 
     // XeLL counts shown frames (rendered + generated) while XeFG generates; with XeFG paused on an Intel GPU shown
-    // frames are the rendered ones, so the same interval holds. A library that does not tell XeLL about its frames
-    // (xefg_cuda): XeLL counts the game's own, as Reflex does in the split (XL23)
+    // frames are the rendered ones, so the same interval holds. Other counts: XellCapFps (XL23, XL26)
     if (in.method == Method::XellWithXefg)
         return { CapOwner::LowLatency,
-                 IntervalUs(in.xellCountsShown ? in.capFps : CapPerRenderedFrame(in.capFps, in.shownPerRendered)) };
+                 IntervalUs(XellCapFps(in.capFps, in.shownPerRendered, in.xellCountsShown, in.xellCountShort)) };
 
     // F5Low on Vulkan: the driver's interval counts the game's own frames, the shown cap is divided per rendered frame
     if (in.vkF5Low)

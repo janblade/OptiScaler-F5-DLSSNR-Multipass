@@ -1,0 +1,221 @@
+{
+  "presets": [
+    {
+      "id": "d3d12",
+      "name": "DirectX 12 with DLSS, FSR or XeSS",
+      "when": "A DirectX 12 game that has an upscaler in its own settings. Neural Rendering and frame generation start off; turn them on in the menu in the game.",
+      "doc": null,
+      "avoid_proxy": [],
+      "proxy": [],
+      "needs_files": [],
+      "finds": [],
+      "settings": []
+    },
+    {
+      "id": "d3d12_native",
+      "name": "DirectX 12, no upscaler in the game",
+      "when": "A DirectX 12 game without DLSS, FSR or XeSS. Turns on Neural Rendering and frame generation, both made from the finished picture.",
+      "doc": null,
+      "avoid_proxy": [],
+      "proxy": [],
+      "needs_files": [],
+      "finds": [
+        {"file": "nvngx_dlssnr.dll", "missing": "nvngx_dlssnr.dll was not found. Neural Rendering does not run without it, and it does not come with the release. Choose a version under Neural Rendering file in this setup."}
+      ],
+      "settings": [
+        ["FrameGen", "Enabled", "true"],
+        ["FrameGen", "FGInput", "upscaler"],
+        ["FrameGen", "FGOutput", "xefg"],
+        ["DlssNr", "Enabled", "true"],
+        ["DlssNr", "NativeMotion", "true"],
+        ["DlssNr", "NativeUpscaler", "true"],
+        ["DlssNr", "NativeDepthFinder", "true"],
+        ["DlssNr", "NativeInput", "false"],
+        ["DlssNr", "FinishedPicture", "false"]
+      ]
+    },
+    {
+      "id": "d3d11_dlss",
+      "name": "DirectX 11 with DLSS",
+      "when": "A DirectX 11 game that has DLSS, on an NVIDIA RTX card. Runs DLSS through DirectX 12, which Neural Rendering needs. Neural Rendering and frame generation start off; turn them on in the menu in the game.",
+      "doc": null,
+      "avoid_proxy": ["d3d12.dll"],
+      "proxy": ["dxgi.dll", "winmm.dll", "version.dll"],
+      "needs_files": [],
+      "finds": [
+        {"file": "nvngx_dlss.dll", "missing": "nvngx_dlss.dll was not found. Without it OptiScaler-F5 falls back to FSR 2.2, and Neural Rendering cannot run. A game with DLSS normally has this file."}
+      ],
+      "settings": [
+        ["Upscalers", "Dx11Upscaler", "dlss_12"]
+      ]
+    },
+    {
+      "id": "d3d11",
+      "name": "DirectX 11, no upscaler in the game",
+      "when": "A 64-bit DirectX 11 game without DLSS, FSR or XeSS. Turns on Neural Rendering and frame generation, both made from the finished picture.",
+      "doc": "docs/SETUP-DX11.md",
+      "avoid_proxy": ["d3d12.dll"],
+      "proxy": ["dxgi.dll", "winmm.dll", "version.dll"],
+      "needs_files": [],
+      "finds": [
+        {"file": "nvngx_dlssnr.dll", "missing": "nvngx_dlssnr.dll was not found. Neural Rendering does not run without it, and it does not come with the release. Choose a version under Neural Rendering file in this setup."}
+      ],
+      "settings": [
+        ["FrameGen", "Enabled", "true"],
+        ["FrameGen", "FGInput", "upscaler"],
+        ["FrameGen", "FGOutput", "xefg"],
+        ["DlssNr", "Enabled", "true"],
+        ["DlssNr", "NativeMotion", "true"],
+        ["DlssNr", "NativeUpscaler", "true"],
+        ["DlssNr", "NativeDepthFinder", "true"],
+        ["DlssNr", "NativeInput", "false"],
+        ["DlssNr", "FinishedPicture", "false"]
+      ]
+    },
+    {
+      "id": "dxvk",
+      "name": "DirectX 11 on dxvk, no upscaler in the game",
+      "when": "A DirectX 11 game that runs on Vulkan through dxvk (dxvk's d3d11.dll and dxgi.dll are in the game folder). Turns on Neural Rendering and frame generation, both made from the finished picture.",
+      "doc": "docs/SETUP-DXVK.md",
+      "avoid_proxy": ["dxgi.dll", "d3d12.dll"],
+      "proxy": ["winmm.dll", "version.dll"],
+      "needs_files": [["d3d11.dll"], ["dxgi.dll"]],
+      "finds": [
+        {"file": "nvngx_dlssnr.dll", "missing": "nvngx_dlssnr.dll was not found. Neural Rendering does not run without it, and it does not come with the release. Choose a version under Neural Rendering file in this setup."}
+      ],
+      "settings": [
+        ["FrameGen", "Enabled", "true"],
+        ["FrameGen", "FGInput", "upscaler"],
+        ["FrameGen", "FGOutput", "xefg"],
+        ["DlssNr", "Enabled", "true"],
+        ["DlssNr", "NativeDxvkVulkan", "true"],
+        ["DlssNr", "NativeMotion", "true"],
+        ["DlssNr", "NativeUpscaler", "true"],
+        ["DlssNr", "NativeDepthFinder", "true"],
+        ["DlssNr", "NativeInput", "false"],
+        ["DlssNr", "FinishedPicture", "false"]
+      ]
+    },
+    {
+      "id": "vulkan_upscaler",
+      "name": "Vulkan with DLSS, FSR or XeSS",
+      "when": "A Vulkan game that has an upscaler in its own settings. Turns on frame generation (experimental). Neural Rendering starts off; turn it on in the menu in the game.",
+      "doc": null,
+      "avoid_proxy": ["dxgi.dll", "d3d12.dll"],
+      "proxy": ["winmm.dll", "version.dll"],
+      "needs_files": [],
+      "finds": [],
+      "settings": [
+        ["FrameGen", "Enabled", "true"],
+        ["FrameGen", "FGInput", "upscaler"],
+        ["FrameGen", "FGOutput", "xefg"],
+        ["DlssNr", "NativeFrameGenerationOnly", "true"]
+      ]
+    },
+    {
+      "id": "vulkan",
+      "name": "Vulkan, no upscaler in the game",
+      "when": "A Vulkan game or emulator without DLSS, FSR or XeSS. Turns on Neural Rendering and frame generation, both made from the finished picture.",
+      "doc": "docs/SETUP-VULKAN.md",
+      "avoid_proxy": ["dxgi.dll", "d3d12.dll"],
+      "proxy": ["winmm.dll", "version.dll"],
+      "needs_files": [],
+      "finds": [
+        {"file": "nvngx_dlssnr.dll", "missing": "nvngx_dlssnr.dll was not found. Neural Rendering does not run without it, and it does not come with the release. Choose a version under Neural Rendering file in this setup."}
+      ],
+      "settings": [
+        ["FrameGen", "Enabled", "true"],
+        ["FrameGen", "FGInput", "upscaler"],
+        ["FrameGen", "FGOutput", "xefg"],
+        ["DlssNr", "Enabled", "true"],
+        ["DlssNr", "NativeMotion", "true"],
+        ["DlssNr", "NativeUpscaler", "true"],
+        ["DlssNr", "NativeDepthFinder", "true"],
+        ["DlssNr", "NativeInput", "false"],
+        ["DlssNr", "FinishedPicture", "false"]
+      ]
+    }
+  ],
+  "addons": [
+    {
+      "id": "reshade",
+      "name": "Load ReShade",
+      "when": "ReShade's dll is in the game folder, renamed to ReShade64.dll.",
+      "doc": "docs/SETUP-RESHADE.md",
+      "presets": ["d3d12", "d3d12_native"],
+      "needs_files": [["ReShade64.dll", "d3d12-ReShade64.dll"]],
+      "settings": [
+        ["Plugins", "LoadReshade", "true"]
+      ]
+    }
+  ],
+  "keep": [
+    {
+      "id": "menu_key",
+      "name": "Menu key",
+      "keys": [
+        ["Menu", "ShortcutKey"]
+      ]
+    },
+    {
+      "id": "looks",
+      "name": "LUTs and picture adjustments",
+      "keys": [
+        ["DlssNr", "LutFile"],
+        ["DlssNr", "LutStrength"],
+        ["DlssNr", "PostLutFile1"],
+        ["DlssNr", "PostLutStrength1"],
+        ["DlssNr", "PostLutEnabled1"],
+        ["DlssNr", "PostLutInput1"],
+        ["DlssNr", "PostLutFile2"],
+        ["DlssNr", "PostLutStrength2"],
+        ["DlssNr", "PostLutEnabled2"],
+        ["DlssNr", "PostLutInput2"],
+        ["DlssNr", "PostLutFile3"],
+        ["DlssNr", "PostLutStrength3"],
+        ["DlssNr", "PostLutEnabled3"],
+        ["DlssNr", "PostLutInput3"],
+        ["DlssNr", "PostLutFile4"],
+        ["DlssNr", "PostLutStrength4"],
+        ["DlssNr", "PostLutEnabled4"],
+        ["DlssNr", "PostLutInput4"],
+        ["DlssNr", "PostLutStackEnabled"],
+        ["DlssNr", "PostLutStackStrength"],
+        ["DlssNr", "PostLutExposure"],
+        ["DlssNr", "PostLutBrightness"],
+        ["DlssNr", "PostLutGamma"],
+        ["DlssNr", "PostLutBlacks"],
+        ["DlssNr", "PostLutWhites"],
+        ["DlssNr", "PostLutContrast"],
+        ["DlssNr", "PostLutTemperature"],
+        ["DlssNr", "PostLutSaturation"]
+      ]
+    },
+    {
+      "id": "models",
+      "name": "Model weights and kernel set",
+      "keys": [
+        ["DlssNr", "WeightsSetA"],
+        ["DlssNr", "WeightsSetB"],
+        ["DlssNr", "KernelSet"]
+      ]
+    },
+    {
+      "id": "language",
+      "name": "Menu language",
+      "keys": [
+        ["Menu", "Language"]
+      ]
+    },
+    {
+      "id": "theme",
+      "name": "Menu theme",
+      "keys": [
+        ["Menu", "CompactTheme"],
+        ["Menu", "ThemeFullMenu"],
+        ["Menu", "CompactMenu"],
+        ["Menu", "LightTheme"]
+      ]
+    }
+  ]
+}

@@ -960,7 +960,8 @@ static void ApplyPostLutVk(VkCommandBuffer cmdBuffer, VkDevice device, VkPhysica
             DlssNrLutConstants constants {};
             constants.Width = width;
             constants.Height = height;
-            constants.Strength = g_vk.postLut.strength; // a single layer's own; a baked stack holds its strengths
+            // the chain's: a single layer's own; a baked stack holds its strengths
+            constants.Strength = g_vk.postLut.strength * DlssNr::PostLutStackStrength(cfg);
             constants.DomainMinR = lut.domainMin[0];
             constants.DomainMinG = lut.domainMin[1];
             constants.DomainMinB = lut.domainMin[2];

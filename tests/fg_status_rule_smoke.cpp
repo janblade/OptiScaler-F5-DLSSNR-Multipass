@@ -51,6 +51,21 @@ int main()
         CHECK(Describe(in).text.find("Active") != std::string::npos);
     }
 
+    // NvngxFG input: no output of ours, the game decides
+    {
+        Input in;
+        in.gameGenerates = in.generating = true;
+        in.interpolated = 1;
+        CHECK(Describe(in).tone == Tone::Good && Describe(in).text.find("2X") != std::string::npos);
+        in.generating = false;
+        CHECK(Describe(in).tone == Tone::Neutral && Describe(in).text.find("game's") != std::string::npos);
+    }
+    {
+        auto in = Running(1, 120.0);
+        in.xellOnly = true;
+        CHECK(Describe(in).tone == Tone::Neutral && Describe(in).text.find("XeLL") != std::string::npos);
+    }
+
     // Blocked: the reason comes before "Active is unticked" (the block unticks Active itself)
     {
         auto in = Running(2, 180.0);

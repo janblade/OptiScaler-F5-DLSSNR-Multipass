@@ -76,6 +76,9 @@ enum class GameQuirk : uint64_t
     // upscaleSize change (Split Fiction)
     PadToMaxUpscaleSize,
 
+    // RDR2 creates D3D12 probe devices even when it renders with Vulkan: Streamline picks its API at the real swapchain
+    DeferStreamlineUntilRenderApi,
+
     // Don't forget to add the new entry to printQuirks
     _
 };
@@ -107,8 +110,10 @@ static const QuirkEntry quirkTable[] = {
 
     // Red Dead Redemption 2
     // Spoofing causes FSR2 inputs crash, DLSS inputs need OptiPatcher to avoid artifacts/crashes anyway
-    QUIRK_ENTRY("rdr2.exe", GameQuirk::DisableFSR3Inputs, GameQuirk::DisableDxgiSpoofing),
-    QUIRK_ENTRY("playrdr2.exe", GameQuirk::DisableFSR3Inputs, GameQuirk::DisableDxgiSpoofing),
+    QUIRK_ENTRY("rdr2.exe", GameQuirk::DisableFSR3Inputs, GameQuirk::DisableDxgiSpoofing,
+                GameQuirk::DeferStreamlineUntilRenderApi),
+    QUIRK_ENTRY("playrdr2.exe", GameQuirk::DisableFSR3Inputs, GameQuirk::DisableDxgiSpoofing,
+                GameQuirk::DeferStreamlineUntilRenderApi),
 
     // Red Dead Redemption
     // Preserving the FG swapchain causes crashes with DLSSG via SL
@@ -162,6 +167,11 @@ static const QuirkEntry quirkTable[] = {
     // Jade Dynasty / Zhuxian
     // Kernel hooks required to unlock DLSS inputs
     QUIRK_ENTRY_UE(zhuxianclient, GameQuirk::DontUseNtDllHooks),
+
+    // Silver Palace
+    // Kernel hooks required for the Nvngx FG input: the ntdll hook stops seeing loads after the game's
+    // SilverPalaceClient-Win64-ShippingBase.dll starts, so nvngx.dll and sl.interposer.dll weren't caught
+    QUIRK_ENTRY_UE(silverpalaceclient, GameQuirk::DontUseNtDllHooks),
 
     // Zenless Zone Zero
     // IgnoreTagsWithoutHudlessForFG fixes flipped Unity MVs/Depth
@@ -382,7 +392,9 @@ static const QuirkEntry quirkTable[] = {
                 GameQuirk::ForceAutoExposure, GameQuirk::DisableHudfix),
 
     // METRO 2033 Redux, METRO Last Light Redux
-    QUIRK_ENTRY("metro.exe", GameQuirk::DisableDxgiSpoofing),
+    // SkipD3D11FeatureLevelElevation: the games create several D3D11 devices at startup and crashed after the
+    // elevated first one, they keep the levels they ask for. The D3D12 interop takes 11_0.
+    QUIRK_ENTRY("metro.exe", GameQuirk::DisableDxgiSpoofing, GameQuirk::SkipD3D11FeatureLevelElevation),
 
     // BeamNG.drive
     // Spoofing not required for DLSS inputs for both Dx12 and Vk, Auto Exposure required for XeSS
@@ -396,11 +408,18 @@ static const QuirkEntry quirkTable[] = {
     QUIRK_ENTRY("goweday-steam.exe", GameQuirk::AlwaysCaptureFSRFGSwapchain),
     QUIRK_ENTRY("goweday.exe", GameQuirk::AlwaysCaptureFSRFGSwapchain),
 
-    // Star Wars: Outlaws
-    // SL spoof enough to unlock everything DLSS, Hudfix incompatible
+    // Star Wars: Outlaws, Rayman Legends Retold (Snowdrop engine)
+    // SL spoof enough to unlock everything DLSS, Hudfix incompatible, FSR3 inputs crash as the engine passes its own
+    // command list object instead of a D3D12 one
     QUIRK_ENTRY("outlaws.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs,
                 GameQuirk::DisableDxgiSpoofing, GameQuirk::DisableHudfix),
     QUIRK_ENTRY("outlaws_plus.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs,
+                GameQuirk::DisableDxgiSpoofing, GameQuirk::DisableHudfix),
+    QUIRK_ENTRY("raymanlegendsretold.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs,
+                GameQuirk::DisableDxgiSpoofing, GameQuirk::DisableHudfix),
+    QUIRK_ENTRY("raymanlegendsretold_steam.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs,
+                GameQuirk::DisableDxgiSpoofing, GameQuirk::DisableHudfix),
+    QUIRK_ENTRY("raymanlegendsretold_plus.exe", GameQuirk::DisableFSR2Inputs, GameQuirk::DisableFSR3Inputs,
                 GameQuirk::DisableDxgiSpoofing, GameQuirk::DisableHudfix),
 
     // Lies of P

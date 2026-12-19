@@ -52,15 +52,18 @@ the file actually loaded is the port build and not the forwarder.
 | RTX 50 | Original NVIDIA-signed 310.9.16 | `2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F` |
 | RTX 20 / 30 / 40 | ShortFuse cross-generation 310.9.16 | `CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED` |
 
-NVIDIA's original 310.9.16 runs only on RTX 50. For RTX 20/30/40, obtain the compatibility runtime
-from [ShortFuse's pinned RenoDX thread](https://discord.com/channels/1408098019194310818/1543976771920330884).
+All versions are on our [dlssnr-runtimes](https://github.com/janblade/dlssnr-runtimes) page. The "OptiScaler-F5 Setup"
+program can download the right one and put it in place.
+
+NVIDIA's original 310.9.16 runs only on RTX 50. For RTX 20/30/40, use the compatibility runtime made by ShortFuse
+(also in [ShortFuse's pinned RenoDX thread](https://discord.com/channels/1408098019194310818/1543976771920330884)).
 The compatibility DLL keeps NVIDIA's model and adds GPU programs that RTX 20, 30 and 40 cards can
 run; on RTX 50 it behaves like the original.
 
 For RTX 20 and 30 there are also patched builds made by this project's community, **V7 / V7B** and
-**V8 / V8B**, pinned in [our Discord channel](https://discord.com/channels/1557798064339689617/1557812873445642260).
-They are optional and modified in the same way, so the same caution applies: take them only from
-the pinned posts and compare the SHA-256 with the one given there.
+**V8 / V8B**, on the same page (also pinned in [our Discord channel](https://discord.com/channels/1557798064339689617/1557812873445642260)).
+They are optional and modified in the same way, so the same caution applies: compare the SHA-256 with
+the one given there.
 
 The older 310.8 runtimes still work: NVIDIA-signed 310.8 (RTX 50)
 `E16BCF15E16E13F527491CDF7845B2FE6521A738D8F7C9C721866A8496E1FC8E` and ShortFuse cross-generation
@@ -69,8 +72,8 @@ no small network, so every preset uses the main one there.
 
 The compatibility runtime is modified, so Windows reports no valid NVIDIA signature for it (310.8:
 invalid, 310.9.16: not signed). That is expected for these exact hashes, but it removes the
-assurance provided by Authenticode. Keep security protection enabled, use only the pinned developer
-attachment, and verify the SHA-256 value:
+assurance provided by Authenticode. Keep security protection enabled, use only the places
+named here, and verify the SHA-256 value:
 
 ```powershell
 Get-FileHash .\nvngx_dlssnr.dll -Algorithm SHA256
@@ -211,14 +214,16 @@ the background behind it. The two pull in opposite directions, so the fix for on
 
 ## NVFP4, INT8 and FP8 kernel sets (optional)
 
-The Kernels page of the Neural Rendering menu lists three sets that run the main model on the engine of [wilsjo2's OptiScaler NR](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass): **NVFP4 (RTX 50)**, **INT8 (RTX 30+)** and **FP8 (RTX 30+)**. They stay grey until the kernels and weights of his release are in your OptiScaler folder. This release does not ship those files and checks the ones you copy by size and checksum, so only the version it was made for runs (wilsjo2's OptiScaler NR **v0.10.3.2**).
+The Kernels page of the Neural Rendering menu lists three sets that run the main model on the engine of [wilsjo2's OptiScaler NR](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass): **NVFP4 (RTX 50)**, **INT8 (RTX 30+)** and **FP8 (RTX 30+)**. They stay grey until the kernels and weights of his release are in your OptiScaler folder. This release does not ship those files and checks the ones you copy by size and checksum, so only the version it was made for runs (wilsjo2's OptiScaler NR **v0.10.3.3**).
 
-1. Download `OptiScaler-NR-v0.10.3.2.zip` from [his v0.10.3.2 release](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases/tag/v0.10.3.2) (about 1.1 GB; the folder you need is about 1.7 GB once unpacked).
+1. Download `OptiScaler-NR-v0.10.3.3.zip` from [his releases page](https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass/releases) (about 1.1 GB; the folder you need is about 1.7 GB once unpacked). If he has a newer version by now and this one is gone, look for a newer OptiScaler-F5 release: the sets whose files changed stay grey until then.
+
+   INT8 stays grey with v0.10.3.3: a kernel in that version makes the picture hazy. It runs with the v0.10.3.2 files if you still have them.
 2. Unpack it somewhere else, not over the game. His zip also holds its own `OptiScaler.dll`, `OptiScaler.ini` and `libxess_fg.dll`, which would replace this build.
 3. Copy **only** the folder `OptiScaler\nvfp4` from it into your OptiScaler folder, so that it ends up at `<game>\OptiScaler\nvfp4` (next to `nr_kernels`). If a folder `nvfp4` is already there, merge into it and keep the files that are in it: do not delete it first.
 4. Open the Neural Rendering menu, Kernels page, choose a set and turn Neural Rendering off and on. If you put the folder there while the game was running, choose the set again or use Try again.
 
-Which card uses which set: NVFP4 needs an RTX 50. INT8 and FP8 are made for RTX 30 and newer, but they have been run on RTX 50 only: **not tested on RTX 30 or RTX 40**. A set the card cannot run says so in the list. The sets run the passes on Preset A; the other passes keep the DLL's own kernels. Nothing is read until you choose a set, and the first check of a set reads its files once (a few seconds, shown in the status line).
+Which card uses which set: NVFP4 needs an RTX 50. INT8 and FP8 are made for RTX 30 and newer, but they have been run on RTX 50 only: **not tested on RTX 30 or RTX 40**. A set the card cannot run says so in the list. The sets run the passes on Preset A, and an INT8 set that has Model B also the passes on Preset B (and on Default, with a 310.9.16 or newer DLL); the other passes keep the DLL's own kernels. Nothing is read until you choose a set, and the first check of a set reads its files once (a few seconds, shown in the status line).
 
 ## Individual pass controls
 

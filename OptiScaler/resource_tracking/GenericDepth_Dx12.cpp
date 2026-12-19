@@ -13,6 +13,7 @@
 #include <detours/detours.h>
 
 #include <menu/menu_overlay_dx.h>
+#include <menu/rml/ThemedWidgets.h>
 
 #include <imgui/imgui.h>
 
@@ -1489,7 +1490,7 @@ void DrawAdvancedUi()
     // next start.
     bool finder = config->DlssNrNativeDepthFinder.value_or_default();
 
-    if (ImGui::Checkbox("Use the game's depth (better quality; needs a restart)##depthfinder", &finder))
+    if (Ui::Checkbox("Use the game's depth (better quality; needs a restart)##depthfinder", &finder))
         config->DlssNrNativeDepthFinder = finder;
 
     if (ImGui::IsItemHovered())
@@ -1507,7 +1508,7 @@ void DrawAdvancedUi()
     // start).
     bool overlay = config->DlssNrNativeDepthOverlay.value_or_default();
 
-    if (ImGui::Checkbox("Show the picked depth here##depthfinder", &overlay))
+    if (Ui::Checkbox("Show the picked depth here##depthfinder", &overlay))
         config->DlssNrNativeDepthOverlay = overlay;
 
     if (ImGui::IsItemHovered())

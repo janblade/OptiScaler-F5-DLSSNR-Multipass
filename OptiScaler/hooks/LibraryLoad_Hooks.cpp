@@ -292,15 +292,61 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     if (CheckDllNameW(&libName, &slInterposerNamesW) && shouldHookSl)
     {
         auto streamlineModule = load(lpLibFullPath, NULL, 0);
+        const auto optiInterposer = State::Instance().optiSlInterposer;
 
-        if (streamlineModule != nullptr && streamlineModule != State::Instance().optiSlInterposer)
+        // A bare-name load gets our already initialized interposer instead of the game's, which then is never hooked
+        // (no DLSS options with DLSS-G output in Forza Horizon 6). Look for the game's own copy next to the exe, and
+        // only there: not a general search, and never our own streamline folder.
+        const std::filesystem::path requestedPath(lpLibFullPath);
+        if (streamlineModule != nullptr && streamlineModule == optiInterposer && !requestedPath.has_parent_path() &&
+            !requestedPath.has_root_path())
+        {
+            const auto gameInterposerPath = Util::ExePath().parent_path() / L"sl.interposer.dll";
+            std::error_code ec;
+
+            if (gameInterposerPath.is_absolute() && !Util::IsSubpath(gameInterposerPath, normalizedLocalSlPath) &&
+                std::filesystem::is_regular_file(gameInterposerPath, ec))
+            {
+                auto gameModule = NtdllProxy::LoadLibraryExW_Ldr(gameInterposerPath.c_str(), NULL, 0);
+
+                if (gameModule != nullptr && gameModule != optiInterposer)
+                {
+                    // The first load added a reference to ours: give it back, the caller gets the game's reference
+                    NtdllProxy::FreeLibrary_Ldr(streamlineModule);
+                    streamlineModule = gameModule;
+                    LOG_INFO(L"Redirected sl.interposer.dll to the game's own: {}", gameInterposerPath.wstring());
+                }
+                else if (gameModule != nullptr)
+                {
+                    // Resolved to ours again: drop the extra reference, keep the first load
+                    NtdllProxy::FreeLibrary_Ldr(gameModule);
+                    LOG_WARN("The game's interposer path resolved to our module, keeping the first load");
+                }
+                else
+                {
+                    LOG_WARN(L"Could not load the game's interposer {} (error {}), keeping the first load",
+                             gameInterposerPath.wstring(), GetLastError());
+                }
+            }
+            else
+            {
+                LOG_WARN(L"No separate game interposer at {}, keeping the first load", gameInterposerPath.wstring());
+            }
+        }
+
+        // Ours is never hooked here (it is hooked once, when we start it)
+        if (streamlineModule != nullptr && streamlineModule != optiInterposer)
         {
             StreamlineHooks::hookInterposer(streamlineModule);
             slInterposerModule = streamlineModule;
         }
-        else
+        else if (streamlineModule == nullptr)
         {
             LOG_ERROR("Trying to load dll: {}", libNameA);
+        }
+        else
+        {
+            LOG_DEBUG("Not hooking our own sl.interposer.dll");
         }
 
         return streamlineModule;

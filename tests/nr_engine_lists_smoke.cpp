@@ -76,6 +76,10 @@ int main()
         CHECK(m.name == e.folder && m.kind == e.kind && m.dll == "nr_engine.dll");
         CHECK(m.filesFrom == "nvfp4"); // never a path
         CHECK(m.hostVersion == hostVersion);
+        // The install guide names the release the files come from (a set held back by the list tool keeps an older one)
+        if (e.kind == Kind::Nvfp4)
+            CHECK(ReadAll(repo / "INSTALL-DLSSNR.md").find("OptiScaler-NR-" + m.filesVersion + ".zip") !=
+                  std::string::npos);
         CHECK(!m.files.empty() && m.TotalBytes() > 0);
         // No licence label on files that are not ours
         CHECK(m.source.find("GPL") == std::string::npos);

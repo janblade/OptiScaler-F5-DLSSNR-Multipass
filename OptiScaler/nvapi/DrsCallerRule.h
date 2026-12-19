@@ -36,4 +36,13 @@ inline bool AnswerOtaOverrideOff(unsigned settingId, std::wstring_view callerFil
 {
     return settingId == kStreamlineOtaOverrideId && IsF5LowStreamline(callerFileName);
 }
+
+// OptiScaler's own Streamline (FG Output = DLSS-G) must load its bundled DLLs from OptiScaler\streamline instead of the
+// driver's ProgramData OTA override plugins; otherwise LibraryLoad_Hooks misclassifies the OTA sl.dlss_g as the game's
+// and clears its swapchain hooks. The game's own Streamline is a different module and keeps the override.
+inline bool AnswerOtaOverrideOffForOpti(unsigned settingId, bool callerIsOptiStreamline, bool fgOutputIsDlssg,
+                                        bool externalFg)
+{
+    return settingId == kStreamlineOtaOverrideId && callerIsOptiStreamline && fgOutputIsDlssg && !externalFg;
+}
 } // namespace drscaller

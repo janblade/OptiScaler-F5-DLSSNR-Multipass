@@ -1678,7 +1678,22 @@ class FfxApiProxy
             ids.resize(result == FFX_API_RETURN_OK ? versionCount : 0);
             names.resize(ids.size());
         }
+        if (result == FFX_API_RETURN_OK)
+        {
+            LOG_INFO("FFX FG Query: {} version(s), source: {}",
+                     ids.size(), custom != nullptr ? "Custom Provider" : "FFX SDK / Driver");
 
+            for (size_t i = 0; i < ids.size(); ++i)
+            {
+                const char* name = names[i] != nullptr ? names[i] : "<null>";
+                LOG_INFO("FFX FG Version [{}]: ID=0x{:016X}, Name={}",
+                         i, ids[i], name);
+            }
+        }
+        else
+        {
+            LOG_WARN("FFX FG version query failed: {}", (UINT) result);
+        }
         return result;
     }
 

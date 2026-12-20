@@ -5,13 +5,23 @@
 #include <filesystem>
 #include <string>
 
-// File name of the module that holds `address` (pass _ReturnAddress() from a hook to get its caller); empty when
-// there is none. Long install paths are read whole: a path cut at MAX_PATH would give a wrong file name.
-inline std::wstring CallerModuleFileName(const void* address)
+// Module handle that holds `address` (pass _ReturnAddress() from a hook to get its caller); nullptr when there is none.
+inline HMODULE CallerModuleHandle(const void* address)
 {
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             (LPCWSTR) address, &module))
+        return nullptr;
+
+    return module;
+}
+
+// File name of the module that holds `address` (pass _ReturnAddress() from a hook to get its caller); empty when
+// there is none. Long install paths are read whole: a path cut at MAX_PATH would give a wrong file name.
+inline std::wstring CallerModuleFileName(const void* address)
+{
+    HMODULE module = CallerModuleHandle(address);
+    if (module == nullptr)
         return {};
 
     std::wstring path(32768, L'\0');

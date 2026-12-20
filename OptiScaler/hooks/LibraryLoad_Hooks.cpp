@@ -15,6 +15,7 @@
 #include <proxies/XeLL_Proxy.h>
 #include <proxies/NVNGX_Proxy.h>
 #include <proxies/FfxApi_Proxy.h>
+#include <proxies/Streamline_Proxy.h>
 
 #include <inputs/FSR2_Dx12.h>
 #include <inputs/FSR3_Dx12.h>
@@ -285,8 +286,12 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
         return LibraryLoadHooks::LoadNvApi(lpLibFullPath);
     }
 
-    // Hook SL from local path if using Nvngx FG (and probably upgrading SL for it)
-    const bool shouldHookSl = !pathInsideLocalSlPath || State::Instance().activeFgInput == FGInput::NvngxFG;
+    const bool isOptiSlInit = StreamlineProxy::IsInitializingOnCurrentThread();
+
+    // Hook SL from local path if using Nvngx FG (and probably upgrading SL for it),
+    // but never classify OptiScaler's own Streamline init/device loads (including OTA plugins) as the game's
+    const bool shouldHookSl =
+        !isOptiSlInit && (!pathInsideLocalSlPath || State::Instance().activeFgInput == FGInput::NvngxFG);
 
     // sl.interposer.dll
     if (CheckDllNameW(&libName, &slInterposerNamesW) && shouldHookSl)
@@ -394,7 +399,8 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
         if (dlssgModule != nullptr)
         {
-            const bool localDlssg = pathInsideLocalSlPath && State::Instance().activeFgOutput == FGOutput::DLSSG;
+            const bool localDlssg =
+                (pathInsideLocalSlPath || isOptiSlInit) && State::Instance().activeFgOutput == FGOutput::DLSSG;
 
             if (!localDlssg && dlssgModule != State::Instance().optiSlDLSSG)
                 StreamlineHooks::hookDlssg(dlssgModule);
@@ -1321,6 +1327,9 @@ void LibraryLoadHooks::CheckModulesInMemory()
         if (module == nullptr)
             return false;
 
+        if (State::Instance().IsOptiStreamlineModule(module))
+            return true;
+
         char modulePath[MAX_PATH] = {};
         if (GetModuleFileNameA(module, modulePath, sizeof(modulePath)) == 0)
             return false;
@@ -1412,7 +1421,7 @@ void LibraryLoadHooks::CheckModulesInMemory()
     {
         HMODULE slCommon = nullptr;
         slCommon = GetDllNameWModule(&slCommonNamesW);
-        if (slCommon != nullptr && slCommon != State::Instance().optiSlCommon)
+        if (slCommon != nullptr && slCommon != State::Instance().optiSlCommon && !isLocalStreamlineModule(slCommon))
         {
             LOG_DEBUG("sl.common.dll already in memory");
             StreamlineHooks::hookCommon(slCommon);

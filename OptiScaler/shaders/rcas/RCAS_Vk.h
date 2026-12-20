@@ -20,9 +20,11 @@ class RCAS_Vk : public Shader_Vk, public RCAS_Common
     VkPipeline _pipelineDA = VK_NULL_HANDLE;
     VkPipeline _pipelineDASDA = VK_NULL_HANDLE;
     VkPipeline _pipelineBaba = VK_NULL_HANDLE;
+    VkPipeline _pipelineBabaFp16 = VK_NULL_HANDLE;
+    bool _babaFp16PipelineAttempted = false;
     bool _babaFallbackLogged = false;
-    VkPipeline _pipelineOpti[4] = {};
-    bool _optiPipelineAttempted[4] = {};
+    VkPipeline _pipelineOpti[kOptiVariantCount] = {};
+    bool _optiPipelineAttempted[kOptiVariantCount] = {};
     bool _optiFallbackLogged = false;
 
     void UpdateDescriptorSet(VkDescriptorBufferInfo bufferInfo, int setIndex, VkImageView inputView,
@@ -38,10 +40,12 @@ class RCAS_Vk : public Shader_Vk, public RCAS_Common
                                const VkImageInfo& InMotionVectorsInfo, const VkImageInfo& OutResourceInfo,
                                VkImageInfo* InDepthInfo, bool isDAS);
 
+    VkPipeline EnsureBabaFp16Pipeline();
     VkPipeline EnsureOptiPipeline(int InVariant);
 
-    bool DispatchBaba(VkCommandBuffer InCmdList, RcasConstants InConstants, const VkImageInfo& InResourceInfo,
-                      const VkImageInfo& InMotionVectorsInfo, const VkImageInfo& OutResourceInfo);
+    bool DispatchBaba(VkPipeline InPipeline, VkCommandBuffer InCmdList, RcasConstants InConstants,
+                      const VkImageInfo& InResourceInfo, const VkImageInfo& InMotionVectorsInfo,
+                      const VkImageInfo& OutResourceInfo);
 
     bool DispatchOpti(VkPipeline InPipeline, VkCommandBuffer InCmdList, RcasConstants InConstants,
                       const VkImageInfo& InResourceInfo, const VkImageInfo& InMotionVectorsInfo,

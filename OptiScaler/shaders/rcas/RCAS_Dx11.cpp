@@ -9,6 +9,9 @@
 #include "precompile/baba_neural_sharpen_Shader_Dx11.h"
 #include "precompile/opti_sharpen_fp32_natural_Shader_Dx11.h"
 #include "precompile/opti_sharpen_fp32_crisp_Shader_Dx11.h"
+#include "precompile/opti_sharpen_fp32_v4p2_Shader_Dx11.h"
+#include "precompile/opti_sharpen_fp32_b50e1_Shader_Dx11.h"
+#include "precompile/opti_sharpen_fp32_tsel_Shader_Dx11.h"
 
 #include <Config.h>
 
@@ -279,9 +282,9 @@ bool RCAS_Dx11::DispatchBaba(ID3D11Device* InDevice, ID3D11DeviceContext* InCont
     return true;
 }
 
-ID3D11ComputeShader* RCAS_Dx11::EnsureOptiShader(ID3D11Device* InDevice, int InModel)
+ID3D11ComputeShader* RCAS_Dx11::EnsureOptiShader(ID3D11Device* InDevice, int InSlot)
 {
-    int model = InModel & 1;
+    int model = std::clamp(InSlot, 0, kOptiDx11Count - 1);
     if (_computeShaderOpti[model] != nullptr)
         return _computeShaderOpti[model];
     if (_optiShaderAttempted[model] || InDevice == nullptr)
@@ -289,15 +292,35 @@ ID3D11ComputeShader* RCAS_Dx11::EnsureOptiShader(ID3D11Device* InDevice, int InM
 
     _optiShaderAttempted[model] = true;
 
-    const unsigned char* bytecode = (model == 1) ? opti_sharpen_fp32_crisp_cso : opti_sharpen_fp32_natural_cso;
-    size_t bytecodeSize = (model == 1) ? sizeof(opti_sharpen_fp32_crisp_cso) : sizeof(opti_sharpen_fp32_natural_cso);
+    const unsigned char* bytecode = opti_sharpen_fp32_natural_cso;
+    size_t bytecodeSize = sizeof(opti_sharpen_fp32_natural_cso);
+    switch (model)
+    {
+    case 1:
+        bytecode = opti_sharpen_fp32_crisp_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_crisp_cso);
+        break;
+    case 2:
+        bytecode = opti_sharpen_fp32_v4p2_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_v4p2_cso);
+        break;
+    case 3:
+        bytecode = opti_sharpen_fp32_b50e1_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_b50e1_cso);
+        break;
+    case 4:
+        bytecode = opti_sharpen_fp32_tsel_cso;
+        bytecodeSize = sizeof(opti_sharpen_fp32_tsel_cso);
+        break;
+    default:
+        break;
+    }
 
     HRESULT result = CreateComputeShader(InDevice, _computeShaderOpti[model], reinterpret_cast<const void*>(bytecode),
                                          bytecodeSize, nullptr);
     if (FAILED(result))
     {
-        LOG_ERROR("[{0}] CreateComputeShader error for OptiSharpen ({1}): {2:X}", _name, OptiVariantName(model),
-                  result);
+        LOG_ERROR("[{0}] CreateComputeShader error for OptiSharpen ({1}): {2:X}", _name, OptiDx11Name(model), result);
         _computeShaderOpti[model] = nullptr;
     }
 
@@ -397,8 +420,8 @@ bool RCAS_Dx11::Dispatch(ID3D11Device* InDevice, ID3D11DeviceContext* InContext,
     ID3D11ComputeShader* optiShader = nullptr;
     if (sharpnessShader == SharpenShader::OptiSharpen)
     {
-        int model = std::clamp(Config::Instance()->OptiSharpenModel.value_or_default(), 0, 3) & 1;
-        optiShader = EnsureOptiShader(InDevice, model);
+        int slot = OptiDx11Slot(Config::Instance()->OptiSharpenModel.value_or_default());
+        optiShader = EnsureOptiShader(InDevice, slot);
         if (optiShader == nullptr)
         {
             if (!_optiFallbackLogged)
@@ -509,8 +532,8 @@ RCAS_Dx11::~RCAS_Dx11()
     SAFE_RELEASE(_computeShaderDA);
     SAFE_RELEASE(_computeShaderDASDA);
     SAFE_RELEASE(_computeShaderBaba);
-    SAFE_RELEASE(_computeShaderOpti[0]);
-    SAFE_RELEASE(_computeShaderOpti[1]);
+    for (int i = 0; i < kOptiDx11Count; i++)
+        SAFE_RELEASE(_computeShaderOpti[i]);
     SAFE_RELEASE(_srvMotionVectors);
     SAFE_RELEASE(_srvDepth);
 

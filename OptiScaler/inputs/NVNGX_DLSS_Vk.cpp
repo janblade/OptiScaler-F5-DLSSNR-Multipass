@@ -829,10 +829,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice
     State::Instance().api = Vulkan;
     auto deviceContext = VkContexts[handleId].feature.get();
 
-    if (*OutHandle == nullptr)
-        *OutHandle = new NVSDK_NGX_Handle { handleId };
-    else
-        (*OutHandle)->Id = handleId;
+    // Always a new handle: the incoming *OutHandle is never read (a game may pass a stale or uninitialised pointer)
+    *OutHandle = new NVSDK_NGX_Handle { handleId };
 
     State::Instance().autoExposure.reset();
 

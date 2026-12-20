@@ -201,6 +201,10 @@ HMODULE FSR4DriverDll::Load()
                                data.structVersion = 2;
                                data.descType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
 
+                               // Overlapping provider loads must not share the priming window
+                               static std::mutex primingMutex;
+                               std::scoped_lock primingLock(primingMutex);
+
                                primingDll = module;
                                auto result = UpdateFfxApiProvider(&data, ExternalProviderData::SizeFor(2));
                                primingDll = nullptr;

@@ -2,6 +2,7 @@
 #include "PluginsPage.h"
 
 #include "menu_common.h"
+#include "rml/ThemedWidgets.h"
 #include <Config.h>
 #include <framegen/mfgunlock/Status.h>
 #include <plugins/PluginsView.h>
@@ -35,13 +36,13 @@ void StateText(const Plugins::RowView& row)
     switch (row.tone)
     {
     case Plugins::Tone::Green:
-        ImGui::TextColored(kGreen, "%s", row.state.c_str());
+        ImGui::TextColored(MenuStyle::Ok(kGreen), "%s", row.state.c_str());
         break;
     case Plugins::Tone::Amber:
-        ImGui::TextColored(kAmber, "%s", row.state.c_str());
+        ImGui::TextColored(MenuStyle::Warn(kAmber), "%s", row.state.c_str());
         break;
     case Plugins::Tone::Red:
-        ImGui::TextColored(kRed, "%s", row.state.c_str());
+        ImGui::TextColored(MenuStyle::Error(kRed), "%s", row.state.c_str());
         break;
     case Plugins::Tone::Grey:
         ImGui::TextDisabled("%s", row.state.c_str());
@@ -54,7 +55,7 @@ void StateText(const Plugins::RowView& row)
     if (row.pending)
     {
         ImGui::SameLine();
-        ImGui::TextColored(kAmber, "restart to apply");
+        ImGui::TextColored(MenuStyle::Warn(kAmber), "restart to apply");
     }
 }
 
@@ -92,7 +93,7 @@ void RenderBuiltin(Config* config, const std::vector<Plugins::Entry>& entries, b
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
 
         int index = ModeIndex(mode);
-        if (ImGui::Combo("##mode", &index, kModeNames, 3))
+        if (Ui::Combo("##mode", &index, kModeNames, 3))
         {
             mode = ModeFromIndex(index);
             option = mode;
@@ -125,7 +126,7 @@ void RenderAsiFiles(Config* config, const std::vector<Plugins::Entry>& entries, 
 
         ImGui::PushID(static_cast<int>(shown));
         bool on = row.checked;
-        if (ImGui::Checkbox("##on", &on))
+        if (Ui::Checkbox("##on", &on))
         {
             auto list = Plugins::ParseDisabledList(config->DisabledAsi.value_or(L""));
             Plugins::SetDisabled(list, entry.name, !on);
@@ -190,7 +191,7 @@ void RenderLoaders(Config* config, const std::vector<Plugins::Entry>& entries)
 
         ImGui::PushID(static_cast<int>(index));
         bool on = row.checked; // what the next start will do, not the session's volatile value
-        if (ImGui::Checkbox(row.label.c_str(), &on))
+        if (Ui::Checkbox(row.label.c_str(), &on))
         {
             *switches[index].option = on;
             Plugins::Registry::Global().SetDesired(Plugins::Kind::Loader, found->name, on ? 1 : 0);
@@ -210,7 +211,7 @@ void PluginsPage::Render(Config* config)
 
     // Master switch and folder
     bool master = config->LoadAsiPlugins.value_or_default();
-    if (ImGui::Checkbox("Load ASI plugins", &master))
+    if (Ui::Checkbox("Load ASI plugins", &master))
         config->LoadAsiPlugins = master;
     HelpMarker("Lets OptiScaler load *.asi files from the plugins folder. When off, the list below still shows what "
                "would load.\nSave Settings and restart to apply. ini: [Plugins] LoadAsiPlugins");
@@ -218,7 +219,7 @@ void PluginsPage::Render(Config* config)
     if (master != session.asiEnabled)
     {
         ImGui::SameLine();
-        ImGui::TextColored(kAmber, "restart to apply");
+        ImGui::TextColored(MenuStyle::Warn(kAmber), "restart to apply");
     }
 
     const std::string folder = Plugins::ToUtf8(session.folder);
@@ -235,8 +236,9 @@ void PluginsPage::Render(Config* config)
 
     if (Plugins::BothUnlocksWarning(entries, anyBuiltinOn, config->ExternalFrameGeneration.value_or_default()))
     {
-        ImGui::TextColored(kAmber, "The built-in MFG unlock and an external unlocker would both patch the same "
-                                   "provider. Turn one of them off.");
+        ImGui::TextColored(MenuStyle::Warn(kAmber),
+                           "The built-in MFG unlock and an external unlocker would both patch the same "
+                           "provider. Turn one of them off.");
     }
 
     // Files in the plugins folder
@@ -259,6 +261,6 @@ void PluginsPage::Render(Config* config)
     if (Plugins::AnyPending(entries, master, session.asiEnabled))
     {
         ImGui::Spacing();
-        ImGui::TextColored(kAmber, "Save Settings and restart to apply the changes above.");
+        ImGui::TextColored(MenuStyle::Warn(kAmber), "Save Settings and restart to apply the changes above.");
     }
 }

@@ -11,16 +11,20 @@
 #include <resource_tracking/GenericDepth_Dx11.h>
 #include <native/NativeDriverDx12.h>
 #include <native/NativeDriverDx11.h>
+#include <hooks/FG_Hooks.h>
 #include <output/SdrToHdr_Dx11Present.h>
 
 #include <imgui/imgui_impl_dx11.h>
 #include <imgui/imgui_impl_dx12.h>
 #include <imgui/imgui_impl_win32.h>
 
+#include <atomic>
+#include <chrono>
+
 // menu
 // DXGI allows up to 16 buffers; XeFG with many generated frames (6X) has more than 8
 static int const NUM_BACK_BUFFERS = 16;
-static int const SRV_HEAP_SIZE = 64;
+static int const SRV_HEAP_SIZE = 128; // the Compact view may use 96 (RmlRender::kMaxAllTextures)
 static bool _dx11Device = false;
 static bool _dx12Device = false;
 
@@ -50,6 +54,43 @@ static bool _d3d12Captured = false;
 
 // for showing
 static bool _showRenderImGuiDebugOnce = true;
+
+// A game with two windows presents on two threads, but the menu and its ImGui context are one. The menu stays on one
+// window while that window keeps presenting: a window inside it (video player, web view) never takes it, its parent
+// always does, and another window takes it only after a second without a present from the owner. A window that does
+// not own the menu returns before it touches ImGui or any render target. No lock: a second window racing in the same
+// tick is the old behaviour, a lock held across Present could invert with the frame generation present path.
+static std::atomic<HWND> _menuOwnerWindow { nullptr };
+static std::atomic<int64_t> _menuOwnerLastPresentMs { 0 };
+
+static int64_t NowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+static bool MenuOnOtherWindow(HWND hWnd)
+{
+    const HWND owner = _menuOwnerWindow.load();
+
+    if (hWnd == nullptr || owner == nullptr || owner == hWnd || !IsWindow(owner))
+        return false;
+
+    // While frame generation runs, the window it presents on always takes the menu, so a side window that presented
+    // first cannot lock it out (without frame generation every window counts as "not another", so no rule from it)
+    if (State::Instance().currentFGSwapchain != nullptr && !FGHooks::IsOtherWindowThanFG(hWnd) && !IsChild(owner, hWnd))
+        return false;
+
+    // Inside the owner: never takes the menu
+    if (IsChild(owner, hWnd))
+        return true;
+
+    // The owner is inside this window: the parent always takes it
+    if (IsChild(hWnd, owner))
+        return false;
+
+    return NowMs() - _menuOwnerLastPresentMs.load() < 1000;
+}
 
 static IID streamlineRiid {};
 static bool CheckForRealObject(std::string functionName, IUnknown* pObject, IUnknown** ppRealObject)
@@ -771,6 +812,26 @@ void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     }
 
     LOG_DEBUG("");
+
+    if (MenuOnOtherWindow(hWnd))
+    {
+        LOG_TRACE("Menu is on window {:X}, skipping the swapchain of {:X}", (size_t) _menuOwnerWindow.load(),
+                  (size_t) hWnd);
+
+        // Only the menu is skipped: the motion step and the HDR pass belong to this swapchain's picture
+        ID3D11Device* otherDevice = nullptr;
+        if (pDevice->QueryInterface(IID_PPV_ARGS(&otherDevice)) == S_OK)
+        {
+            NativeMotionDx11::OnPresent(pSwapChain, otherDevice);
+            otherDevice->Release();
+            SdrToHdr::RunPendingDx11Pass();
+        }
+
+        return;
+    }
+
+    _menuOwnerWindow.store(hWnd);
+    _menuOwnerLastPresentMs.store(NowMs());
 
     ID3D12CommandQueue* cq = nullptr;
     ID3D11Device* device = nullptr;

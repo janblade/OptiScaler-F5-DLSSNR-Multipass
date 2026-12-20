@@ -1,0 +1,45 @@
+# Looks once a day whether wilsjo2 published an OptiScaler NR release the engine set lists (NVFP4, INT8, FP8) are not made
+# for, and opens one issue with what changed. It changes no files: the update needs a GPU bench (tools/make_engine_lists.py).
+name: Engine set lists check
+
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    if: github.repository == 'janblade/OptiScaler-F5-DLSSNR-Multipass' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # New work lands in the highest release/X.Y.Z branch
+      - name: Pick the branch
+        id: pick
+        run: |
+          branch=$(git ls-remote --heads "https://github.com/$GH_REPO" 'refs/heads/release/*' |
+            sed -nE 's#.*refs/heads/(release/[0-9]+(\.[0-9]+)+)$#\1#p' | sort -V | tail -n 1)
+          echo "branch=${branch:-main}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.pick.outputs.branch }}
+          persist-credentials: false
+      - name: Check his latest release
+        run: |
+          code=0
+          python3 tools/make_engine_lists.py > report.txt || code=$?
+          cat report.txt
+          if [ "$code" = 0 ]; then exit 0; fi
+          if [ "$code" != 1 ]; then exit "$code"; fi
+          tag=$(sed -nE "1s/.*OptiScaler NR (v[0-9.]+),.*/\1/p" report.txt)
+          title="Engine set lists: wilsjo2 $tag is out"
+          # One issue per release, also when it was closed on purpose
+          if gh issue list --state all --limit 200 --json title --jq '.[].title' | grep -Fxq "$title"; then exit 0; fi
+          { echo 'The NVFP4, INT8 and FP8 lists are not made for his latest release:'; echo; echo '```'; cat report.txt; echo '```'; } > body.md
+          gh issue create --title "$title" --body-file body.md

@@ -406,6 +406,9 @@ class Config
     CustomOptional<std::string> DlssNrWeightsSetB { std::string() };
     // Live kernel set: a folder in OptiScaler\nr_kernels, empty or auto = Base (the model DLL's own).
     CustomOptional<std::string> DlssNrKernelSet { std::string() };
+    // Shows the register controls of the Kernels page's Parts card. Off hides only the editing: a saved "My ..." set
+    // still runs when chosen.
+    CustomOptional<bool> DlssNrKernelRegEditing { false };
     CustomOptional<float> DlssNrIntensity { 1.0f };
     // 0 default (standard), 1 natural, 2 cinematic -- the model's own processing profiles.
     CustomOptional<uint32_t> DlssNrStyle { 0 };
@@ -553,6 +556,9 @@ class Config
     CustomOptional<bool> DlssNrPostLutEnabled[kPostLutLayers] { true, true, true, true };
     // The whole stack on/off: off is every layer off, each layer's own setting kept.
     CustomOptional<bool> DlssNrPostLutStackEnabled { true };
+    // The whole stack's strength, adjustments included: a blend from the ungraded picture to the finished grade, in the
+    // pass (DlssNr::PostLutStackStrength). 0..1.
+    CustomOptional<float> DlssNrPostLutStackStrength { 1.0f };
     // Picture adjustments (PR #370, dlssnr/DlssNr_LutCustom.h): one more layer after the files, made from these
     // controls. 0 is neutral for each; all at 0 is no layer at all. Exposure in EV (-3..+3), the rest -1..+1.
     CustomOptional<float> DlssNrPostLutExposure { 0.0f };
@@ -585,6 +591,18 @@ class Config
     CustomOptional<uint32_t> DlssNrTransfer { 1 }; // 11: Superior Scaling
     // Private SR preference: No DLSS=0, CNN=1 (D/E), Transformer=11 (K).
     CustomOptional<uint32_t> DlssNrSuperiorScalingPreset { 1 };
+    // Superior Scaling mode: 1 = Residual DLAA (the existing one), 0 = Direct DLSS SR (the private DLSS super-resolves
+    // from the Model resolution to native; DirectX 12, below 100% only, otherwise mode 1 runs). Any other value reads
+    // as 1.
+    CustomOptional<uint32_t> DlssNrSuperiorMode { 1 };
+    // Direct DLSS SR: sub-pixel jitter of the model input, so the private DLSS gets new samples every frame.
+    CustomOptional<bool> DlssNrSuperiorJitter { true };
+    // Direct DLSS SR: the cheaper variant (fast CNN model, no disocclusion repair, single-read resolve).
+    CustomOptional<bool> DlssNrSuperiorDirectSrPerf { false };
+    // Direct DLSS SR: how much the sharpening of the super-resolved detail does, 0..1.
+    CustomOptional<float> DlssNrSuperiorDirectSrSharpness { 0.65f };
+    // Direct DLSS SR: optional lift of the game's own fine detail on top, 0..1 (0 = off).
+    CustomOptional<float> DlssNrSuperiorNativeDetail { 0.0f };
     // Superior Scaling's private DLSS also steadies NR at 100% Model resolution and above (above: on the answer after
     // it is averaged back to native). Off = the private DLSS runs only below 100%, as before 0.1.39.
     CustomOptional<bool> DlssNrSuperiorAtNative { true };
@@ -1165,7 +1183,14 @@ class Config
     CustomOptional<float, NoDefault> MenuScale;
     CustomOptional<float, NoDefault> MenuWidth; // Main window size in pixels at Menu Scale 1.0
     CustomOptional<float, NoDefault> MenuHeight;
+    CustomOptional<bool> CompactMenu { false };
+    CustomOptional<std::string, NoDefault> CompactTheme; // folder in OptiScaler\themes; none = built-in Tech
+    CustomOptional<bool> ThemeFullMenu { false };        // the full menu takes the Compact view theme's colours too
     CustomOptional<std::string, NoDefault> MenuPage; // Last page open in the main window, see menu/MenuPages.h
+    // Menu language: auto and en are English, zh is Simplified Chinese (menu/i18n.cpp)
+    CustomOptional<std::string> Language { "auto" };
+    // Write untranslated menu lines to OptiScaler.missing.txt (menu/i18n.cpp)
+    CustomOptional<bool> LogMissingText { false };
     // One toast per session pointing to the Optical F5Low page, see DlssNr::UpdateF5LowHint
     CustomOptional<bool> F5LowHint { true };
     CustomOptional<bool> OverlayMenu { true };
@@ -1607,6 +1632,9 @@ class Config
 
     bool LoadFromPath(const wchar_t* InPath);
     bool SaveIni();
+
+    // Folder of the ini that was loaded (OptiScaler.ini next to the DLL, or the one LoadFromPath found).
+    std::filesystem::path IniDirectory() const { return absoluteFileName.parent_path(); }
 
     // NR profiles (dlssnr/DlssNr_Profiles.h): the kept [DlssNr] settings to and from a profile file, and back to the
     // saved ones (what OptiScaler.ini held at the last load or Save Settings).

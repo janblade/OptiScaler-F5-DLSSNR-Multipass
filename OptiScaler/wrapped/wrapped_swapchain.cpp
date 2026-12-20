@@ -873,6 +873,7 @@ WrappedIDXGISwapChain4::WrappedIDXGISwapChain4(IDXGISwapChain* real, IUnknown* p
     {
         _libraryChainMarked = true;
         FGHooks::NoteLibraryChain(_real);
+        FGHooks::NoteLibraryPresentQueue(hWnd, pDevice);
     }
 
     _real->QueryInterface(IID_PPV_ARGS(&_real1));

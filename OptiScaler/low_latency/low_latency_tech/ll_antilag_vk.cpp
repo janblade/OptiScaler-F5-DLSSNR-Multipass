@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_antilag_vk.h"
+#include "SleepRecord.h"
 #include <hooks/Vulkan_Hooks.h>
 
 // fakenvapi starts it without a device, its markers bring one
@@ -14,8 +15,10 @@ void* AntiLagVk::get_tech_context() { return nullptr; }
 void AntiLagVk::update(VkAntiLagStageAMD stage, std::optional<uint64_t> frame_id)
 {
     const VkDevice target = device.load();
+    // Read once: a game device without the extension clears the global on another thread
+    const auto updateFn = VulkanHooks::o_vkAntiLagUpdateAMD;
 
-    if (target == VK_NULL_HANDLE || VulkanHooks::o_vkAntiLagUpdateAMD == nullptr)
+    if (target == VK_NULL_HANDLE || updateFn == nullptr)
         return;
 
     VkAntiLagPresentationInfoAMD presentationInfo = {};
@@ -34,7 +37,7 @@ void AntiLagVk::update(VkAntiLagStageAMD stage, std::optional<uint64_t> frame_id
     LOG_TRACE_LOWLATENCY("AntiLag {}: {}, status: {}", stage == VK_ANTI_LAG_STAGE_INPUT_AMD ? "Input" : "Present",
                          frame_id.value_or(0), is_enabled());
 
-    VulkanHooks::o_vkAntiLagUpdateAMD(target, &antiLagData);
+    updateFn(target, &antiLagData);
 }
 
 void AntiLagVk::get_sleep_status(SleepParams* sleep_params)
@@ -63,6 +66,12 @@ void AntiLagVk::sleep(std::optional<uint32_t> frame_id)
         if (!last_input_frame_id.has_value() || (uint32_t) *last_input_frame_id != *frame_id)
         {
             last_input_frame_id = *frame_id;
+
+            std::optional<native::lowlatency::SleepRan> ran;
+
+            if (is_enabled())
+                ran.emplace();
+
             update(VK_ANTI_LAG_STAGE_INPUT_AMD, *frame_id);
         }
 

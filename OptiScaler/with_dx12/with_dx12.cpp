@@ -92,6 +92,13 @@ void WithDx12::SetD3D12Objects(ID3D12Device* InDevice, ID3D12CommandQueue* InCom
     LOG_DEBUG("Using D3D12 objects, device: {:X}, queue: {:X}", (size_t) _d3d12Device, (size_t) _d3d12CommandQueue);
 }
 
+void WithDx12::NoteNestedQueue(ID3D12CommandQueue* nestedQueue)
+{
+    if (nestedQueue != nullptr && _d3d12CommandQueue != nullptr && nestedQueue != _d3d12CommandQueue)
+        LOG_INFO("FG library's swapchain create uses queue {:X}, keeping the bridge queue {:X}", (size_t) nestedQueue,
+                 (size_t) _d3d12CommandQueue);
+}
+
 void WithDx12::ForgetD3D12Device(ID3D12Device* device)
 {
     if (device == nullptr || _d3d12Device != device)

@@ -14,6 +14,7 @@ A fork of [OptiScaler](https://github.com/optiscaler/OptiScaler) that adds:
   `OptiScaler/motion`).
 - **F5Low frame generation output**: the `f5low.dll` plugin (separate repo, janblade/f5low-fg) plus XeFG, DLSS-G and
   FSR frame generation routes (`OptiScaler/framegen`).
+- **OptiScaler-F5 Setup**: the Windows setup program (`installer`, Rust and TypeScript; see `installer/README.md`).
 - Its own menu pages, low latency routing, HDR output and more (`OptiScaler/menu`, `low_latency`, `output`).
 
 It runs **inside someone else's game**, on D3D12, D3D11 and Vulkan. The game owns the device, the queues and the frame
@@ -49,6 +50,8 @@ loop. Most serious bugs here were GPU hangs or deadlocks, not wrong pictures.
   test with the D3D12 debug layer on and zero errors (example: `tests/nr_native_producer_gpu.cpp debug`).
 - Shader tests compare with the shader from a **named commit**: byte-identical output for every mode the change should
   not touch, and the intended change arriving at full size.
+- A test must not depend on the clock: two things made one after the other can land in different seconds (#483).
+- A change under `installer/` runs `cargo test` there; use a fixture folder, never a real game.
 - Nothing here proves a change works in a game. Say which game, API and GPU you ran, or that you did not.
 
 ## Formatting
@@ -77,6 +80,8 @@ Each of these cost a GPU hang, a crash or a wrong release. The skills in `.claud
 8. A new ini key gets a default that changes nothing for existing players, an ini comment, and (for Neural Rendering
    settings) a place in the NR profile lists (`tests/nr_profiles_smoke.cpp` checks this).
 9. If an option does not work on an API, the menu says so ("D3D12 only") instead of doing nothing.
+   Changed menu text also changes its key in `translations/zh-strings.json`; then run
+   `python tools/make_i18n_table.py`. Never edit `OptiScaler/menu/i18n_strings.inc` by hand.
 
 **APIs** (`.claude/skills/optiscaler-api-parity`)
 10. Decide every change for D3D12, D3D11 (plain and through the D3D11-on-D3D12 frame generation bridge), Vulkan native,
@@ -98,6 +103,6 @@ Each of these cost a GPU hang, a crash or a wrong release. The skills in `.claud
 
 - Claude Code users get this file through `CLAUDE.md`, the skills in `.claude/skills/` and a reviewer agent in
   `.claude/agents/optiscaler-reviewer.md`. Before opening a PR, ask it to review your branch against its target, e.g.
-  "use the optiscaler-reviewer agent on my branch against origin/release/0.1.41".
+  "use the optiscaler-reviewer agent on my branch against origin/release/X.Y.Z".
 - Other agents: point them at this file and the skill folders.
 - An agent must not push, force-push or open PRs without you, and must never touch an installed game folder.

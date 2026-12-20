@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_reflex_nvapi_vk.h"
+#include "SleepRecord.h"
 
 #include "ll_reflex.h"
 
@@ -211,6 +212,11 @@ void ReflexNvApiVk::sleep(std::optional<uint32_t> frame_id)
         return;
 
     std::scoped_lock lock(entry->mutex);
+
+    std::optional<native::lowlatency::SleepRan> ran;
+
+    if (is_enabled())
+        ran.emplace();
 
     auto& sync = entry->sync;
     bool firstTimeout = false;

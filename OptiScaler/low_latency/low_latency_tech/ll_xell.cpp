@@ -1,5 +1,6 @@
 ﻿#include "pch.h"
 #include "ll_xell.h"
+#include "SleepRecord.h"
 
 #include <Util.h>
 #include <magic_enum.hpp>
@@ -8,7 +9,7 @@
 #include <nvapi/fakenvapi/log.h>
 #include <wrl/client.h>
 
-void XeLL::xell_sleep(uint32_t frame_id)
+bool XeLL::xell_sleep(uint32_t frame_id)
 {
     sent_sleep_frame_ids[frame_id % 64] = true;
 
@@ -26,9 +27,12 @@ void XeLL::xell_sleep(uint32_t frame_id)
 
     if (sleeps)
     {
+        native::lowlatency::SleepRan ran; // a sleep that ran (the notice reads it)
         LOG_TRACE_LOWLATENCY("Sleeping with frame_id: {}", frame_id);
         o_xellSleep(xell_context, frame_id);
     }
+
+    return sleeps;
 }
 
 void XeLL::add_marker(uint32_t frame_id, xell_latency_marker_type_t marker)
@@ -200,15 +204,14 @@ void XeLL::set_marker(IUnknown* pDevice, const MarkerParams& marker_params)
     switch (marker_params.marker_type)
     {
     case MarkerType::SIMULATION_START:
-        simulation_start_last_id = marker_params.frame_id;
-
         // Call sleep just before simulation start if sleep isn't getting called
-        if (sleep_last_id + 10 < simulation_start_last_id)
+        if (fallback_sleep.OnSimulationStart(marker_params.frame_id, GetCurrentThreadId()))
             xell_sleep(frame_id);
 
         add_marker(frame_id, XELL_SIMULATION_START);
         break;
     case MarkerType::SIMULATION_END:
+        fallback_sleep.OnSimulationEnd(marker_params.frame_id);
         add_marker(frame_id, XELL_SIMULATION_END);
         break;
     case MarkerType::RENDERSUBMIT_START:
@@ -218,6 +221,7 @@ void XeLL::set_marker(IUnknown* pDevice, const MarkerParams& marker_params)
         add_marker(frame_id, XELL_RENDERSUBMIT_END);
         break;
     case MarkerType::PRESENT_START:
+        fallback_sleep.OnPresentStart(marker_params.frame_id, GetCurrentThreadId());
         add_marker(frame_id, XELL_PRESENT_START);
         break;
     case MarkerType::PRESENT_END:
@@ -225,6 +229,16 @@ void XeLL::set_marker(IUnknown* pDevice, const MarkerParams& marker_params)
         break;
     // The game's own input sample marker (Reflex sends one when the game does), forwarded as XeLL's
     case MarkerType::INPUT_SAMPLE:
+        // A game that marks its input before the simulation start and never sleeps: the sleep goes before the input
+        if (fallback_sleep.OnInputSample(marker_params.frame_id, GetCurrentThreadId()))
+        {
+            if (xell_sleep(frame_id) && !input_sleep_logged)
+            {
+                input_sleep_logged = true;
+                LOG_INFO("No Sleep comes with the game's markers: XeLL sleeps at its input sample marker");
+            }
+        }
+
         add_marker(frame_id, XELL_INPUT_SAMPLE);
         break;
     default:
@@ -254,18 +268,12 @@ void XeLL::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& marker_
 
 void XeLL::sleep(std::optional<uint32_t> frame_id)
 {
-    if (frame_id.has_value())
-    {
-        sleep_last_id = frame_id.value();
-    }
-    else
-    {
-        // This can either be better than sleeping in XELL_SIMULATION_START
-        // or be a total mess if +1 is not correct
-        sleep_last_id = simulation_start_last_id + 1;
-    }
+    // Without an id this can either be better than sleeping in XELL_SIMULATION_START
+    // or be a total mess if +1 is not correct
+    const uint64_t id = frame_id.has_value() ? frame_id.value() : fallback_sleep.SimulationId() + 1;
 
-    xell_sleep((uint32_t) sleep_last_id);
+    if (fallback_sleep.OnSleep(id))
+        xell_sleep((uint32_t) id);
 }
 
 xell_result_t XeLL::xellGetFramesReports(xell_frame_report_t* outdata) const

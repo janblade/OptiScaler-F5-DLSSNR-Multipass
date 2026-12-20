@@ -39,6 +39,8 @@
 #include "DlssNr_CrossQueueGate.h"
 #include "DlssNr_SurfaceFormats.h"
 #include "DlssNr_MotionCrop.h"
+#include "DlssNr_EngineMotion.h"
+#include <shaders/resource_copy/RC_Dx12.h>
 #include "DlssNr_ActiveColor.h"
 #include "DlssNr_Views.h"
 #include "DlssNr_Contexts.h"
@@ -384,10 +386,14 @@ struct NrState
     ID3D12Resource* colorSmall = nullptr;
     // The motion the engine set reads when the game's is a sub-rectangle of its texture: the rectangle copied out,
     // in its own texture at rest in NON_PIXEL_SHADER_RESOURCE (the engine takes a whole texture, from 0,0)
-    ID3D12Resource* engineMotion = nullptr;
-    unsigned int engineMotionW = 0;
-    unsigned int engineMotionH = 0;
-    DXGI_FORMAT engineMotionFormat = DXGI_FORMAT_UNKNOWN;
+    // The last few motion textures made for the engine (DlssNr_EngineMotion.h Choose): a game on dynamic resolution
+    // cycles through a few sizes
+    ID3D12Resource* engineMotion[DlssNr::EngineMotion::kSlots] = {};
+    DlssNr::EngineMotion::Slot engineMotionSlot[DlssNr::EngineMotion::kSlots];
+    unsigned long long engineMotionTick = 0;
+    // The shader copy that turns a motion format the engine cannot read into RG32F (DlssNr_EngineMotion.h); made on the
+    // first such frame, parked like the resize shaders
+    RC_Dx12* motionCopier = nullptr;
 
     // The model's skin mask (DlssNr_SkinMask.h, DlssNr_SkinMask.inl): the latest mask and the one before it (its
     // history), both R32_FLOAT at the resolve's size and at rest as shader resources; the token guide the upsample
@@ -858,12 +864,80 @@ const char* SelectedModelFile()
     return "nvngx_dlssnr.dll";
 }
 
+// Which network's gains Superior Scaling uses per pass: the DLL's own rule (310.8 has the main network only), and the
+// passes an engine set runs as its Model B always take the small network's table, whatever the DLL's version (the
+// engine's Model B is the small network). One bit per pass.
+DlssNr::SuperiorScaling::GainRuntime SuperiorGainRuntime(const Config& cfg)
+{
+    unsigned engineB = 0;
+    if (DlssNr::Engine::EngineSetLatched())
+        for (unsigned pass = 0; pass < DlssNr::MaxPassCount && pass < 32u; ++pass)
+            if (const unsigned preset = PassPreset(cfg, pass); preset != 1u && DlssNr::Engine::PassOnEngine(preset))
+                engineB |= 1u << pass;
+    return { g_nr.superiorMainOnlyGains, engineB };
+}
+
 std::optional<std::filesystem::path> FindSelectedModel()
 {
     auto path = Util::FindFilePath(g_dllDir, SelectedModelFile());
     if (!path.has_value())
         path = Util::FindFilePath(Util::ExePath().remove_filename(), SelectedModelFile());
     return path;
+}
+
+// Tells the engine router whether the model DLL has the small network (310.9.16 and newer: EngineRules::SmallModelIn
+// of its file version). The router needs it to know if Default and the legacy Preset 3, which the DLL runs as the small
+// network, may run on an engine set's Model B. Only asked while the latched engine set has a Model B, and only for the
+// file the create uses (the forwarder's folder, then the game's): never another copy found by a search. Once a version
+// is read the answer stays (it does not change in a session). The check here looks at those two folders directly, and
+// after the first miss it stops: the create reads the version of the file it really uses (nrVersion) and gives it
+// to NoteModelDllVersionOf. A read that fails does not settle anything.
+bool g_modelDllKnown = false;
+
+void NoteModelDllVersionOf(const version_t& version)
+{
+    g_modelDllKnown = true;
+    DlssNr::Engine::SetModelDll(DlssNr::EngineRules::SmallModelIn(version.major, version.minor, version.patch));
+    LOG_INFO("DLSS-NR: the model DLL is version {}.{}.{}; {}", version.major, version.minor, version.patch,
+             DlssNr::Engine::Route().DllHasSmall() ? "it has the small network (Preset B and Default)"
+                                                   : "it is not known to have the small network");
+}
+
+void NoteModelDllVersion()
+{
+    static bool gaveUp = false;
+    static std::chrono::steady_clock::time_point nextLook {};
+
+    if (g_modelDllKnown || gaveUp || !DlssNr::Engine::LatchedHasModelB())
+        return;
+
+    const auto now = std::chrono::steady_clock::now();
+
+    if (now < nextLook)
+        return;
+
+    nextLook = now + std::chrono::seconds(2);
+    // The forwarder's folder is not known before EnsureForwarder: the DLL's own folder is the same place
+    const std::filesystem::path first = g_dllDir.empty() ? Util::DllPath().remove_filename() : g_dllDir;
+    const std::filesystem::path folders[] = { first, Util::ExePath().remove_filename() };
+    std::error_code ec;
+
+    for (const auto& folder : folders)
+    {
+        const auto file = folder / SelectedModelFile();
+
+        if (!std::filesystem::is_regular_file(file, ec))
+            continue;
+
+        version_t version {};
+
+        if (Util::GetFileVersion(file.wstring(), &version))
+            NoteModelDllVersionOf(version);
+
+        return; // found: a failed read is tried again at the next look
+    }
+
+    gaveUp = true;
 }
 
 // The router's three calls, in the forwarder's own shapes (g_nr.create / evaluate / release point at these)
@@ -881,6 +955,7 @@ void* __cdecl EngineRouteCreate(const wchar_t* snippet, const wchar_t* data, ID3
 {
     auto& route = DlssNr::Engine::Route();
     const bool couldRun = route.WouldRun();
+    const bool modelBFailedBefore = route.ModelBFailed();
     void* feature = route.Create(snippet, data, device, cmd, caps, w, h, preset, intensity, style, structure, tone,
                                  skin, autoMask, uiCorrection);
     if (couldRun && !route.WouldRun())
@@ -890,6 +965,18 @@ void* __cdecl EngineRouteCreate(const wchar_t* snippet, const wchar_t* data, ID3
         // The engine could not make its feature and the forwarder made a Base one in the same call: that one is already
         // the Base build, so the key it is recorded under is Base's (no second build), and whatever the engine left on
         // the device goes behind the fence
+        g_nr.keyAtSelect = BuiltWeightsKey(*Config::Instance());
+        ParkEngineDevices();
+    }
+    else if (!modelBFailedBefore && route.ModelBFailed())
+    {
+        // Only Model B could not start: the engine still runs Preset A, and the forwarder made this pass's feature on
+        // the DLL in the same call. The key (BuiltWeightsKey) is made from the router's state, so it says "Model B
+        // failed" from here on. For pass 1 nothing is built again; the primary create is the one that records it
+        // (builtWeightsSet), so a Model B create that fails on pass 2 or later parks and rebuilds the Model A pass once
+        // when the key is next compared. Try again changes the key back, and Preset B is tried once more.
+        LOG_WARN("DLSS-NR: the {} engine could not make its Model B feature ({}); Preset B runs the DLL's own kernels",
+                 DlssNr::Engine::LatchedLabel(), route.ModelBReason());
         g_nr.keyAtSelect = BuiltWeightsKey(*Config::Instance());
         ParkEngineDevices();
     }
@@ -1187,6 +1274,7 @@ struct NrRetired
     // it on the spot reset the GPU when the NR downscaler was changed in the menu (2026-11-22, NBA 2K27).
     OS_Dx12* scaler = nullptr;
     SGSR1_Dx12* sgsr1 = nullptr;
+    RC_Dx12* copier = nullptr; // the engine's motion conversion (EngineMotionFor), parked for the same reason
 };
 
 // When they are freed: DlssNr_Retire.h.
@@ -1381,6 +1469,8 @@ template <typename Shader> void ParkNrShader(Shader*& shader)
     NrRetired r;
     if constexpr (std::is_same_v<Shader, OS_Dx12>)
         r.scaler = shader;
+    else if constexpr (std::is_same_v<Shader, RC_Dx12>)
+        r.copier = shader;
     else
         r.sgsr1 = shader;
     shader = nullptr;
@@ -1456,6 +1546,7 @@ void FreeNrRetiredNow(const NrRetired& r)
 
     delete r.scaler;
     delete r.sgsr1;
+    delete r.copier;
 }
 
 void FreeNrRetired(const NrRetired& r, bool gpuConfirmed)
@@ -2383,38 +2474,92 @@ ID3D12Resource* CreateGuideClone(ID3D12Device* device, ID3D12Resource* source, b
 // copy of it when it is not. NGX requires its inputs in NON_PIXEL_SHADER_RESOURCE at evaluate time,
 // which is a documented contract rather than a guess about any one game's frame graph, so that is
 // the state transitioned away from and back to here.
-// The engine reads the motion from 0,0 of a texture of the motion's own size. When the game's motion is a sub-rectangle
-// of a bigger texture (or starts away from 0,0), the rectangle is copied out into a texture of its own. Returns null
-// when the game's motion can be used as it is, or the copy could not be made (the engine then says so itself).
-ID3D12Resource* CropEngineMotion(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, ID3D12Resource* motion,
-                                 unsigned int baseX, unsigned int baseY, unsigned int& width, unsigned int& height)
+// The engine reads the motion from 0,0 of a texture of the motion's own size, in RG16F, RG32F or RGBA16F
+// (DlssNr_EngineMotion.h). When the game's motion is a rectangle of a bigger texture (or starts away from 0,0), is the
+// packed motion of Compress screen edges (when it is allocated for a bigger picture than the one used), or is in
+// another format, it is copied into a texture of its own: the same format by a plain copy, any other float / normalised
+// format by a shader copy into RG32F that keeps the values. Returns null when the motion can be used as it is, or the
+// copy could not be made (the engine then says so itself, with the sizes).
+// fits: false when the engine will be handed motion it cannot read (nothing usable could be made).
+ID3D12Resource* EngineMotionFor(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, ID3D12Resource* motion,
+                                unsigned int baseX, unsigned int baseY, unsigned int width, unsigned int height,
+                                bool& fits)
 {
+    fits = true;
+    // A step that fails is said once, with the step, and the engine then says what it could not read (the plugin's own
+    // refusal carries the sizes)
+    auto SaidOnce = [&fits](int reason, const char* what) -> ID3D12Resource*
+    {
+        fits = false;
+        static unsigned said = 0;
+        if (!(said & (1u << reason)))
+        {
+            said |= 1u << reason;
+            LOG_WARN("DLSS-NR engine: the motion could not be made readable for the engine: {}", what);
+        }
+        return nullptr;
+    };
     if (motion == nullptr)
         return nullptr;
     const auto desc = motion->GetDesc();
-    if (baseX == 0 && baseY == 0 && width == desc.Width && height == desc.Height)
+    const auto decision =
+        DlssNr::EngineMotion::Decide((unsigned int) desc.Width, desc.Height, desc.Format, baseX, baseY, width, height,
+                                     desc.DepthOrArraySize, desc.SampleDesc.Count);
+    if (decision.plan == DlssNr::EngineMotion::Plan::AsIs)
         return nullptr;
-    if (width == 0 || height == 0 || baseX + width > desc.Width || baseY + height > desc.Height)
-        return nullptr;
-
-    if (g_nr.engineMotion != nullptr &&
-        (g_nr.engineMotionW != width || g_nr.engineMotionH != height || g_nr.engineMotionFormat != desc.Format))
-        ParkNrResource(g_nr.engineMotion);
-    if (g_nr.engineMotion == nullptr)
+    if (decision.plan == DlssNr::EngineMotion::Plan::Refuse)
     {
-        g_nr.engineMotion = CreateScratch(device, desc.Format, width, height);
-        if (g_nr.engineMotion == nullptr)
-            return nullptr;
-        g_nr.engineMotionW = width;
-        g_nr.engineMotionH = height;
-        g_nr.engineMotionFormat = desc.Format;
-        // Born in UAV state; it lives in the state the engine reads it in
-        Barrier(cmdList, g_nr.engineMotion, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        fits = false; // the engine says why (size, rectangle and format) when it is handed this
+        return nullptr;
     }
 
-    DlssNr::CopyMotionRegion(cmdList, motion, g_nr.engineMotion, baseX, baseY, width, height);
-    return g_nr.engineMotion;
+    const bool convert = decision.plan == DlssNr::EngineMotion::Plan::Convert;
+    if (convert)
+    {
+        // The copy writes an RG32F texture through a UAV
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support { decision.format };
+        if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) ||
+            !(support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))
+            return SaidOnce(0, "this device cannot write the RG32F texture it converts to");
+        // The copies of a frame and the frames in flight behind it share the slots, no fence between: as many as the
+        // other NR shaders (DLSSNR_NUM_OF_HEAPS in DlssNr_Dx12.h)
+        if (g_nr.motionCopier == nullptr)
+            g_nr.motionCopier = new RC_Dx12("DLSS-NR engine motion", device, false, DLSSNR_NUM_OF_HEAPS);
+        if (!g_nr.motionCopier->IsInit())
+            return SaidOnce(1, "the copy shader could not be made");
+    }
+
+    const auto choice = DlssNr::EngineMotion::Choose(g_nr.engineMotionSlot, width, height, decision.format);
+    auto& slot = g_nr.engineMotionSlot[choice.index];
+    ID3D12Resource*& target = g_nr.engineMotion[choice.index];
+    if (!choice.hit)
+    {
+        if (choice.evict)
+            ParkNrResource(target);
+        slot = {};
+        target = CreateScratch(device, decision.format, width, height);
+        if (target == nullptr)
+            return SaidOnce(2, "the texture for it could not be created");
+        slot.used = true;
+        slot.width = width;
+        slot.height = height;
+        slot.format = decision.format;
+        // Born in UAV state; it lives in the state the engine reads it in
+        Barrier(cmdList, target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
+    slot.lastUse = ++g_nr.engineMotionTick;
+
+    if (!convert)
+    {
+        DlssNr::CopyMotionRegion(cmdList, motion, target, baseX, baseY, width, height);
+        return target;
+    }
+
+    // The game's motion is at rest in NON_PIXEL_SHADER_RESOURCE, which the shader reads it in
+    Barrier(cmdList, target, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    const bool done = g_nr.motionCopier->Dispatch(cmdList, motion, target, baseX, baseY, 0, 0, width, height);
+    Barrier(cmdList, target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    return done ? target : SaidOnce(3, "the copy could not be recorded");
 }
 
 ID3D12Resource* ReadableGuide(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList,
@@ -2585,8 +2730,11 @@ void SetExtras(const Config& cfg, ID3D12Resource* ui, ID3D12Resource* backbuffer
 void SelectWeights(const Config& cfg, bool primary = false)
 {
     // With an engine set latched the Preset A weights name is the engine's (Original, 2xPass, 3xPass): the plugin gets
-    // its number, the DLL gets none (a pass the engine does not run uses Base kernels and the stock Preset A weights)
+    // its number, the DLL gets none (a pass the engine does not run uses Base kernels and the stock Preset A weights).
+    // The Preset B weights set is still handed to the DLL for the passes it runs; a Preset B pass on the engine uses
+    // the set's own Model B weights and never reads it.
     const bool engineSet = DlssNr::Engine::EngineSetLatched();
+    NoteModelDllVersion();
     DlssNr::Weights::Select(g_nr.weightsSelect, engineSet ? std::string() : cfg.DlssNrWeightsSetA.value_or_default(),
                             cfg.DlssNrWeightsSetB.value_or_default(), "");
     // The number the files were checked for, not a second read of the setting (it can move between the check and here)
@@ -2977,10 +3125,13 @@ void SwapView(ViewState& v)
     NR_VIEW_SWAP(builtWeightsSet);
     NR_VIEW_SWAP(regsEpochAtCreate);
     NR_VIEW_SWAP(regsWaitingAtCreate);
-    NR_VIEW_SWAP(engineMotion);
-    NR_VIEW_SWAP(engineMotionW);
-    NR_VIEW_SWAP(engineMotionH);
-    NR_VIEW_SWAP(engineMotionFormat);
+    for (int i = 0; i < DlssNr::EngineMotion::kSlots; ++i)
+    {
+        NR_VIEW_SWAP(engineMotion[i]);
+        NR_VIEW_SWAP(engineMotionSlot[i]);
+    }
+    NR_VIEW_SWAP(engineMotionTick);
+    NR_VIEW_SWAP(motionCopier);
 #undef NR_VIEW_SWAP
 
     namespace ec = EdgeCompression;
@@ -3044,12 +3195,18 @@ void ParkLoadedView()
            &g_nr.hdrCopySpare,     &g_nr.activeColorSpare, &g_nr.lutScratchSpare,  &g_nr.skinMask[0],
            &g_nr.skinMask[1],      &g_nr.skinTokens,       &g_nr.skinScores[0],    &g_nr.skinScores[1],
            &g_nr.regionTexture[0], &g_nr.regionTexture[1], &g_nr.regionTexture[2], &g_nr.regionTexture[3],
-           &g_nr.regionDummy,      &g_nr.engineMotion })
+           &g_nr.regionDummy })
         ParkNrResource(*r);
+    for (int i = 0; i < DlssNr::EngineMotion::kSlots; ++i)
+    {
+        ParkNrResource(g_nr.engineMotion[i]);
+        g_nr.engineMotionSlot[i] = {};
+    }
 
     // The resize shaders wait for the GPU like the textures they write (ParkNrShader).
     ParkNrShader(g_nr.superUp);
     ParkNrShader(g_nr.superDown);
+    ParkNrShader(g_nr.motionCopier);
     ParkNrShader(g_nr.sgsr1UpAnswer);
 
     EdgeCompression::Release();
@@ -3141,11 +3298,13 @@ void LatchKernelSet(const Config& cfg)
     // Every look, not only where the forwarder is loaded: a game that starts with Neural Rendering off still gives the
     // engine the driver's own entry point before its files are checked
     DlssNr::Engine::SetDriverQuery((void*) NvApiHooks::o_NvAPI_QueryInterface);
+    // Before the surfaces are made: which passes the engine runs depends on whether the model DLL has the small network
+    NoteModelDllVersion();
     // A flip of the Neural Rendering switch looks again at an engine set that was refused or damaged (a folder may have
     // been put there since)
     DlssNr::Engine::OnLatch(DlssNr::KernelSet::Latched(cfg.DlssNrKernelSet.value_or_default()),
                             DlssNr::KernelSet::Root(), cfg.DlssNrWeightsSetA.value_or_default(),
-                            latch.switched && DlssNr::Engine::NeedsRetry());
+                            (latch.switched && DlssNr::Engine::NeedsRetry()) || DlssNr::Engine::TakeRetryRequest());
 }
 
 // Several views found. The single view's model is kept: the game may switch back (an outside camera).
@@ -3403,6 +3562,8 @@ DlssNr_Dx12::~DlssNr_Dx12()
         _superiorRawLow->Release();
     if (_superiorWarpCache)
         _superiorWarpCache->Release();
+    if (_superiorDirectResolve)
+        _superiorDirectResolve->Release();
     for (auto* pipeline : _superiorNormalResolve)
         if (pipeline)
             pipeline->Release();
@@ -3785,8 +3946,9 @@ bool DlssNr_Dx12::DispatchPostLut(ID3D12GraphicsCommandList* InCmdList, ID3D12Re
                               _postLutTextureKey))
         return false;
 
-    return DispatchLutWith(InCmdList, InSource, OutTarget, Width, Height, _postLut.strength, InputEncoding,
-                           ColourIsLinearHdr, White, ExposureTex, _postLut.baked, _postLutTexture);
+    const float strength = _postLut.strength * DlssNr::PostLutStackStrength(*Config::Instance());
+    return DispatchLutWith(InCmdList, InSource, OutTarget, Width, Height, strength, InputEncoding, ColourIsLinearHdr,
+                           White, ExposureTex, _postLut.baked, _postLutTexture);
 }
 
 void DlssNr_Dx12::ReleasePostLut()
@@ -4320,6 +4482,14 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         superiorState.wasSelected = superiorSelected;
         superiorState.unavailable.clear();
         superiorState.srUnavailable = false;
+        superiorState.directCreateFailed = false;
+    }
+    // A failed Direct DLSS SR creation holds the session on Residual DLAA until the user picks a mode again
+    if (const auto selectedMode = (uint32_t) cfg.DlssNrSuperiorMode.value_or_default();
+        superiorState.lastDirectMode != selectedMode)
+    {
+        superiorState.lastDirectMode = selectedMode;
+        superiorState.directCreateFailed = false;
     }
     const bool superior = superiorSelected && superiorState.unavailable.empty() && !g_multiRun && !g_contextRun;
     // A secondary game feature's own model never runs it: that is no change of the main picture's choice
@@ -4423,16 +4593,18 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         lastGameFormat = desc.Format;
         g_nr.lastBeforeUpscale = frame.BeforeUpscale;
     }
-    // The surfaces are shared by every pass: they are made for the engine when any pass runs on it, not only pass 1
+    // The surfaces are shared by every pass: they are made for the engine when any pass runs on it (Model A on Preset
+    // A, Model B on Preset B and, on a DLL with the small network, Default), not only pass 1
     const unsigned int passesNow =
         cfg.DlssNrUseProxy.value_or_default()
             ? 1u
             : std::clamp(cfg.DlssNrPasses.value_or_default(), 1u,
                          cfg.DlssNrUnlockPasses.value_or_default() ? DlssNr::MaxPassCount
                                                                    : DlssNr::DefaultMaxPassCount);
-    const bool engineWide =
-        DlssNr::EngineRules::AnyPassUsesEngine(DlssNr::Engine::EngineSetLatched(), DlssNr::Engine::Route().WouldRun(),
-                                               passesNow, [&](unsigned pass) { return PassPreset(cfg, pass); });
+    const bool engineWide = DlssNr::EngineRules::AnyPassUsesEngine(
+        DlssNr::Engine::EngineSetLatched(), DlssNr::Engine::Route().WouldRun(), passesNow,
+        [&](unsigned pass) { return PassPreset(cfg, pass); }, DlssNr::Engine::Route().ModelBReady(),
+        DlssNr::Engine::Route().DllHasSmall());
     const auto colourFormat =
         (DXGI_FORMAT) DlssNr::CanonicalColourFormat((int) desc.Format, g_nr.floatFlipSeen, engineWide);
     const auto active =
@@ -4743,10 +4915,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         regionFacts.tooManyLooks = g_nr.regionPlan.tooMany;
         regionFacts.gameMask = false;
         regionFacts.passFailed = g_nr.regionFailed;
-        // An engine set ignores the control texture, and the skin scores come from pass 1 in the DLL
-        regionFacts.engineRunsPass = DlssNrRegionLook::EngineBlocks(
-            regionPassSetting, requestedPasses,
-            [&](unsigned pass) { return DlssNr::Engine::Route().WouldRun() && PassPreset(cfg, pass) == 1; });
+        // An engine set ignores the control texture, and the skin scores come from pass 1 in the DLL: true for any
+        // pass the engine runs, Model A or Model B
+        regionFacts.engineRunsPass =
+            DlssNrRegionLook::EngineBlocks(regionPassSetting, requestedPasses, [&](unsigned pass)
+                                           { return DlssNr::Engine::PassOnEngine(PassPreset(cfg, pass)); });
         regionWhy = DlssNrRegionLook::Decide(regionFacts);
         g_nr.regionActive = regionWhy == DlssNrRegionLook::Why::None;
     }
@@ -5079,7 +5252,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
 
         version_t nrVersion {};
         if (Util::GetFileVersion(snippet->wstring(), &nrVersion))
+        {
             g_nr.superiorMainOnlyGains = DlssNr::SuperiorScaling::MainOnlyRuntime(nrVersion.major, nrVersion.minor);
+            // The file the feature is created from decides: it settles the engine router's answer too
+            if (DlssNr::Engine::LatchedHasModelB())
+                NoteModelDllVersionOf(nrVersion);
+        }
         else
         {
             g_nr.superiorMainOnlyGains = false;
@@ -5093,15 +5271,21 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         SelectWeights(cfg, true);
         // INT8 and FP8 keep each weights name on the GPU until the set's objects of the device are released (hundreds
         // of MB): after a change of weights the new feature waits for the old ones to go, a few frames without the
-        // pass, instead of holding both. Bounded (Router::HoldCreate), and nothing here is a failure.
+        // pass, instead of holding both. Bounded (Router::HoldCreate), and nothing here is a failure. Model A and Model
+        // B weigh their own weights apart, so the presets of every requested pass are asked (a pass 1 on Preset B does
+        // not stand in for a pass 2 on Preset A).
         {
             static bool holdLogged = false;
-            if (DlssNr::Engine::Route().HoldCreate(device, (int) PassPreset(cfg, 0)))
+            std::vector<int> presets;
+            for (unsigned int pass = 0; pass < requestedPasses; ++pass)
+                presets.push_back((int) PassPreset(cfg, pass));
+            if (DlssNr::Engine::Route().HoldCreateAny(device, presets))
             {
                 if (!holdLogged)
                     LOG_INFO("DLSS-NR: waiting for the earlier {} weights to leave the GPU before the new ones load",
                              DlssNr::Engine::LatchedLabel());
                 holdLogged = true;
+                g_nr.reset = true;
                 device->Release();
                 return;
             }
@@ -5258,6 +5442,15 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             {
                 SetExtras(cfg, nullptr, nullptr, 0, 0, 0, 0);
                 SelectWeights(cfg);
+                // The same bounded wait as the first create (at most the one 3 s per change of weights, and none when
+                // the weights are already on the GPU): this pass's model must not load its new weights beside the old
+                // ones. A pass the engine does not run is never held.
+                if (DlssNr::Engine::Route().HoldCreateExtraPass(g_nr.feature, device, (int) PassPreset(cfg, pass)))
+                {
+                    g_nr.reset = true; // the frames without this pass leave the model's history behind
+                    device->Release();
+                    return;
+                }
                 const auto tuning = TunedPass(cfg, pass);
                 native::DriverInitScope driverInit;
                 g_nr.passFeature[pass] = g_nr.create(
@@ -5296,6 +5489,26 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
     }
 
+    // Direct DLSS SR (SuperiorMode 0): whether this frame can run it, and why not when it cannot. Mode 1 never reads
+    // it.
+    DlssNr::SuperiorScaling::DirectSrInput directIn;
+    DlssNr::SuperiorScaling::JitterPair directJitter;
+    DlssNr::SuperiorScaling::JitterWhy directJitterWhy = DlssNr::SuperiorScaling::JitterWhy::UserOff;
+    const bool directPerf = cfg.DlssNrSuperiorDirectSrPerf.value_or_default();
+    if (superior)
+    {
+        directIn.mode = cfg.DlssNrSuperiorMode.value_or_default();
+        directIn.savedPreset = cfg.DlssNrSuperiorScalingPreset.value_or_default();
+        directIn.srUnavailable = superiorState.srUnavailable;
+        directIn.createFailed = superiorState.directCreateFailed;
+        directIn.haveDepth = depth && guides.depth.valid();
+        directIn.compressed = superiorPacked;
+        directIn.supersampled = superiorSupersample;
+        directIn.workW = workWidth;
+        directIn.workH = workHeight;
+        directIn.width = width;
+        directIn.height = height;
+    }
     if (superior)
     {
         ResTrack_Dx12::HookLateNrQueue(device);
@@ -5304,9 +5517,10 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                                                                        modelWidth, modelHeight);
         const unsigned superiorW = superiorPacked ? modelWidth : superiorSupersample ? width : workWidth;
         const unsigned superiorH = superiorPacked ? modelHeight : superiorSupersample ? height : workHeight;
-        if (SuperiorRun::Begin(*this, cmdList, device, colourFormat, width, height, superiorW, superiorH, workScale,
-                               frame, temporal, depth && guides.depth.valid(),
-                               superiorPacked ? &EdgeCompression::Layout() : nullptr) != SuperiorRun::Began::Run)
+        if (SuperiorRun::Begin(
+                *this, cmdList, device, colourFormat, width, height, superiorW, superiorH, workScale, frame, temporal,
+                depth && guides.depth.valid(), superiorPacked ? &EdgeCompression::Layout() : nullptr,
+                DlssNr::SuperiorScaling::DirectSrWanted(directIn), directPerf) != SuperiorRun::Began::Run)
         {
             device->Release();
             return;
@@ -6276,13 +6490,51 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             down.ReversibleMode = cfg.DlssNrReversibleMode.value_or_default();
             if (superior)
             {
+                // Direct DLSS SR moves the area footprint by this frame's sub-pixel jitter, so the private DLSS can
+                // fill in the pixels between. Only while that generation is ready to run; the same value reaches its
+                // evaluate.
+                const auto* directGeneration = superiorState.current.get();
+                // Passes that will run this call (the count effectivePasses settles later): more than one reads the
+                // jittered picture against an unjittered guide, so it runs without jitter.
+                unsigned int jitterPasses = 1;
+                if (g_nr.passScratch != nullptr && g_nr.passClampScratch != nullptr)
+                    for (unsigned int pass = 1; pass < requestedPasses; ++pass)
+                    {
+                        if (g_nr.passFeature[pass] == nullptr || g_nr.passPendingSubmission[pass])
+                            break;
+                        ++jitterPasses;
+                    }
+                directJitterWhy = DlssNr::SuperiorScaling::DirectSrJitterWhy(
+                    cfg.DlssNrSuperiorJitter.value_or_default(), frame.BeforeUpscale, g_nr.heldActive, workWidth,
+                    workHeight, width, height, jitterPasses);
+                if (directGeneration && directGeneration->directSr && directGeneration->PrivateReady() &&
+                    directIn.haveDepth)
+                    directJitter = DlssNr::SuperiorScaling::DirectSrJitter(
+                        cfg.DlssNrSuperiorJitter.value_or_default(), frame.BeforeUpscale, g_nr.heldActive, workWidth,
+                        workHeight, width, height, g_frames, jitterPasses);
                 DlssNr::Superior::DlssNrConstants area {};
                 area.Mode = 2u;
                 area.Width = workWidth;
                 area.Height = workHeight;
                 area.DirectResolveFlags = DlssNr::SuperiorScaling::ShaderFlag;
+                if (directJitter.x != 0.0f || directJitter.y != 0.0f)
+                {
+                    area.Mode = DlssNr::Superior::DlssNrMode_AreaJitter;
+                    DlssNr::Superior::Fields::SetAreaJitter(area, directJitter.x, directJitter.y);
+                }
                 superiorInputReady = DispatchSuperiorPass(cmdList, area, modelInput, nullptr, nullptr, nullptr, nullptr,
                                                           nullptr, g_nr.colorSmall, nullptr);
+                if (!superiorInputReady && area.Mode == DlssNr::Superior::DlssNrMode_AreaJitter)
+                {
+                    // The jittered area shader is not there: the plain area pass runs and nothing is jittered, so
+                    // the evaluate is handed no jitter either.
+                    directJitter = {};
+                    directJitterWhy = DlssNr::SuperiorScaling::JitterWhy::UserOff;
+                    area.Mode = 2u;
+                    area.DirectResolveFlags = DlssNr::SuperiorScaling::ShaderFlag;
+                    superiorInputReady = DispatchSuperiorPass(cmdList, area, modelInput, nullptr, nullptr, nullptr,
+                                                              nullptr, nullptr, g_nr.colorSmall, nullptr);
+                }
             }
             else
                 DispatchPass(cmdList, down, modelInput, nullptr, nullptr, nullptr, nullptr, g_nr.colorSmall, nullptr);
@@ -6498,9 +6750,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     const auto superiorGainScales = superior ? DlssNr::SuperiorScaling::MakeFrequencyScales(
                                                    width, height, workWidth, workHeight, modelWidth, modelHeight)
                                              : DlssNr::SuperiorScaling::FrequencyScales { workScale, workScale };
-    const auto superiorSchedule = superior ? DlssNr::SuperiorScaling::Schedule(cfg, effectivePasses, superiorGainScales,
-                                                                               g_nr.superiorMainOnlyGains)
-                                           : DlssNr::InterPass::GainSchedule {};
+    const auto superiorSchedule =
+        superior ? DlssNr::SuperiorScaling::Schedule(cfg, effectivePasses, superiorGainScales, SuperiorGainRuntime(cfg))
+                 : DlssNr::InterPass::GainSchedule {};
     unsigned superiorCovered = 0, superiorCompleted = 0;
     bool superiorBoundaryFailed = false;
     uint32_t superiorMask = 0, superiorClampSlots[4] { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
@@ -6809,10 +7061,11 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_ngxTime->Start(cmdList);
 
     DlssNr::Engine::Route().ClearEvalFailure();
-    // The motion an engine pass is handed (see CropEngineMotion): the game's own unless that is a sub-rectangle
+    // The motion an engine pass is handed (see EngineMotionFor): the game's own unless it needs a copy
     ID3D12Resource* engineMotionIn = nullptr;
     unsigned int engineMotionInW = evalMotionW, engineMotionInH = evalMotionH;
     bool engineMotionTried = false;
+    bool engineMotionFits = true; // the engine can read the motion it is handed (EngineMotionFor)
     for (unsigned int pass = 0; !reused && !cached && pass < effectivePasses && result == NVSDK_NGX_Result_Success;
          ++pass)
     {
@@ -6857,13 +7110,17 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             hints.every = std::clamp(cfg.DlssNrVitEvery.value_or_default(), 1u, 2u);
             hints.slot = (long long) (g_nr.successfulDispatches & 0x3FFFFFFFFFFFFFFFull);
             hints.forcedFull = vitEveryFrame;
-            DlssNr::Engine::Route().SetHints(hints);
-            if (!engineMotionTried && !spatial)
+            if (!engineMotionTried)
             {
+                // The packed motion (spatial) is a rectangle from 0,0 of its texture, which may be allocated bigger
                 engineMotionTried = true;
-                engineMotionIn = CropEngineMotion(device, cmdList, evalMotion, evalMotionBaseX, evalMotionBaseY,
-                                                  evalMotionW, evalMotionH);
+                engineMotionIn =
+                    EngineMotionFor(device, cmdList, spatial ? modelMotion : evalMotion, spatial ? 0u : evalMotionBaseX,
+                                    spatial ? 0u : evalMotionBaseY, evalMotionW, evalMotionH, engineMotionFits);
             }
+            // The router counts an evaluation that fails on motion it could not be given against the whole engine
+            hints.motionFits = engineMotionFits;
+            DlssNr::Engine::Route().SetHints(hints);
         }
         else
             DlssNrNative::BeginEvaluate(
@@ -6887,7 +7144,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         }
         result = g_nr.evaluate(
             cmdList, passFeature, g_nr.capabilityParams, passInput, modelDepth,
-            spatial ? modelMotion : (engineFeature && engineMotionIn != nullptr ? engineMotionIn : evalMotion),
+            engineFeature && engineMotionIn != nullptr ? engineMotionIn : (spatial ? modelMotion : evalMotion),
             passOutput, modelWidth, modelHeight, evalGuideW, evalGuideH,
             engineFeature && engineMotionIn != nullptr ? engineMotionInW : evalMotionW,
             engineFeature && engineMotionIn != nullptr ? engineMotionInH : evalMotionH, evalDepthX, evalDepthY,
@@ -7526,23 +7783,53 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                                                           g.packed ? EdgeCompression::depth : nullptr,
                                                           g.packed ? EdgeCompression::motion : nullptr,
                                                           { spatialGuideLayout.modelW, spatialGuideLayout.modelH },
-                                                          SuperiorDepthPrecision(guideDesc.Format))
+                                                          SuperiorDepthPrecision(guideDesc.Format), directJitter)
                                  : nullptr;
-            const bool signedResidual = residual != nullptr;
+            bool signedResidual = residual != nullptr;
+            // Direct DLSS SR: the private DLSS gave an output-size carrier; its own resolve decodes it (no band gains,
+            // no low field: those are Residual DLAA's shaping).
+            bool directRan = signedResidual && g.directSr;
             if (!residual)
                 residual = answer;
             const auto gains = DlssNr::SuperiorScaling::BlockGains(cfg, superiorCovered, superiorCompleted,
-                                                                   superiorGainScales, g_nr.superiorMainOnlyGains);
-            auto* low = residual && (gains.high != 1.0f || gains.low != 1.0f)
+                                                                   superiorGainScales, SuperiorGainRuntime(cfg));
+            auto* low = residual && !directRan && (gains.high != 1.0f || gains.low != 1.0f)
                             ? SuperiorRun::FinalLow(g, *this, cmdList, shapingProxy, residual, signedResidual)
                             : nullptr;
-            DlssNr::Superior::Fields::SetBandGains(resolveParams, gains.high, gains.low);
-            DlssNr::SuperiorScaling::SetGuidedRange(resolveParams, workScale);
-            // A raw NR answer when temporal stabilization is inactive, else the decoded signed DLSS residual.
-            DlssNr::Superior::Fields::SetResolveFlags(resolveParams, low != nullptr, !signedResidual);
-            auto* pso = SuperiorResolvePipeline(resolveParams, !signedResidual, !signedResidual && g.shaping, g.packed,
-                                                g.warpCache.Get() != nullptr);
-            const bool lowReady = (gains.high == 1.0f && gains.low == 1.0f) || low != nullptr;
+            ID3D12PipelineState* pso = nullptr;
+            if (directRan)
+            {
+                // The quality variant also hands the resolve the Model-resolution NR answer (t5), which keeps untouched
+                // areas such as a HUD from taking the private DLSS's edit; the cheaper variant does not.
+                low = directPerf ? nullptr : answer;
+                DlssNr::Superior::Fields::SetDirectSrResolve(
+                    resolveParams, low != nullptr,
+                    DlssNr::SuperiorScaling::DirectSrSharpness(cfg.DlssNrSuperiorDirectSrSharpness.value_or_default()),
+                    DlssNr::SuperiorScaling::NativeDetail(cfg.DlssNrSuperiorNativeDetail.value_or_default()),
+                    directPerf);
+                pso = SuperiorDirectResolvePipeline();
+                if (!pso)
+                {
+                    // Its resolve shader is not there: resolve the raw Model answer as Residual DLAA does without a
+                    // DLSS edit, rather than keeping the game frame.
+                    directRan = false;
+                    signedResidual = false;
+                    residual = answer;
+                    low = residual && (gains.high != 1.0f || gains.low != 1.0f)
+                              ? SuperiorRun::FinalLow(g, *this, cmdList, shapingProxy, residual, false)
+                              : nullptr;
+                }
+            }
+            if (!directRan)
+            {
+                DlssNr::Superior::Fields::SetBandGains(resolveParams, gains.high, gains.low);
+                DlssNr::SuperiorScaling::SetGuidedRange(resolveParams, workScale);
+                // A raw NR answer when temporal stabilization is inactive, else the decoded signed DLSS residual.
+                DlssNr::Superior::Fields::SetResolveFlags(resolveParams, low != nullptr, !signedResidual);
+                pso = SuperiorResolvePipeline(resolveParams, !signedResidual, !signedResidual && g.shaping, g.packed,
+                                              g.warpCache.Get() != nullptr);
+            }
+            const bool lowReady = directRan || (gains.high == 1.0f && gains.low == 1.0f) || low != nullptr;
             if (residual && lowReady && pso)
                 prepareSkinMask();
             composed = residual && lowReady && pso &&
@@ -7555,11 +7842,28 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
                 SuperiorRun::Composed(frame.SubmissionEpoch);
             using DlssNr::SuperiorScaling::Resolve;
             const Resolve resolved = !composed                           ? Resolve::None
+                                     : directRan                         ? Resolve::DirectSr
                                      : signedResidual                    ? Resolve::PrivateDlss
                                      : g.PrivateReady() && !stabilizable ? Resolve::NoDepth
                                                                          : Resolve::Raw;
             g_nr.superiorResolve = g_nr.superiorResolveHold.Update(resolved);
             g_nr.superiorPreset = g.actualPreset;
+            {
+                auto& live = SuperiorRun::GetState().directSr;
+                directIn.createFailed = SuperiorRun::GetState().directCreateFailed;
+                live.why = DlssNr::SuperiorScaling::DirectSrDecision(directIn);
+                // Chosen and possible, but the private DLSS is not producing yet (created or retired a frame ago)
+                if (live.why == DlssNr::SuperiorScaling::DirectSrWhy::Running && !(directRan && composed))
+                    live.why = DlssNr::SuperiorScaling::DirectSrWhy::Starting;
+                live.running = directRan && composed;
+                live.perf = directPerf;
+                live.jitter = live.running ? directJitterWhy : DlssNr::SuperiorScaling::JitterWhy::UserOff;
+                live.preset = g.actualPreset;
+                live.workW = workWidth;
+                live.workH = workHeight;
+                live.outW = width;
+                live.outH = height;
+            }
             constexpr const char* kNoDepth =
                 "Temporal stabilization is off: no depth from the game here, so Superior runs without DLSS.";
             if (g_nr.superiorResolve == Resolve::NoDepth)
@@ -7577,6 +7881,12 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             // Without Superior the frame counts as composed whatever the dispatch says, exactly as before.
             composed = dispatched || !superior;
             g_nr.superiorResolve = g_nr.superiorResolveHold.Update(DlssNr::SuperiorScaling::Resolve::None);
+            if (superior)
+            {
+                auto& live = SuperiorRun::GetState().directSr;
+                live = {};
+                live.why = DlssNr::SuperiorScaling::DirectSrDecision(directIn);
+            }
         }
         if (cached)
             composed = true;
@@ -7697,7 +8007,9 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
         g_nr.reset = true;
         // A view that still holds an engine feature fails each frame until it is rebuilt: said once, then now and then
         static unsigned engineFailures = 0;
-        const std::string reason = DlssNr::Engine::Route().FailureReason();
+        // A Model B feature failing leaves Model A on the engine: the reason is the one of Model B then
+        const std::string reason = DlssNr::Engine::Route().FailedEarlier() ? DlssNr::Engine::Route().FailureReason()
+                                                                           : DlssNr::Engine::Route().ModelBReason();
         ++engineFailures;
         if (reason != g_engineEvalReasonLogged || engineFailures % 3600 == 0)
         {
@@ -9132,11 +9444,15 @@ void Shutdown()
     }
     for (const auto& owned : DlssNr::Engine::Route().TakeDevices())
         ReleaseEngineDevice(owned);
-    if (g_nr.engineMotion != nullptr)
-    {
-        g_nr.engineMotion->Release();
-        g_nr.engineMotion = nullptr;
-    }
+    for (int i = 0; i < DlssNr::EngineMotion::kSlots; ++i)
+        if (g_nr.engineMotion[i] != nullptr)
+        {
+            g_nr.engineMotion[i]->Release();
+            g_nr.engineMotion[i] = nullptr;
+            g_nr.engineMotionSlot[i] = {};
+        }
+    delete g_nr.motionCopier;
+    g_nr.motionCopier = nullptr;
     // (The safe start's marker is not cleared here: nothing calls this function today, a normal exit of the game is
     // not observed. DlssNr_SafeStart.h counts dead sessions for that reason.)
     DlssNr::Engine::Shutdown();
@@ -9491,6 +9807,12 @@ std::string DlssNr::SuperiorScaling::Status()
     std::lock_guard<std::recursive_mutex> lock(g_nrMutex);
     const auto& s = SuperiorRun::GetState();
     return s.failure.empty() ? s.status : s.failure;
+}
+
+DlssNr::SuperiorScaling::DirectSrLive DlssNr::SuperiorScaling::DirectSr()
+{
+    std::lock_guard<std::recursive_mutex> lock(g_nrMutex);
+    return SuperiorRun::GetState().directSr;
 }
 
 std::string DlssNr::SuperiorScaling::Unavailable()

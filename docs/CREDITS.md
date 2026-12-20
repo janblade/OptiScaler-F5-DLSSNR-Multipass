@@ -98,6 +98,10 @@ The menu's Modern style uses [Inter](https://github.com/rsms/inter) by Rasmus An
 Authors (v4.1, Regular), embedded in the DLL under the SIL Open Font License 1.1. See the
 [licence](../Licenses/Inter_OFL.txt).
 
+## Compact view and menu themes
+
+The Compact view and the themed menu are drawn with [RmlUi](https://github.com/mikke89/RmlUi) 6.3 by Michael R. P. Ragazzon and the RmlUi contributors ([licence](../Licenses/RmlUi_LICENSE.txt)), and theme pictures with [lunasvg](https://github.com/sammycage/lunasvg) 3.5.0 and plutovg by Samuel Ugochukwu ([lunasvg licence](../Licenses/lunasvg_LICENSE.txt), [plutovg licence](../Licenses/plutovg_LICENSE.txt)), all MIT. Fonts that come with a theme are under the SIL Open Font License; the licence is in that theme's `fonts` folder.
+
 ## LUT looks
 
 The files in `OptiScaler\LUTs` are baked for the DLSS-NR LUT feature from the [PixelManager OCIO config by Joe Genco](https://github.com/Joegenco/PixelManager), which bundles these projects. Each file names its source in its header.
@@ -135,6 +139,8 @@ The layout and mapping behind Compress screen edges (the sharp middle, the squee
 
 The smooth curve and area packing for Compress screen edges (`SpatialSmoothCurve`, `SpatialAutoAdjustCenter`, `SpatialAreaPacking`) are TechvibeCoder07's work from [PR #364](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/pull/364), taken over in pieces onto release/0.1.41: the curve with no jump in curvature at the border of the sharp middle, the smaller middles of the named layouts with it, and the area-averaged packed colour. Putting area packing behind its own switch (the PR replaced the 5-tap filter for everyone) and carrying it in the colour filter word are this fork's own.
 
+Direct DLSS SR for Superior Scaling (`SuperiorMode = 0`: the private DLSS super-resolves the edit to the output size, with a sub-pixel shift each frame) is also TechvibeCoder07's idea from [PR #364](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/pull/364), ported by hand onto new shader variants so that Residual DLAA stays byte for byte what it was; see [Superior-Scaling-port.md](Superior-Scaling-port.md).
+
 ## XeSS in Unreal Engine games: scene depth and motion vectors
 
 Taking the scene depth and render resolution motion vectors from Intel's UE XeSS plugin (finding its velocity flattening by the texture name, the scene depth copy in queue order, the frame generation depth state) is ported from [upstream OptiScaler](https://github.com/optiscaler/OptiScaler) (GPL-3.0), by FakeMichau, commit `7e941561`. Adapted onto this fork: its own retire list for textures the GPU can still read (including the copy texture when it grows), one device only, an undone hook install on failure, `[XeSS] UnrealDepth` to turn it off, and the instruction decoding split out and host tested.
@@ -150,6 +156,14 @@ The sharpening network and its trained weights (Model A and B, the residual scal
 ## OptiSharpen sharpening
 
 The sharpening network, its trained weights (Natural-D10 and Crisp-D10-p50) and the shaders are cdozdil's work from [upstream OptiScaler](https://github.com/optiscaler/OptiScaler) (GPL-3.0), commits `ff9f07ab6`, `ab1f3d492`, `6c4f57a96` and `6de775c5a`; the `opti_sharpen_*.hlsl` files are copied unchanged from `6de775c5a`. Wiring it into this fork's sharpening (D3D11, D3D12 and Vulkan pipelines made on first use, the fallback from half precision to fp32 to RCAS, menu and ini) is kedaitinh12's, from [PR #437](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/pull/437).
+
+## Upstream port Story 6
+
+A round of fixes is ported from [upstream OptiScaler](https://github.com/optiscaler/OptiScaler) (GPL-3.0) and adapted to this fork, by cdozdil, TheRazerMD, FakeMichau, Michael Robles (dashdogy), kedaitinh12 and TheAutomatic: `03ef7fe87`, `ce7aba6e9`, `436483f5d`, `52b8b06ca`, `27b43125c`, `b790ac53b` (one window keeps the menu), `d5d0bb916`, `4b87faaa6`, `e2cce0c86`, `406632e97`, `a50c3d8b8`, the game settings `42b208b82`, `ab0b5685f` and `dd64cee64`, the DLSS memory release and Streamline allocator fixes `5d1b3f484` and `dfea6a4de`, and waiting for the frame generation queues before a swap chain is released or resized (`2ce5b3ba1`, in part). Each commit message of the port carries a `Ported-from` line with the upstream commit.
+
+## Chinese UI font
+
+The embedded fallback font `OptiScaler/menu/font/Zh-Regular.ttf` (RCDATA id 200) is a subset of **Noto Sans SC** 2.04 (SIL Open Font License 1.1; (c) 2014-2021 Adobe, with Reserved Font Name 'Source'), instanced at weight 400 and cut down to GB2312 plus the CJK punctuation and the characters the translation table uses. See the [licence](../Licenses/NotoSansSC_OFL.txt). It can be rebuilt with `tools/make_font_subset.py --source <NotoSansSC-VF.ttf>`. The full Microsoft YaHei face the overlay prefers is read from the player's Windows and is not included.
 
 ## OptiScaler contributors
 

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OptiScaler-F5 Setup",
+  "version": "0.1.0",
+  "identifier": "io.github.janblade.optiscaler-f5-setup",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OptiScaler-F5 Setup",
+        "width": 1000,
+        "height": 760,
+        "minWidth": 820,
+        "minHeight": 480,
+        "preventOverflow": true,
+        "resizable": true
+      }
+    ],
+    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+  }
+}

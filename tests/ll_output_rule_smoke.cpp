@@ -539,6 +539,13 @@ int main()
         in.xefgShownPerRendered = 1;
         CHECK(CapForGame(in).fps == 75.0f);
         in.xellCountsShown = true;
+        // ... f5low above XeLL's 3 generated frames tells it 3 (XL26): it counts 4 per rendered frame (5x: 15 x 4)
+        in.xellCountShort = true;
+        in.xefgShownPerRendered = 5;
+        CHECK(CapForGame(in).outputHoldsCap);
+        CHECK(CapForGame(in).fps == 60.0f);
+        in.xellCountShort = false;
+        in.xefgShownPerRendered = 1;
         in.xellHoldsCap = false;
         CHECK(!CapForGame(in).outputHoldsCap);
 
@@ -671,20 +678,29 @@ int main()
 
     // Input latency: simulation start to GPU done, else to the end of Present, else none
     {
-        auto none = InputLatencyFromReport(0, 5000, 9000);
+        auto none = InputLatencyFromReport(0, 0, 5000, 9000, -1.0);
         CHECK(!none.valid);
-        auto gpu = InputLatencyFromReport(1000, 30000, 52000); // 51 ms, not the report's span
-        CHECK(gpu.valid && gpu.reachesGpu && gpu.ms > 50.99 && gpu.ms < 51.01);
-        auto gpuSameAsPresent = InputLatencyFromReport(1000, 4000, 4000);
-        CHECK(gpuSameAsPresent.valid && gpuSameAsPresent.reachesGpu && gpuSameAsPresent.ms > 2.99 && gpuSameAsPresent.ms < 3.01);
-        auto gpuBeforePresent = InputLatencyFromReport(1000, 30000, 20000);
-        CHECK(gpuBeforePresent.valid && !gpuBeforePresent.reachesGpu && gpuBeforePresent.ms > 28.99 && gpuBeforePresent.ms < 29.01);
-        auto noGpu = InputLatencyFromReport(1000, 12000, 0);
-        CHECK(noGpu.valid && !noGpu.reachesGpu && noGpu.ms > 10.99 && noGpu.ms < 11.01);
-        CHECK(!InputLatencyFromReport(5000, 5000, 0).valid);
-        CHECK(!InputLatencyFromReport(5000, 0, 0).valid);
-        CHECK(!InputLatencyFromReport(5000, 3000, 0).valid);
-        CHECK(!InputLatencyFromReport(5000, 3000, 2000).valid);
+        auto gpu = InputLatencyFromReport(1000, 0, 30000, 52000, -1.0); // 51 ms, not the report's span
+        CHECK(gpu.valid && gpu.end == InputLatencyEnd::Gpu && gpu.ms > 50.99 && gpu.ms < 51.01);
+        auto gpuSameAsPresent = InputLatencyFromReport(1000, 0, 4000, 4000, -1.0);
+        CHECK(gpuSameAsPresent.valid && gpuSameAsPresent.end == InputLatencyEnd::Gpu && gpuSameAsPresent.ms > 2.99 && gpuSameAsPresent.ms < 3.01);
+        auto gpuBeforePresent = InputLatencyFromReport(1000, 0, 30000, 20000, -1.0);
+        CHECK(gpuBeforePresent.valid && gpuBeforePresent.end == InputLatencyEnd::Present && gpuBeforePresent.ms > 28.99 && gpuBeforePresent.ms < 29.01);
+        auto noGpu = InputLatencyFromReport(1000, 0, 12000, 0, -1.0);
+        CHECK(noGpu.valid && noGpu.end == InputLatencyEnd::Present && noGpu.ms > 10.99 && noGpu.ms < 11.01);
+        CHECK(!InputLatencyFromReport(5000, 0, 5000, 0, -1.0).valid);
+        CHECK(!InputLatencyFromReport(5000, 0, 0, 0, -1.0).valid);
+        CHECK(!InputLatencyFromReport(5000, 0, 3000, 0, -1.0).valid);
+        CHECK(!InputLatencyFromReport(5000, 0, 3000, 2000, -1.0).valid);
+
+        // With F5Low's wait: from the start of Present, whatever the GPU mark and the end of a held Present say
+        auto held = InputLatencyFromReport(1000, 42000, 62000, 70000, 39.8);
+        CHECK(held.valid && held.end == InputLatencyEnd::FrameGeneration && held.ms > 80.79 && held.ms < 80.81);
+        auto atOnce = InputLatencyFromReport(1000, 30000, 30100, 0, 0.0);
+        CHECK(atOnce.valid && atOnce.end == InputLatencyEnd::FrameGeneration && atOnce.ms > 28.99 && atOnce.ms < 29.01);
+        auto noPresentStart = InputLatencyFromReport(1000, 0, 30000, 0, 10.0); // falls back to the report alone
+        CHECK(noPresentStart.valid && noPresentStart.end == InputLatencyEnd::Present);
+        CHECK(!InputLatencyFromReport(0, 30000, 31000, 0, 10.0).valid);
     }
 
     // Which reads count toward the shown input latency: a new frame and 500 ms or less; the first read counts

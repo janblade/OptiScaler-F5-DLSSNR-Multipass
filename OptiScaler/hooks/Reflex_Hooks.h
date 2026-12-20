@@ -6,6 +6,7 @@
 
 #include "Hook_Utils.h"
 #include "low_latency/ll_util.h"
+#include <low_latency/input/OutputRule.h>
 #include <native/XefgReflexRule.h>
 
 namespace lloutput
@@ -59,7 +60,7 @@ class ReflexHooks
     // The overlay's input latency: a running average of the last reads (see ReflexHooks::updateTimingData)
     inline static std::atomic<double> _inputLatencyMs = 0.0;
     inline static std::atomic<bool> _inputLatencyValid = false;
-    inline static std::atomic<bool> _inputLatencyReachesGpu = false;
+    inline static std::atomic<lloutput::InputLatencyEnd> _inputLatencyEnd { lloutput::InputLatencyEnd::Present };
     static void resetInputLatency();
     inline static uint64_t _lastLatencyFrameId = 0;
     inline static bool _haveLatencyFrameId = false;
@@ -234,15 +235,16 @@ class ReflexHooks
     // The last timings came from estimated reports (InputCommon's own markers for a method without a driver report):
     // no GPU, driver or queue times, only the markers' own
     static bool timingEstimated() { return _timingEstimated.load(std::memory_order_relaxed); }
-    // The input latency of the last timing reads, smoothed: simulation start to GPU done (reachesGpu), else to the end
-    // of Present. False while the timing data is empty. Not the mouse or the monitor.
-    static bool inputLatency(double& ms, bool& reachesGpu)
+    // The input latency of the last timing reads, smoothed: from the simulation start to `end` (frame generation's
+    // start on the frame, GPU done or the end of Present). False while the timing data is empty.
+    // Not the mouse or the monitor.
+    static bool inputLatency(double& ms, lloutput::InputLatencyEnd& end)
     {
         if (!_inputLatencyValid.load(std::memory_order_relaxed))
             return false;
 
         ms = _inputLatencyMs.load(std::memory_order_relaxed);
-        reachesGpu = _inputLatencyReachesGpu.load(std::memory_order_relaxed);
+        end = _inputLatencyEnd.load(std::memory_order_relaxed);
         return true;
     }
     static bool gameIsSendingMarkers();

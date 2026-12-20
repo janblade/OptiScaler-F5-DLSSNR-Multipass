@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_latencyflex.h"
+#include "SleepRecord.h"
 #include "config.h"
 #include <nvapi/fakenvapi/log.h>
 
@@ -8,6 +9,7 @@ void LatencyFlex::lfx_sleep(uint64_t reflex_frame_id)
     if (!is_enabled())
         return;
 
+    native::lowlatency::SleepRan ran;
     deinit_mutex.lock();
 
     static LFXMode previous_lfx_mode = (LFXMode) Config::Instance()->FN_LatencyFlexMode.value_or_default();

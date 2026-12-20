@@ -44,6 +44,10 @@ class FGHooks
     static void ForgetLibraryChain(IUnknown* pSwapChain);
     static bool IsLibraryChain(IUnknown* pSwapChain);
 
+    // The queue that library chain presents on (its wrapper's device), kept until the FG swapchain create takes it (a
+    // direct queue on the game's device only): OptiScaler waits it idle with the FG queue before a release or resize
+    static void NoteLibraryPresentQueue(HWND hwnd, IUnknown* queue);
+
     // A swapchain of another window while the frame generation swapchain lives (framegen/FgWindowRule.h): it gets no
     // frame generation and must not replace the State pointers frame generation reads. The game's own DXGI calls only,
     // the Vulkan bridge manages its windows itself.

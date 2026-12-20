@@ -285,6 +285,24 @@ void StreamlineHooks::streamlineLogCallback(sl::LogType type, const char* msg)
         o_logCallback(type, msg);
 }
 
+// Streamline refuses every plugin newer than the game's interposer for these application IDs: Call of Duty: Black
+// Ops 6 (Modern Warfare 4 uses its ID), F1 24, Call of Duty: Modern Warfare III (2023) and the Battlefield 6 open
+// beta. With the streamline folder's plugins first, none of the game's plugins would load there. Streamline 1 games
+// (hkslInit_sl1) are not covered.
+static bool RefusesNewerPlugins(uint32_t applicationId)
+{
+    switch (applicationId)
+    {
+    case 0x0623e7c8:
+    case 0x0616fc0b:
+    case 0x061198bf:
+    case 0x06323d82:
+        return true;
+    default:
+        return false;
+    }
+}
+
 sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVersion)
 {
     LOG_FUNC();
@@ -295,6 +313,9 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
 
     sl::Preferences localPref = pref;
     GamePluginLoadScope pluginScope(localPref);
+
+    // Streamline refuses every plugin newer than the game's for these application IDs (see RefusesNewerPlugins)
+    const bool refusesNewer = RefusesNewerPlugins(localPref.applicationId);
 
     if (localPref.logMessageCallback != &streamlineLogCallback)
         o_logCallback = localPref.logMessageCallback;
@@ -444,6 +465,21 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
             }
         }
 
+        // Modern Warfare 4 lost DLSS and DLSSG when the streamline folder's plugins went first: Streamline refused all
+        // of them for the game's application ID. Vulkan games go through the same check.
+        if (hasNewerPlugin && refusesNewer)
+        {
+            LOG_WARN("Streamline refuses plugins newer than the game's for application id 0x{:08x}, the game keeps its "
+                     "own",
+                     localPref.applicationId);
+
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 20000,
+                                        "Streamline refuses newer plugins for this game, so it keeps its own instead "
+                                        "of the ones in OptiScaler's streamline folder." });
+
+            hasNewerPlugin = false;
+        }
+
         // Insert local path only if a newer plugin was found
         if (hasNewerPlugin)
         {
@@ -474,7 +510,13 @@ sl::Result StreamlineHooks::hkslInit(const sl::Preferences& pref, uint64_t sdkVe
     const uint32_t callerSdkMinor = static_cast<uint32_t>((sdkVersion >> 32) & 0xFFFF);
     const bool sdkMatchesLocal = callerSdkMajor == SL_VERSION_MAJOR && callerSdkMinor == SL_VERSION_MINOR;
 
-    if (ignoreStreamlineOTA && std::filesystem::exists(localSlPath / L"sl.common.dll"))
+    if (ignoreStreamlineOTA && refusesNewer)
+    {
+        LOG_WARN("StreamlineIgnoreOTA: Streamline refuses plugins newer than the game's for application id 0x{:08x}, "
+                 "the game keeps its own and the streamline folder is not added",
+                 localPref.applicationId);
+    }
+    else if (ignoreStreamlineOTA && std::filesystem::exists(localSlPath / L"sl.common.dll"))
     {
         if (sdkMatchesLocal)
         {

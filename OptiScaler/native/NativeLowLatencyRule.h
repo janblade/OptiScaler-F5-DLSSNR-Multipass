@@ -3,7 +3,10 @@
 // When Optical F5Low's own low latency (native/NativeLowLatency.cpp) runs, and what the menu says when it does not. No
 // D3D, no ImGui, no Config: a host test can include it.
 
+#include <atomic>
 #include <cstdint>
+#include <format>
+#include <string>
 
 namespace native::lowlatency
 {
@@ -50,12 +53,14 @@ inline InputRule RuleForInput(Input input)
     }
 }
 
-// Auto is Game while Optical F5Low's virtual upscaler (the NR + frame generation mode) runs: only the game's own Reflex,
-// OptiScaler makes no latency calls next to it, even for XeFG or FSR FG (which then lower nothing in a game without
-// Reflex). OptiScaler, picked by hand, still starts ours. Standing aside for a game upscaler, Auto is Auto again.
-inline Input EffectiveInput(Input input, bool virtualUpscaler)
+// Auto is Game while Optical F5Low's virtual upscaler (the NR + frame generation mode) runs and something else makes
+// the latency calls: the game's own Reflex (it has called Reflex) or the UE Low Latency mod. OptiScaler makes none next
+// to it, even for XeFG or FSR FG. A game that makes no Reflex call and has no such mod gets OptiScaler's (Auto stays
+// Auto): with nothing sleeping, XeFG's XeLL lowers nothing. OptiScaler, picked by hand, still starts ours. Standing
+// aside for a game upscaler, Auto is Auto again. The defaults are the old rule.
+inline Input EffectiveInput(Input input, bool virtualUpscaler, bool gameCalledReflex = true, bool ueModCalls = false)
 {
-    return input == Input::Auto && virtualUpscaler ? Input::Game : input;
+    return input == Input::Auto && virtualUpscaler && (gameCalledReflex || ueModCalls) ? Input::Game : input;
 }
 
 // DLSS frame generation cannot run without Reflex low latency on: Off leaves the game's Reflex alone then
@@ -193,6 +198,158 @@ inline bool XefgLatencyFromIniText(const char* text, XefgLatency* out)
     }
 
     return false;
+}
+
+// ---- The notice "Low latency is off": nothing waited while our frame generation generated ----
+// What the outputs really did, not what the hooks saw: a game with Reflex Off still calls Sleep, and XeLL skips it.
+// Each output notes a sleep when it ran one (low_latency/low_latency_tech/SleepRecord.h), with the time it waited. Game
+// frames are counted once per game present, never the generated frames' presents.
+struct SleepRecord
+{
+    std::atomic<double> lastAtMs = 0.0;         // when the last sleep ran, 0: none yet
+    std::atomic<uint64_t> gamePresents = 0;     // the game's presents so far
+    std::atomic<uint64_t> lastSleepPresent = 0; // gamePresents when the last sleep ran
+    std::atomic<double> waitedMs = 0.0;         // all the time sleeps waited
+    std::atomic<uint64_t> sleeps = 0;
+
+    void Ran(double nowMs, double waited)
+    {
+        lastAtMs.store(nowMs, std::memory_order_relaxed);
+        lastSleepPresent.store(gamePresents.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        waitedMs.store(waitedMs.load(std::memory_order_relaxed) + (waited > 0.0 ? waited : 0.0),
+                       std::memory_order_relaxed);
+        sleeps.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    void GamePresent() { gamePresents.fetch_add(1, std::memory_order_relaxed); }
+
+    // Negative: no sleep ran yet
+    double MsSinceSleep(double nowMs) const
+    {
+        const double at = lastAtMs.load(std::memory_order_relaxed);
+        return at > 0.0 ? nowMs - at : -1.0;
+    }
+
+    uint64_t PresentsSinceSleep() const
+    {
+        return gamePresents.load(std::memory_order_relaxed) - lastSleepPresent.load(std::memory_order_relaxed);
+    }
+};
+
+inline constexpr double kNoWaitMs = 500.0;
+inline constexpr uint64_t kNoWaitGamePresents = 20;
+
+// No output slept for 500 ms and for 20 of the game's presents (both: a low frame rate and a high one are judged alike)
+inline bool NoSleepRan(double msSinceSleep, uint64_t presentsSinceSleep)
+{
+    return (msSinceSleep < 0.0 || msSinceSleep >= kNoWaitMs) && presentsSinceSleep >= kNoWaitGamePresents;
+}
+
+enum class NoWaitReason
+{
+    None, // no notice
+    ReflexOffInGame,
+    InputGame,
+    InputOff,
+    ForceDisable,
+    FrameCapOnly,
+    NoLatencyCalls
+};
+
+struct NoWaitInputs
+{
+    bool ownFrameGenerationGenerates = false; // XeFG, F5Low or FSR FG generating frames
+    bool otherOwnsReflex = false;             // DLSS FG output or an external owner: it has its own Reflex
+    double msSinceSleep = -1.0;
+    uint64_t presentsSinceSleep = 0;
+    Input input = Input::Auto;  // the Framerate page's Input as set
+    bool forceDisable = false;  // fakenvapi's Force Disable
+    bool gameReflexOff = false; // the game set its Reflex mode with low latency off
+    bool frameCapOnly = false;  // the output only waits for the cap, and the game runs below it
+};
+
+// One rule for the overlay's line and the log: shown only while our own frame generation generates and no sleep ran
+inline NoWaitReason NoWaitNotice(const NoWaitInputs& in)
+{
+    if (!in.ownFrameGenerationGenerates || in.otherOwnsReflex || !NoSleepRan(in.msSinceSleep, in.presentsSinceSleep))
+        return NoWaitReason::None;
+
+    if (in.input == Input::Off)
+        return NoWaitReason::InputOff;
+
+    if (in.forceDisable)
+        return NoWaitReason::ForceDisable;
+
+    if (in.gameReflexOff)
+        return NoWaitReason::ReflexOffInGame;
+
+    if (in.input == Input::Game)
+        return NoWaitReason::InputGame;
+
+    if (in.frameCapOnly)
+        return NoWaitReason::FrameCapOnly;
+
+    return NoWaitReason::NoLatencyCalls;
+}
+
+inline const char* NoWaitText(NoWaitReason reason)
+{
+    switch (reason)
+    {
+    case NoWaitReason::ReflexOffInGame:
+        return "Reflex is off in the game";
+    case NoWaitReason::InputGame:
+        return "Input is Game";
+    case NoWaitReason::InputOff:
+        return "Input is Off";
+    case NoWaitReason::ForceDisable:
+        return "Force Disable is set in the fakenvapi settings";
+    case NoWaitReason::FrameCapOnly:
+        return "the Output is Frame cap only";
+    case NoWaitReason::NoLatencyCalls:
+        return "no latency calls are made";
+    default:
+        return "";
+    }
+}
+
+// The average wait per game frame between two looks at the record (the log line's): frames and ms since the last one
+struct WaitWindow
+{
+    uint64_t presents = 0;
+    double waitedMs = 0.0;
+
+    struct Result
+    {
+        uint64_t frames = 0;
+        double avgMs = 0.0;
+    };
+
+    Result Take(const SleepRecord& record)
+    {
+        const uint64_t nowPresents = record.gamePresents.load(std::memory_order_relaxed);
+        const double nowWaited = record.waitedMs.load(std::memory_order_relaxed);
+        Result r;
+        r.frames = nowPresents - presents;
+        r.avgMs = r.frames > 0 ? (nowWaited - waitedMs) / (double) r.frames : 0.0;
+        presents = nowPresents;
+        waitedMs = nowWaited;
+        return r;
+    }
+};
+
+// The part of the frame rate log line (native::LogFpsAfterChange) about low latency: on or off, and what a game frame
+// waited on average since the last line. `ranRecently`: a sleep ran within the notice's window.
+inline std::string LowLatencyLogText(bool ranRecently, NoWaitReason reason, const WaitWindow::Result& waited)
+{
+    if (!ranRecently)
+    {
+        return reason != NoWaitReason::None ? std::format(", low latency off ({})", NoWaitText(reason))
+                                            : std::string(", low latency off (nothing slept)");
+    }
+
+    return std::format(", low latency on (waited {:.2f} ms per game frame on average, over {} game frames)",
+                       waited.avgMs, waited.frames);
 }
 
 struct Inputs
@@ -685,8 +842,9 @@ inline const char* StatusLabel(Decision decision)
     }
 }
 
-// The decision both pages show. With the Input on Game (or Auto acting as Game with NR + frame generation) Decide stops
-// at SettingOff before it looks at the game, so a game making its own Reflex calls read as "[Off]" next to "Active: Game
+// The decision both pages show. With the Input on Game (or Auto standing aside for the game's Reflex with NR + frame
+// generation) Decide stops at SettingOff before it looks at the game, so a game making its own Reflex calls read as
+// "[Off]" next to "Active: Game
 // -> XeLL". For the menu that is the game's Reflex at work, and we stand aside for it. Off keeps its own wording (the
 // game's Reflex may be kept on for DLSS FG, which has its own line). The code runs on Decide's answer, not this one.
 inline Decision ShownDecision(Decision decision, Input input, bool gameCallsReflex)
@@ -735,8 +893,8 @@ inline const char* DecisionText(Decision decision, bool gameReflexFeedsXell = fa
     switch (decision)
     {
     case Decision::SettingOff:
-        return "OptiScaler makes no latency calls: the Input is Game (Auto acts as Game with NR + frame generation) "
-               "or Off";
+        return "OptiScaler makes no latency calls: the Input is Game or Off, or Auto stands aside for the game's own "
+               "Reflex (with NR + frame generation)";
     case Decision::LowLatencyOff:
         return "Input is Off: no low latency, the game's Reflex is sent with it off";
     case Decision::NoF5Low:
@@ -835,6 +993,7 @@ struct CapInputs
     bool fakenvapiXell = false;      // Method::Fakenvapi has picked XeLL (Anti-Lag 2 missing: fakenvapi falls back)
     uint32_t shownPerRendered = 1;   // frames XeFG shows per frame the game renders (1 + generated); 1 when it generates none
     bool xefgVsync = false;          // frame generation presents with V-Sync (State::fgPresentVsync)
+    bool xellCountShort = false;     // XeLL is told fewer generated frames than are shown (XeFGProxy::XellCountShort)
     bool xellCountsShown = true;     // XeLL counts shown frames: the XeFG library tells it about its own (XeFGProxy)
     bool driverMultipliesCap = false; // DLSS-G behind XeFG's API: the driver multiplies the interval (XeFGProxy)
     bool vkF5Low = false;             // F5Low on a native Vulkan swapchain: the driver never hears its multiplier
@@ -881,6 +1040,21 @@ inline bool SplitLimiterKeepsCap(XefgLatency side, bool d3d11Bridge)
 // instead (Arkham Knight, NVIDIA: cap 90 with XeFG 2x gave 60 rendered on a 120 Hz screen, 56 gave about 33); with
 // V-Sync off it held the cap. OptiScaler's limiter keeps it then, XeLL gets no interval and still lowers latency.
 inline bool XellKeepsCap(bool xefgVsync) { return !xefgVsync; }
+// The frames XeLL counts per rendered one while f5low tells it 3 generated frames (XeLL's most)
+constexpr uint32_t kXellMaxShownPerRendered = 4;
+
+// The cap XeFG's XeLL gets, in the frames it counts. It counts shown frames when the XeFG library tells it about its
+// own; a library that does not (xefg_cuda) leaves it counting the game's own (XL23). f5low at 5x and 6x tells it 3
+// generated frames, XeLL's most, so it keeps lowering latency (XL26): it counts 4 per rendered frame then. Handing the
+// cap to OptiScaler's limiter there instead let the game queue three frames ahead of present (NBA 2K27, cap 120 at 5x:
+// 173 ms to the real frame against 68 with XeLL holding it).
+inline float XellCapFps(float capFps, uint32_t shownPerRendered, bool xellCountsShown, bool xellCountShort)
+{
+    if (xellCountShort)
+        return CapPerRenderedFrame(capFps, shownPerRendered) * (float) kXellMaxShownPerRendered;
+
+    return xellCountsShown ? capFps : CapPerRenderedFrame(capFps, shownPerRendered);
+}
 
 struct CapPlan
 {
@@ -942,11 +1116,10 @@ inline CapPlan PlanCap(const CapInputs& in)
         return { CapOwner::LowLatency, 0 };
 
     // XeLL counts shown frames (rendered + generated) while XeFG generates; with XeFG paused on an Intel GPU shown
-    // frames are the rendered ones, so the same interval holds. A library that does not tell XeLL about its frames
-    // (xefg_cuda): XeLL counts the game's own, as Reflex does in the split (XL23)
+    // frames are the rendered ones, so the same interval holds. Other counts: XellCapFps (XL23, XL26)
     if (in.method == Method::XellWithXefg)
         return { CapOwner::LowLatency,
-                 IntervalUs(in.xellCountsShown ? in.capFps : CapPerRenderedFrame(in.capFps, in.shownPerRendered)) };
+                 IntervalUs(XellCapFps(in.capFps, in.shownPerRendered, in.xellCountsShown, in.xellCountShort)) };
 
     // F5Low on Vulkan: the driver's interval counts the game's own frames, the shown cap is divided per rendered frame
     if (in.vkF5Low)

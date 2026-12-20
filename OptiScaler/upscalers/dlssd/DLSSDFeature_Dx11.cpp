@@ -2,6 +2,7 @@
 #include "DLSSDFeature_Dx11.h"
 #include <dxgi.h>
 #include <Config.h>
+#include <upscalers/dlss/DlssInitParamsGuard.h>
 
 bool DLSSDFeatureDx11::InitInternal(ID3D11DeviceContext* InContext, NVSDK_NGX_Parameter* InParameters)
 {
@@ -40,6 +41,8 @@ bool DLSSDFeatureDx11::InitInternal(ID3D11DeviceContext* InContext, NVSDK_NGX_Pa
 
         if (NVNGXProxy::D3D11_CreateFeature() != nullptr)
         {
+            // Our changes to the create block do not outlive this create (it can be the game's, shared)
+            DlssInitParamsGuard initParamsGuard(InParameters);
             ProcessInitParams(InParameters);
 
             _p_dlssdHandle = &_dlssdHandle;

@@ -45,6 +45,10 @@ class WithDx12
     // go, here and in State, so nothing reaches them afterwards.
     static void ForgetD3D12Device(ID3D12Device* device);
 
+    // The FG library's nested swapchain create names its own queue: one diagnostic line when it differs from the one
+    // the bridge holds (the nested create does not replace it)
+    static void NoteNestedQueue(ID3D12CommandQueue* nestedQueue);
+
     static ID3D12Device* GetD3D12Device();
     static ID3D12CommandQueue* GetD3D12CommandQueue();
     static D3D12_COMMAND_LIST_TYPE GetD3D12CommandListType();

@@ -39,6 +39,7 @@ struct FakePostLutConfig
     Opt<int> DlssNrPostLutInput[4] { { -1 }, { 3 }, { -1 }, { -1 } };
     Opt<bool> DlssNrPostLutEnabled[4] { { true }, { false }, { true }, { true } };
     Opt<bool> DlssNrPostLutStackEnabled { true };
+    Opt<float> DlssNrPostLutStackStrength { 1.0f };
     // the adjustments (DlssNr_LutCustom.h), neutral: no entry of their own
     Opt<float> DlssNrPostLutExposure { 0.0f }, DlssNrPostLutBrightness { 0.0f }, DlssNrPostLutGamma { 0.0f },
         DlssNrPostLutBlacks { 0.0f }, DlssNrPostLutWhites { 0.0f }, DlssNrPostLutContrast { 0.0f },
@@ -393,6 +394,16 @@ int main(int argc, char** argv)
         cfg.DlssNrPostLutStackEnabled.v = true;
         e = PostLutEntries(cfg);
         CHECK(e[0].strength == 0.7f && e[1].strength == 0.5f && e[2].strength == 1.0f);
+
+        // Its strength is the pass's: the entries, and so the bake, stay the same
+        CHECK(PostLutStackStrength(cfg) == 1.0f);
+        cfg.DlssNrPostLutStackStrength.v = 0.25f;
+        e = PostLutEntries(cfg);
+        CHECK(PostLutStackStrength(cfg) == 0.25f && e[0].strength == 0.7f && e[2].strength == 1.0f);
+        cfg.DlssNrPostLutStackStrength.v = 7.0f;
+        CHECK(PostLutStackStrength(cfg) == 1.0f);
+        cfg.DlssNrPostLutStackStrength.v = std::nanf("");
+        CHECK(PostLutStackStrength(cfg) == 1.0f);
 
         cfg.DlssNrPostLutEnabled[0].v = cfg.DlssNrPostLutEnabled[1].v = cfg.DlssNrPostLutEnabled[2].v = false;
         e = PostLutEntries(cfg);

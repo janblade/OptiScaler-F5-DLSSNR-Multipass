@@ -259,7 +259,9 @@ static PFN_vkVoidFunction StreamlineSwapchainFunction(const char* pName, void* r
 // the loader's own stubs for extension functions are too small to detour, so the game gets the input's function, and
 // the driver's stays in VulkanHooks for the outputs (taken from here too, for a device made before our hooks). A D3D
 // game's translation layer gets the driver's (D3DOnVulkanModule). Null for any other name.
-static PFN_vkVoidFunction LowLatencyInputHook(const std::string& name, PFN_vkVoidFunction orgFunc, void* returnAddress)
+// fromDevice: orgFunc comes from vkGetDeviceProcAddr, which only returns what the device has enabled
+static PFN_vkVoidFunction LowLatencyInputHook(const std::string& name, PFN_vkVoidFunction orgFunc, void* returnAddress,
+                                              bool fromDevice)
 {
     if (ScopedSkipVulkanHooks::Active())
         return nullptr;
@@ -291,7 +293,11 @@ static PFN_vkVoidFunction LowLatencyInputHook(const std::string& name, PFN_vkVoi
         return hook(VulkanHooks::o_vkQueueNotifyOutOfBandNV, &InputReflexVk::QueueNotifyOutOfBand);
 
     if (name == "vkAntiLagUpdateAMD")
-        return hook(VulkanHooks::o_vkAntiLagUpdateAMD, &InputAntiLagVk::AntiLagUpdate);
+    {
+        // Wine's vkGetInstanceProcAddr returns it even when the device doesn't have VK_AMD_anti_lag, calling it crashes
+        PFN_vkAntiLagUpdateAMD notCaptured = nullptr;
+        return hook(fromDevice ? VulkanHooks::o_vkAntiLagUpdateAMD : notCaptured, &InputAntiLagVk::AntiLagUpdate);
+    }
 
     return nullptr;
 }
@@ -1250,6 +1256,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     // ours goes at the head of the chain.
     VkPhysicalDeviceAntiLagFeaturesAMD antiLagFeature {};
     VkBool32* antiLagBorrowedFlag = nullptr;
+    bool antiLagOnDevice = false; // the device is created with VK_AMD_anti_lag and its antiLag feature on
 
     if (State::Instance().vkAntiLagSupported &&
         DlssNr::VkExt::ListHas(localCreteInfo.ppEnabledExtensionNames, localCreteInfo.enabledExtensionCount,
@@ -1266,12 +1273,16 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             auto* flag = &((VkPhysicalDeviceAntiLagFeaturesAMD*) node)->antiLag;
 
             if (*flag)
+            {
                 what = "already on (the game's own)";
+                antiLagOnDevice = true;
+            }
             else if (!DlssNr::VkExt::IsWritable(flag))
                 what = "left off: the game's feature struct is read-only";
             else
             {
                 *flag = VK_TRUE;
+                antiLagOnDevice = true;
                 antiLagBorrowedFlag = flag;
                 what = "switched on in the game's feature struct for the create call";
             }
@@ -1283,6 +1294,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             antiLagFeature.antiLag = VK_TRUE;
             antiLagFeature.pNext = (void*) localCreteInfo.pNext;
             localCreteInfo.pNext = &antiLagFeature;
+            antiLagOnDevice = true;
             what = "switched on here";
         }
 
@@ -1419,6 +1431,18 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             State::Instance().vkAntiLagSupported = false;
             LOG_WARN("Vulkan AntiLag can't be enabled");
         }
+    }
+
+    // A game device without the extension or with the feature left off: the pointer is the previous device's, or a stub
+    // (Wine hands one out for any device), and the Anti-Lag output would call it with this device
+    // (devices dxvk or vkd3d-proton create for D3D games must not clear the game's pointer)
+    if (result == VK_SUCCESS && !ScopedSkipVulkanHooks::Active() && !ScopedCreatingD3DDevice::Active() &&
+        !antiLagOnDevice)
+    {
+        if (VulkanHooks::o_vkAntiLagUpdateAMD != nullptr)
+            LOG_INFO("Vulkan Anti-Lag: the new device has no Anti-Lag, dropping the previous pointer");
+
+        VulkanHooks::o_vkAntiLagUpdateAMD = nullptr;
     }
 
 #ifdef USE_QUEUE_SUBMIT_2_KHR
@@ -2290,7 +2314,7 @@ PFN_vkVoidFunction hkvkGetInstanceProcAddr(VkInstance instance, const char* pNam
     if (auto direct = StreamlineSwapchainFunction(procName.c_str(), _ReturnAddress()))
         return direct;
 
-    if (auto lowLatency = LowLatencyInputHook(procName, orgFunc, _ReturnAddress()); lowLatency != nullptr)
+    if (auto lowLatency = LowLatencyInputHook(procName, orgFunc, _ReturnAddress(), false); lowLatency != nullptr)
         return lowLatency;
 
     auto result = VulkanSpoofing::hkvkGetInstanceProcAddr(orgFunc, pName);
@@ -2298,6 +2322,41 @@ PFN_vkVoidFunction hkvkGetInstanceProcAddr(VkInstance instance, const char* pNam
         return result;
 
     return orgFunc;
+}
+
+// FFX's Vulkan dlls get the provider of the driver through it
+typedef VkResult(VKAPI_PTR* PFN_vkUpdateFfxApiProviderAMD)(VkDevice device, void* pData, uint32_t dataSizeInBytes);
+static PFN_vkUpdateFfxApiProviderAMD o_vkUpdateFfxApiProviderAMD = nullptr;
+
+// Some versions of amdvlk64 answer with the DX12 providers of amdxcffx64, those crash by using FFX's Vulkan device
+// context as an ID3D12Device
+VALIDATE_HOOK(hkvkUpdateFfxApiProviderAMD, PFN_vkUpdateFfxApiProviderAMD)
+static VkResult hkvkUpdateFfxApiProviderAMD(VkDevice device, void* pData, uint32_t dataSizeInBytes)
+{
+    auto result = o_vkUpdateFfxApiProviderAMD(device, pData, dataSizeInBytes);
+
+    if (result != VK_SUCCESS || pData == nullptr || dataSizeInBytes < offsetof(ExternalProviderData, isSupported))
+        return result;
+
+    auto createContext = static_cast<ExternalProviderData*>(pData)->provider.createContext;
+
+    if (createContext != nullptr)
+    {
+        auto module = Util::WhoIsTheCaller((void*) createContext);
+        std::transform(module.begin(), module.end(), module.begin(), [](unsigned char c) { return std::tolower(c); });
+
+        if (module.starts_with("amdxcffx64"))
+        {
+            static std::atomic_bool refusalLogged { false };
+            if (!refusalLogged.exchange(true))
+                LOG_INFO("Not giving the DX12 driver providers to a Vulkan FFX module");
+            else
+                LOG_DEBUG("Not giving the DX12 driver providers to a Vulkan FFX module");
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+        }
+    }
+
+    return result;
 }
 
 VALIDATE_HOOK(hkvkGetDeviceProcAddr, PFN_vkGetDeviceProcAddr)
@@ -2334,11 +2393,18 @@ PFN_vkVoidFunction hkvkGetDeviceProcAddr(VkDevice device, const char* pName)
 
         return (PFN_vkVoidFunction) hkvkDestroyDevice;
     }
+    else if (procName == std::string("vkUpdateFfxApiProviderAMD") && !ScopedSkipVulkanHooks::Active())
+    {
+        if (o_vkUpdateFfxApiProviderAMD == nullptr && orgFunc != (PFN_vkVoidFunction) hkvkUpdateFfxApiProviderAMD)
+            o_vkUpdateFfxApiProviderAMD = (PFN_vkUpdateFfxApiProviderAMD) orgFunc;
+
+        return (PFN_vkVoidFunction) hkvkUpdateFfxApiProviderAMD;
+    }
 
     if (auto direct = StreamlineSwapchainFunction(procName.c_str(), _ReturnAddress()))
         return direct;
 
-    if (auto lowLatency = LowLatencyInputHook(procName, orgFunc, _ReturnAddress()); lowLatency != nullptr)
+    if (auto lowLatency = LowLatencyInputHook(procName, orgFunc, _ReturnAddress(), true); lowLatency != nullptr)
         return lowLatency;
 
     auto result = VulkanSpoofing::hkvkGetDeviceProcAddr(orgFunc, pName);

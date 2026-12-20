@@ -1553,6 +1553,8 @@ static void printQuirks(flag_set<GameQuirk>& quirks)
         stringQuirks.push_back("Hide FSR 4 from the game's FFX version list");
     if (quirks & GameQuirk::PadToMaxUpscaleSize)
         stringQuirks.push_back("Keep DLSS/XeSS at the max FFX upscale size");
+    if (quirks & GameQuirk::DeferStreamlineUntilRenderApi)
+        stringQuirks.push_back("Defer Streamline until the rendering API is known (RDR2)");
 
     state->detectedQuirks.append_range(stringQuirks);
     for (auto& stringQuirk : stringQuirks)
@@ -2096,6 +2098,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             CheckWorkingMode();
             return true;
         }
+
+        // Our hooks would point into unloaded code if a loader frees us (Diablo IV's diablo_iv_loader does). Only on
+        // this path: a pass-through proxy installs no hooks. The kept-loaded FreeLibrary hook stays for the rest.
+        HMODULE pinned = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR) hModule,
+                           &pinned);
 
 #ifdef _DEBUG // VER_PRE_RELEASE
         // Enable file logging for pre builds

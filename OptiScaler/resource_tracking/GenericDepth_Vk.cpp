@@ -14,6 +14,8 @@
 
 #include <imgui/imgui.h>
 
+#include <menu/rml/ThemedWidgets.h>
+
 #include <atomic>
 #include <format>
 #include <mutex>
@@ -852,7 +854,7 @@ void DrawAdvancedUi()
     auto* config = Config::Instance();
     bool finder = config->DlssNrNativeDepthFinder.value_or_default();
 
-    if (ImGui::Checkbox("Use the game's depth (better quality; needs a restart)##depthfindervk", &finder))
+    if (Ui::Checkbox("Use the game's depth (better quality; needs a restart)##depthfindervk", &finder))
         config->DlssNrNativeDepthFinder = finder;
 
     if (ImGui::IsItemHovered())

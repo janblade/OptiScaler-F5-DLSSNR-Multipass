@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <dxgi.h>
 #include <d3d12.h>
 
@@ -23,6 +24,8 @@ class XellHooks
     inline static xell_context_handle_t ourContext = nullptr;
     inline static xell_context_handle_t gamesContext = nullptr;
     inline static bool gamesContextCanLimitFps = false;
+    // The game's own XeLL has low latency on (read at each present)
+    inline static std::atomic<bool> gamesContextLowersLatency = false;
     inline static bool blockExternal = false;
 
     inline static PFN_xellDestroyContext o_xellDestroyContext = nullptr;

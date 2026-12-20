@@ -28,6 +28,17 @@ int main()
         }
     };
     using namespace DlssNr::SuperiorScaling;
+    // Gains per pass: a pass an engine set runs as Model B uses the small network's table on any DLL, even one that has
+    // only the main network; other passes follow the DLL's rule (310.8: main only)
+    {
+        const auto small = TableFor(1u, true, true);
+        check(small.preset == 2u && !small.mainOnly, "engine Model B: the small network's table on a main-only DLL");
+        check(High(0u, small.preset, small.mainOnly) == High(0u, 2u, false), "engine Model B high gain is the small one");
+        check(High(0u, small.preset, small.mainOnly) != High(0u, 1u, true), "... not the main network's");
+        const auto dll = TableFor(2u, true, false);
+        check(dll.preset == 2u && dll.mainOnly && High(0u, dll.preset, dll.mainOnly) == High(0u, 1u, false),
+              "a pass on the DLL of 310.8 keeps the main table");
+    }
     using VkRule::Decide;
     using VkRule::Frame;
     using VkRule::Outcome;

@@ -227,8 +227,10 @@ isn't listed there is on its default. If the player also uploads `OptiScaler.ini
 - Workaround: set the FG Nvngx replacement to none, or turn the game's frame generation off and use OptiScaler's own.
 
 ### The NVFP4, INT8 and FP8 kernel sets are grey on the Kernels page
-- Expected until their files are there: they need the `nvfp4` folder of wilsjo2's OptiScaler NR v0.10.3.2. The steps are in
+- Expected until their files are there: they need the `nvfp4` folder of wilsjo2's OptiScaler NR. The version and the steps are in
   `INSTALL-DLSSNR.md`. The page says when the folder is missing, is another version, or the card cannot run the set.
+- v0.1.42 asks for his v0.10.3.2, which is no longer online. v0.1.43 takes his v0.10.3.3 for NVFP4 and FP8.
+- INT8 stays grey with v0.10.3.3: a kernel in that version makes the picture hazy. It runs with the v0.10.3.2 files.
 - They run only the passes on Preset A.
 
 ### DLSS-NR seems to do nothing on an SDR game
@@ -325,6 +327,16 @@ The port is a separate optional download (`Optional-Vendor-Neutral-DLSS5-Forward
 - Menu: Framerate page -> Low latency -> Input = **Game**. Keep an FPS limit if you want a cap; set it to 0 and press
   Apply Limit for no cap. Save INI writes `[Framerate] LowLatencyInput = game`. Works without a restart.
 - Side effect: no low latency in games without their own Reflex.
+
+### High input lag with F5Low frame generation, most with Reflex off in the game (seen in Red Dead Redemption 2)
+- Sign: FPS overlay type **Reflex timings**. With F5Low it shows "Input latency, to frame generation" (v0.1.43 and newer). A number
+  above about 60 ms that drops when you set a Framerate limit is this entry.
+- Turn **Reflex on** in the game and leave V-Sync off.
+- Set a **Framerate limit** a little under the rate that is shown. Example: shown 288, limit 264. The limit counts shown frames.
+- Game without a Reflex setting, or Reflex must stay off: set **Force Reflex** to Force Enable together with the limit. This needs
+  v0.1.43; before that the limit's wait came after the game had read your input.
+- Not solved yet: without a limit F5Low can stay at exactly twice the screen's refresh rate and keep a queue of frames.
+- A lower multiplier (x3 or x4) gives more real frames, which helps most when the game itself runs under about 40 fps.
 
 ### Low latency shows "[Off]" while "Active: Game -> XeLL" is shown
 - Wording only (v0.1.32): the game's own Reflex drives XeFG's latency; the "[Off]" refers only to OptiScaler's own calls.

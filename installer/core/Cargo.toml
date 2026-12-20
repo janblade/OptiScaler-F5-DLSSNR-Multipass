@@ -1,0 +1,17 @@
+[package]
+name = "f5setup-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "OptiScaler-F5 Setup: installer logic (package, plan, apply, remove). No UI code."
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+crc32fast = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

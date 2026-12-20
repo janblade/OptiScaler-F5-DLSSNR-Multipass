@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_reflex.h"
+#include "SleepRecord.h"
 
 #include <hooks/LibraryLoad_Hooks.h>
 #include <nvapi/NvApiHooks.h>
@@ -139,6 +140,12 @@ void Reflex::sleep(std::optional<uint32_t> frame_id)
     // Force State in the menu can change at any time
     if (sleep_mode_known && is_enabled() != applied_enabled)
         apply_sleep_mode();
+
+    // With low latency off the driver's Sleep returns at once: not a sleep
+    std::optional<native::lowlatency::SleepRan> ran;
+
+    if (is_enabled())
+        ran.emplace();
 
     ReflexHooks::nvapiSleep(device);
 }

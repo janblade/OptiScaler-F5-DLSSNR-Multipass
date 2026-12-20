@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_fps_limiter.h"
+#include "SleepRecord.h"
 
 void FpsLimiter::limit()
 {
@@ -19,8 +20,12 @@ void FpsLimiter::limit()
         return;
     }
 
-    if (auto res = eepy(next_frame_timestamp - now); res)
-        LOG_ERROR("Sleep command failed: {}", res);
+    {
+        native::lowlatency::SleepRan ran;
+
+        if (auto res = eepy(next_frame_timestamp - now); res)
+            LOG_ERROR("Sleep command failed: {}", res);
+    }
 
     next_frame_timestamp += interval_ns;
 }

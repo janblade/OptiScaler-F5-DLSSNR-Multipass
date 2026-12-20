@@ -5,9 +5,15 @@ Repository : https://github.com/wilsjo2/OptiScaler-DLSSNR-PreSR-Multipass
 Version    : v0.10.3.2
 Commit     : ea5d6672a2c9eb4164fc4668ef580315ed52229d  (what the public tag v0.10.3.2 points to)
 Licence    : GNU General Public License v3.0 (LICENSE here is that repository's own file; ours is GPL-3.0 too)
-Copied     : 2026-12-08, byte for byte (no edits). Every file's git blob id below equals the blob id at that commit
-             (checked with the GitHub API, trees/<commit>?recursive=1). This folder has `* -text` in .gitattributes so
+Copied     : 2026-12-08, byte for byte, then a few small edits of ours (below). Every file's git blob id below equals the blob id at that commit
+             (checked with the GitHub API, trees/<commit>?recursive=1), except the three files our edits touch (NrHost.cpp,
+             NrHost.h, NrHostPlan.h): their ids below are the upstream ones, ours differ. This folder has `* -text` in .gitattributes so
              line endings stay as they are.
+
+Our edits: RTX 20. NrHost.cpp (IsTuring, the code choice and "fits") and NrHostPlan.h (the .sm75.cubin ending) let the INT8
+engine run sm75 kernels on RTX 20. NrHost.h / NrHost.cpp: Options::fixes, a folder whose kernel files win over his.
+NrHostPlan.h / NrHost.cpp: a "blendweight <float16 hex>" line in a records list (Model B's value differs from Model A's).
+tools/make_engine_lists.py --take-host refuses while one of these files changed upstream (--drop-our-edits copies over them: put the edits back after an update).
 
 Where each file lives in that repository
   standalone/NrCapture/nvfp4/<name>   for every Nr*.cpp and Nr*.h below
@@ -37,6 +43,7 @@ git blob ids (git hash-object --no-filters):
   f51dd84ab9904b9f6f6cc7b06e570ae426de6512  dlssnr/NrPassBorrowTables.h
   f288702d2fa16d3cdf0035b15a9fcbc552cd88e7  LICENSE
 
-Updating to a newer version of that repository: replace these files with the new ones, update this file, make the new file
-lists (tools/make_engine_lists.py), rebuild, run the bench. The shim (../shim.cpp) is ours and must not need edits to
-these files; if it does, stop and report.
+Updating to a newer version of that repository: python tools/make_engine_lists.py shows what changed, --write makes the new
+file lists, and --take-host also replaces these files and updates this one (read the diff). Then rebuild and run the bench.
+The lists may be for a newer release than this source (files_version) when only his kernels or weights changed.
+The shim (../shim.cpp) is ours and must not need edits to these files; if it does, stop and report.

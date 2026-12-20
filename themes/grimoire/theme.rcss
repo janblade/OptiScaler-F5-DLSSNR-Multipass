@@ -1,0 +1,92 @@
+/* Grimoire: smoke on black, narrow letters, thin double frames with notched corners. */
+
+@font-face { font-family: din; src: "fonts/D-DINCondensed.ttf"; }
+
+@spritesheet frames {
+    src: images/frame.png;
+    resolution: 2x;
+    frame: 0px 0px 32px 32px;
+    frame-inner: 14px 14px 4px 4px;
+}
+
+/* 1. Colours */
+body {
+    --bg: #0a0a09;
+    --text: #f2f0ec;
+    --dim: #a5a099;
+    --accent: #e0973f;
+    --accent-text: #0a0a09;
+    --track: #1a1816;
+    --line: #4a3a2b;
+    --edge: #6b5440;
+    --ok: #93b86a;
+    --warn: #f0b04a;
+    --error: #f0655a;
+    /* this theme's own */
+    --gold: #ffc65c;
+    --grip: #b5b0aa;
+}
+
+/* 2. Shapes */
+body { font-family: din; font-size: 16dp; decorator: image("images/smoke.png" fill); }
+.num, .status, .btn, .unit, .head .name, #title-text { font-family: din; }
+
+#title { justify-content: center; border-bottom: 1dp var(--line); padding-bottom: 4dp; }
+#title-text { margin: 0; font-size: 21dp; line-height: 22dp; letter-spacing: 0.5dp; color: var(--text); font-effect: none; }
+#title-mark { display: none; }
+#fps .num { font-size: 33dp; }
+#fps-real { font-effect: none; }
+#fps-shown { color: var(--gold); font-effect: glow(0 4dp #ffc65c40); }
+.unit { font-size: 14dp; }
+#fps-arrow { image-color: var(--edge); }
+
+/* An amber band that fades out, with a bright edge */
+.head { decorator: horizontal-gradient(#5c3d0ccc #5c3d0c00); }
+.head .mark { width: 3dp; height: 22dp; margin-right: 9dp; background-color: var(--accent); }
+.head .name { font-size: 16dp; letter-spacing: 0.3dp; font-effect: none; }
+.head .rule { background-color: transparent; }
+
+.row { margin-left: -6dp; margin-right: -6dp; padding: 0 6dp; background-color: #ffffff09; }
+.label, .check .text { color: var(--dim); }
+.check.on .text, .check:hover .text, .check:focus-visible .text { color: var(--text); }
+.value { font-size: 16dp; }
+.status { font-size: 15dp; }
+
+.btn { font-size: 15dp; color: var(--dim); font-effect: none; background-color: #000000a0; decorator: ninepatch(frame, frame-inner); image-color: var(--edge); }
+.btn:hover, .btn:focus-visible { color: var(--text); decorator: ninepatch(frame, frame-inner); image-color: var(--grip); }
+.btn.on { color: var(--text); font-effect: none; background-color: #3a342d; decorator: ninepatch(frame, frame-inner); image-color: #ffffff; }
+#bottom .btn { color: var(--accent); text-transform: none; }
+/* On the full menu's pages the dim colour reads as greyed out */
+body.parts .btn { color: var(--text); }
+
+/* A switch: the block sits left for off and right for on */
+.check .box, .check.on .box { width: 34dp; background-color: #000000a0; decorator: ninepatch(frame, frame-inner); image-color: var(--edge); }
+.check:hover .box, .check:focus-visible .box { decorator: ninepatch(frame, frame-inner); image-color: #ffffff; }
+.check .tick { display: block; width: 12dp; height: 7dp; margin: 5dp 0 5dp 5dp; background-color: transparent; decorator: frame(round 1.5dp 1.5dp 1.5dp 1.5dp #5d5955 #5d5955 1dp); }
+.check.on .tick { margin-left: 17dp; decorator: frame(round 1.5dp 1.5dp 1.5dp 1.5dp var(--text) var(--text) 1dp); }
+
+input.range slidertrack { margin: 3dp 0; height: 16dp; background-color: #000000a0; decorator: ninepatch(frame, frame-inner); image-color: var(--edge); }
+input.range:hover slidertrack, input.range:focus-visible slidertrack { image-color: #ffffff; }
+input.range sliderprogress { decorator: none; }
+input.range sliderbar { width: 30dp; height: 8dp; margin-top: 7dp; background-color: transparent; decorator: frame(round 2dp 2dp 2dp 2dp var(--grip) var(--grip) 1dp); }
+input.range:hover sliderbar, input.range:focus-visible sliderbar { background-color: transparent; decorator: frame(round 2dp 2dp 2dp 2dp #ffffff #ffffff 1dp); }
+
+select { background-color: #000000a0; decorator: ninepatch(frame, frame-inner); image-color: var(--edge); }
+select:hover, select:focus-visible { decorator: ninepatch(frame, frame-inner); image-color: #ffffff; }
+select selectbox { background-color: var(--bg); decorator: ninepatch(frame, frame-inner); image-color: var(--edge); }
+select selectbox option:hover, select selectbox option:checked { color: var(--gold); background-color: #3a2a12; }
+
+#bottom { border-top: 1dp var(--line); }
+
+/* 3. The full menu: smoke behind everything, an amber band under the picked page */
+body.full { font-family: din; decorator: image("images/smoke.png" fill); }
+body.full #title { justify-content: flex-start; height: 34dp; margin: 6dp 18dp 0 18dp; border-bottom: 1dp var(--line); padding-bottom: 4dp; }
+body.full #title-text { font-size: 22dp; line-height: 24dp; letter-spacing: 0.5dp; color: var(--text); }
+body.full #title-info { font-family: din; font-size: 14dp; color: var(--dim); }
+body.full #title-mark { display: none; }
+body.full #full-content { left: 18dp; right: 18dp; top: 50dp; bottom: 16dp; }
+body.full .pane { background-color: #00000070; decorator: frame(cut 0 0 0 0 #00000070 var(--line) 1dp); }
+.nav-row { font-family: din; font-size: 15dp; text-transform: none; letter-spacing: 0.3dp; color: var(--dim); }
+.nav-row.hover { color: var(--text); }
+.nav-row.on, .nav-row.on.hover { color: var(--text); background-color: transparent; border-left: 3dp var(--accent); decorator: horizontal-gradient(#5c3d0ccc #5c3d0c00); }
+.nav-row.active { color: var(--gold); }

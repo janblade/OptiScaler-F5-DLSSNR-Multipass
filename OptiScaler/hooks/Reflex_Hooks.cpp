@@ -7,6 +7,7 @@
 
 #include <native/VkPresentBridge.h>
 #include <native/NativeLowLatency.h>
+#include <framegen/f5low/F5Low.h>
 #include <misc/IdentifyGpu.h>
 #include <proxies/Streamline_Proxy.h>
 
@@ -559,11 +560,12 @@ bool ReflexHooks::updateTimingData()
         double rangeNs = static_cast<double>(end - start);
 
         // Input latency: the report's own unit is microseconds. An estimated report (fakenvapi) has made-up GPU marks:
-        // it reaches no further than Present.
+        // it reaches no further than Present. F5Low knows how long its own frames wait after that.
         {
             const auto latency = lloutput::InputLatencyFromReport(
-                frameReport.simStartTime, frameReport.presentEndTime,
-                _timingEstimated.load(std::memory_order_relaxed) ? 0 : frameReport.gpuRenderEndTime);
+                frameReport.simStartTime, frameReport.presentStartTime, frameReport.presentEndTime,
+                _timingEstimated.load(std::memory_order_relaxed) ? 0 : frameReport.gpuRenderEndTime,
+                F5Low::PresentToGenerationMs());
 
             // Only a new frame of sane length counts; a stalled report (loading screen) starts the average over
             const bool counts =
@@ -579,19 +581,19 @@ bool ReflexHooks::updateTimingData()
             else
             {
                 // An average of about the last 8 reads, about 4 s at the overlay's 500 ms poll (an exponential one);
-                // starts again when the data was empty or changes from reaching the GPU to not (or back)
+                // starts again when the data was empty or ends somewhere else than before
                 constexpr double alpha = 2.0 / (8.0 + 1.0);
                 double value = latency.ms;
 
                 if (_inputLatencyValid.load(std::memory_order_relaxed) &&
-                    _inputLatencyReachesGpu.load(std::memory_order_relaxed) == latency.reachesGpu)
+                    _inputLatencyEnd.load(std::memory_order_relaxed) == latency.end)
                 {
                     const double previous = _inputLatencyMs.load(std::memory_order_relaxed);
                     value = previous + alpha * (latency.ms - previous);
                 }
 
                 _inputLatencyMs.store(value, std::memory_order_relaxed);
-                _inputLatencyReachesGpu.store(latency.reachesGpu, std::memory_order_relaxed);
+                _inputLatencyEnd.store(latency.end, std::memory_order_relaxed);
                 _inputLatencyValid.store(true, std::memory_order_relaxed);
             }
         }

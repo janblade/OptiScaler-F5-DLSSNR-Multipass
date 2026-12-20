@@ -28,6 +28,11 @@ struct Status
 };
 Status QueryStatus();
 
+// How long a game frame waits from its Present call until f5low.dll starts generating from it, smoothed, in ms.
+// Negative when not known: F5Low not loaded, an older f5low.dll, another of its generators, Vulkan, or nothing
+// generated lately.
+double PresentToGenerationMs();
+
 // Logs QueryStatus once per change (call after a context was made).
 void LogStatus();
 

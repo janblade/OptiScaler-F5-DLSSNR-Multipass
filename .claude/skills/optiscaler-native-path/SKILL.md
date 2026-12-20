@@ -39,6 +39,10 @@ Docs: `docs/F5LOW-FRAME-GENERATION.md`, `docs/NATIVE-INPUT-ADAPTERS.md`, `docs/N
    counter.
 5. **One owner of the frame cap and of the low latency mode** (the game's Reflex, XeLL, or OptiScaler's limiter). A
    second component setting sleep mode on the same device is a second owner.
+   - The low latency wait goes **before** the game reads its input. A wait after it adds its length to the delay (#482).
+   - A game can run its own XeLL or Reflex: check who really slept before telling the player that low latency is off (#483).
+   - A latency number names where it starts and ends, and leaves out our own pacing of earlier frames. Never claim latency
+     fell without a measured number.
 6. **Library swap chains are wrapped and may be Streamline's proxy.** OptiScaler wraps the frame generation library's
    own chain (`FGHooks::NoteLibraryChain`); its QueryInterface answers only the DXGI swap-chain interfaces. In a game that
    ships Streamline that chain is Streamline's proxy and is not thread-safe: presenting on it from another thread while

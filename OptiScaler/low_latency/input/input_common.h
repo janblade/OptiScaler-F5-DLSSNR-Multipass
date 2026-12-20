@@ -201,6 +201,8 @@ class InputCommon
                              std::optional<uint32_t> frame_id = std::nullopt);
     // The time the output slept since the last call, 0 if it didn't (XeFG's Dynamic MFG)
     static double take_sleep_ms() { return slept_ms.exchange(0.0); }
+    // The UE Low Latency mod has made calls (native::lowlatency stands aside for it)
+    static bool ue_mod_calls() { return available(LowLatencyInput::UeLowLatency); }
     // toOutput false only tracks the marker, the output gets it another way
     static InputResult set_marker(const InputContext& inputContext, IUnknown* pDevice,
                                   const MarkerParams& marker_params, bool toOutput = true);

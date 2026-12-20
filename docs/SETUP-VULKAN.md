@@ -38,7 +38,7 @@ NativeInput = false
 FinishedPicture = false
 ```
 
-- `FinishedPicture` **must stay false** in Vulkan. With true, DLSS-NR never starts ("Waiting for a finished picture.").
+- `FinishedPicture` **must stay false** in a Vulkan game without its own DLSS. With true, DLSS-NR never starts ("Waiting for a finished picture.").
 - Don't copy `NativeFrameGenerationOnly = true` from another game's ini: it is for Vulkan games that call their own upscaler.
 - Frame generation settings must be set **before** the program starts.
 

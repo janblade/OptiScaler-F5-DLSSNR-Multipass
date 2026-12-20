@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_antilag2.h"
+#include "SleepRecord.h"
 #include <nvapi/fakenvapi/log.h>
 #include <hooks/Amdxc64_Hooks.h>
 
@@ -26,6 +27,12 @@ inline HRESULT AntiLag2::al2_sleep()
     HRESULT result = {};
 
     // auto pre_sleep = Util::GetTimestamp();
+
+    // Low latency off: the update only reports it, nothing waits
+    std::optional<native::lowlatency::SleepRan> ran;
+
+    if (is_enabled())
+        ran.emplace();
 
     if (dx12_ctx.m_pAntiLagAPI)
         result = AMD::AntiLag2DX12::Update(&dx12_ctx, is_enabled(), max_fps);

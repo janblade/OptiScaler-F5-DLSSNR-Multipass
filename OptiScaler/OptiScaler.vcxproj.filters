@@ -98,6 +98,9 @@
     <ClInclude Include="upscalers\dlss\DLSSFeature.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="upscalers\dlss\DlssInitParamsGuard.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="upscalers\dlss\DLSSFeature_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -341,7 +344,52 @@
     <ClInclude Include="..\plugin_sdk\optiscaler_plugin.h">
       <Filter>Plugins</Filter>
     </ClInclude>
+    <ClInclude Include="menu\rml\CompactRules.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\CompactView.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\FullMenu.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\FullRules.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\ThemedWidgets.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\RmlRender.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\ThemeDecorators.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\ThemeFonts.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\ShapeMesh.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\RmlColour.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\rml\ThemeRules.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\ThemeColours.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\ThemeStyle.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="menu\menu_common.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="menu\i18n_tr.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="include\imgui\imgui_i18n.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="menu\overlay_telemetry.h">
@@ -1310,6 +1358,9 @@
     <ClInclude Include="low_latency\low_latency_tech\ll_fps_limiter.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="low_latency\low_latency_tech\SleepRecord.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="low_latency\input\input_antilag_vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -1682,7 +1733,22 @@
     <ClCompile Include="plugins\PluginApi.cpp">
       <Filter>Plugins</Filter>
     </ClCompile>
+    <ClCompile Include="menu\rml\CompactView.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="menu\rml\RmlRender.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="menu\rml\ThemeDecorators.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="menu\rml\ThemeFonts.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="menu\menu_common.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="menu\i18n.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="menu\overlay_telemetry.cpp">
@@ -2297,8 +2363,12 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="OptiScaler.rc" />
+    <ResourceCompile Include="menu\rml\compact_view.rc" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="menu\font\Zh-Regular.ttf">
+      <Filter>Resource Files</Filter>
+    </None>
     <None Include="Source.def">
       <Filter>Source Files</Filter>
     </None>
@@ -2309,6 +2379,8 @@
     <ClInclude Include="dlssnr\DlssNr_GpuLifetime.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="dlssnr\ModelTap.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="shaders\dlssnr\DlssNr_SkinMask.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="shaders\dlssnr\DlssNr_EngineMotion.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="shaders\dlssnr\DlssNr_MotionCrop.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="shaders\dlssnr\DlssNr_SkinPlausible.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="shaders\dlssnr\DlssNr_RegionLook.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="shaders\dlssnr\DlssNr_SkinScatter.h"><Filter>Header Files</Filter></ClInclude>

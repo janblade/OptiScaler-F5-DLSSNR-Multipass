@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "ll_reflex_vk.h"
+#include "SleepRecord.h"
 
 #include <hooks/Vulkan_Hooks.h>
 #include "ll_reflex.h"
@@ -146,6 +147,11 @@ void ReflexVk::sleep(std::optional<uint32_t> frame_id)
         if (VulkanHooks::o_vkLatencySleepNV(device, use.swapchain, &info) != VK_SUCCESS)
             return;
     }
+
+    std::optional<native::lowlatency::SleepRan> ran;
+
+    if (is_enabled())
+        ran.emplace();
 
     // The wait needs only our semaphore: the swapchain may go meanwhile
     VkSemaphoreWaitInfo waitInfo {};

@@ -3,6 +3,8 @@
 #include "Config.h"
 #include <misc/GpuMemTally.h>
 #include <misc/RelativePathRule.h>
+#include <imgui/imgui_i18n.h>
+#include <menu/i18n_tr.h>
 
 #include "Util.h"
 
@@ -12,6 +14,7 @@
 #include <dlssnr/DlssNr_LutCustom.h>
 #include <dlssnr/DlssNr_LutSpaces.h>
 #include <dlssnr/DlssNr_WeightsRules.h>
+#include <menu/rml/ThemeRules.h>
 #include <shaders/dlssnr/DlssNr_ProxyCurve.h>
 
 #include <SimpleIni.h>
@@ -665,7 +668,21 @@ bool Config::Reload(std::filesystem::path iniPath)
             if (auto setting = readFloat("Menu", "MenuHeight"); setting.has_value())
                 MenuHeight.set_from_config(std::clamp(setting.value(), 100.0f, 8000.0f));
 
+            CompactMenu.set_from_config(readBool("Menu", "CompactMenu"));
+
+            // A folder name only: an ini from someone else must not point the menu at another path
+            auto compactTheme = readString("Menu", "CompactTheme");
+
+            if (compactTheme.has_value() && !ThemeRules::ValidFolderName(*compactTheme))
+                compactTheme.reset();
+
+            CompactTheme.set_from_config(compactTheme);
+            ThemeFullMenu.set_from_config(readBool("Menu", "ThemeFullMenu"));
+
             MenuPage.set_from_config(readString("Menu", "MenuPage", true));
+            Language.set_from_config(readString("Menu", "Language", true));
+            ImGuiI18n_SetEnabled(LanguageIsChinese(Language.value_or_default()));
+            LogMissingText.set_from_config(readBool("Menu", "LogMissingText"));
 
             // Don't enable again if set false because of Linux issue
             OverlayMenu.set_from_config(readBool("Menu", "OverlayMenu"));
@@ -1349,6 +1366,11 @@ void Config::ReadDlssNr()
     DlssNrMaxRatio.set_from_config(readFloat("DlssNr", "MaxRatio"));
     DlssNrTransfer.set_from_config(readUInt("DlssNr", "Transfer"));
     DlssNrSuperiorScalingPreset.set_from_config(readUInt("DlssNr", "SuperiorScalingPreset"));
+    DlssNrSuperiorMode.set_from_config(readUInt("DlssNr", "SuperiorMode"));
+    DlssNrSuperiorJitter.set_from_config(readBool("DlssNr", "SuperiorJitter"));
+    DlssNrSuperiorDirectSrPerf.set_from_config(readBool("DlssNr", "SuperiorDirectSrPerf"));
+    DlssNrSuperiorDirectSrSharpness.set_from_config(readFloat("DlssNr", "SuperiorDirectSrSharpness"));
+    DlssNrSuperiorNativeDetail.set_from_config(readFloat("DlssNr", "SuperiorNativeDetail"));
     DlssNrSuperiorAtNative.set_from_config(readBool("DlssNr", "SuperiorAtNative"));
 
     DlssNrWhitePointFromExposure.set_from_config(readBool("DlssNr", "WhitePointFromExposure"));
@@ -1497,6 +1519,7 @@ void Config::ReadDlssNr()
     DlssNrWeightsSetA.set_from_config(readString("DlssNr", "WeightsSetA"));
     DlssNrWeightsSetB.set_from_config(readString("DlssNr", "WeightsSetB"));
     DlssNrKernelSet.set_from_config(readString("DlssNr", "KernelSet"));
+    DlssNrKernelRegEditing.set_from_config(readBool("DlssNr", "KernelRegEditing"));
     DlssNrIntensity.set_from_config(readFloat("DlssNr", "Intensity"));
     DlssNrStyle.set_from_config(readUInt("DlssNr", "Style"));
     DlssNrPass2Preset.set_from_config(readUInt("DlssNr", "Pass2Preset"));
@@ -1584,6 +1607,7 @@ void Config::ReadDlssNr()
                                            : 1.0f;
     }
     DlssNrPostLutStackEnabled.set_from_config(readBool("DlssNr", "PostLutStackEnabled"));
+    DlssNrPostLutStackStrength.set_from_config(readFloat("DlssNr", "PostLutStackStrength"));
     DlssNrPostLutExposure.set_from_config(readFloat("DlssNr", "PostLutExposure"));
     DlssNrPostLutBrightness.set_from_config(readFloat("DlssNr", "PostLutBrightness"));
     DlssNrPostLutGamma.set_from_config(readFloat("DlssNr", "PostLutGamma"));
@@ -1675,6 +1699,14 @@ static void WriteDlssNr(Config& c, CSimpleIniA& out)
     out.SetValue("DlssNr", "Transfer", GetIntValue(c.DlssNrTransfer.value_for_config()).c_str());
     out.SetValue("DlssNr", "SuperiorScalingPreset",
                  GetIntValue(c.DlssNrSuperiorScalingPreset.value_for_config()).c_str());
+    out.SetValue("DlssNr", "SuperiorMode", GetIntValue(c.DlssNrSuperiorMode.value_for_config()).c_str());
+    out.SetValue("DlssNr", "SuperiorJitter", GetBoolValue(c.DlssNrSuperiorJitter.value_for_config()).c_str());
+    out.SetValue("DlssNr", "SuperiorDirectSrPerf",
+                 GetBoolValue(c.DlssNrSuperiorDirectSrPerf.value_for_config()).c_str());
+    out.SetValue("DlssNr", "SuperiorDirectSrSharpness",
+                 GetFloatValue(c.DlssNrSuperiorDirectSrSharpness.value_for_config()).c_str());
+    out.SetValue("DlssNr", "SuperiorNativeDetail",
+                 GetFloatValue(c.DlssNrSuperiorNativeDetail.value_for_config()).c_str());
     out.SetValue("DlssNr", "SuperiorAtNative", GetBoolValue(c.DlssNrSuperiorAtNative.value_for_config()).c_str());
 
     out.SetValue("DlssNr", "ProbeD3D11",
@@ -1830,6 +1862,7 @@ static void WriteDlssNr(Config& c, CSimpleIniA& out)
     out.SetValue("DlssNr", "WeightsSetA", c.DlssNrWeightsSetA.value_for_config_or("").c_str());
     out.SetValue("DlssNr", "WeightsSetB", c.DlssNrWeightsSetB.value_for_config_or("").c_str());
     out.SetValue("DlssNr", "KernelSet", c.DlssNrKernelSet.value_for_config_or("").c_str());
+    out.SetValue("DlssNr", "KernelRegEditing", GetBoolValue(c.DlssNrKernelRegEditing.value_for_config()).c_str());
     out.SetValue("DlssNr", "Intensity", GetFloatValue(c.DlssNrIntensity.value_for_config()).c_str());
     out.SetValue("DlssNr", "Style", GetIntValue(c.DlssNrStyle.value_for_config()).c_str());
     out.SetValue("DlssNr", "Pass2Preset",
@@ -1930,6 +1963,8 @@ static void WriteDlssNr(Config& c, CSimpleIniA& out)
     out.SetValue("DlssNr", "PostLutEnabled3", GetBoolValue(c.DlssNrPostLutEnabled[2].value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutEnabled4", GetBoolValue(c.DlssNrPostLutEnabled[3].value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutStackEnabled", GetBoolValue(c.DlssNrPostLutStackEnabled.value_for_config()).c_str());
+    out.SetValue("DlssNr", "PostLutStackStrength",
+                 GetFloatValue(c.DlssNrPostLutStackStrength.value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutExposure", GetFloatValue(c.DlssNrPostLutExposure.value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutBrightness", GetFloatValue(c.DlssNrPostLutBrightness.value_for_config()).c_str());
     out.SetValue("DlssNr", "PostLutGamma", GetFloatValue(c.DlssNrPostLutGamma.value_for_config()).c_str());
@@ -2149,6 +2184,11 @@ size_t Config::ApplyDlssNrSection(const DlssNrProfiles::Section& section)
         NR_PROFILE_FIELD("ReducedUpscaleMethod", DlssNrReducedUpscaleMethod),
         NR_PROFILE_FIELD("Transfer", DlssNrTransfer),
         NR_PROFILE_FIELD("SuperiorScalingPreset", DlssNrSuperiorScalingPreset),
+        NR_PROFILE_FIELD("SuperiorMode", DlssNrSuperiorMode),
+        NR_PROFILE_FIELD("SuperiorJitter", DlssNrSuperiorJitter),
+        NR_PROFILE_FIELD("SuperiorDirectSrPerf", DlssNrSuperiorDirectSrPerf),
+        NR_PROFILE_FIELD("SuperiorDirectSrSharpness", DlssNrSuperiorDirectSrSharpness),
+        NR_PROFILE_FIELD("SuperiorNativeDetail", DlssNrSuperiorNativeDetail),
         NR_PROFILE_FIELD("SuperiorAtNative", DlssNrSuperiorAtNative),
         NR_PROFILE_FIELD("ScalingDownscaler", DlssNrScalingDownscaler),
         NR_PROFILE_FIELD("VitEvery", DlssNrVitEvery),
@@ -2250,6 +2290,7 @@ size_t Config::ApplyDlssNrSection(const DlssNrProfiles::Section& section)
         NR_PROFILE_FIELD("PostLutEnabled3", DlssNrPostLutEnabled[2]),
         NR_PROFILE_FIELD("PostLutEnabled4", DlssNrPostLutEnabled[3]),
         NR_PROFILE_FIELD("PostLutStackEnabled", DlssNrPostLutStackEnabled),
+        NR_PROFILE_FIELD("PostLutStackStrength", DlssNrPostLutStackStrength),
         NR_PROFILE_FIELD("PostLutExposure", DlssNrPostLutExposure),
         NR_PROFILE_FIELD("PostLutBrightness", DlssNrPostLutBrightness),
         NR_PROFILE_FIELD("PostLutGamma", DlssNrPostLutGamma),
@@ -2897,7 +2938,13 @@ bool Config::SaveIni()
         ini.SetValue("Menu", "Scale", GetFloatValue(Instance()->MenuScale).c_str());
         ini.SetValue("Menu", "MenuWidth", GetFloatValue(Instance()->MenuWidth.value_for_config()).c_str());
         ini.SetValue("Menu", "MenuHeight", GetFloatValue(Instance()->MenuHeight.value_for_config()).c_str());
+        ini.SetValue("Menu", "CompactMenu", GetBoolValue(Instance()->CompactMenu.value_for_config()).c_str());
+        ini.SetValue("Menu", "CompactTheme", Instance()->CompactTheme.value_for_config_or("auto").c_str());
+        ini.SetValue("Menu", "ThemeFullMenu", GetBoolValue(Instance()->ThemeFullMenu.value_for_config()).c_str());
         ini.SetValue("Menu", "MenuPage", Instance()->MenuPage.value_for_config_or("auto").c_str());
+        ini.SetValue("Menu", "Language", Instance()->Language.value_for_config_or("auto").c_str());
+        ImGuiI18n_SetEnabled(LanguageIsChinese(Instance()->Language.value_or_default()));
+        ini.SetValue("Menu", "LogMissingText", GetBoolValue(Instance()->LogMissingText.value_for_config()).c_str());
         ini.SetValue("Menu", "OverlayMenu", GetBoolValue(Instance()->OverlayMenu.value_for_config()).c_str());
 
         auto setting = Instance()->ShortcutKey.value_for_config();

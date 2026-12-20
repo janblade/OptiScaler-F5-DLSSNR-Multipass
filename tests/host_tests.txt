@@ -5,6 +5,12 @@
 # see which other tests already pass and can be added.
 
 baba_sharpen_gpu
+compact_rules_smoke
+i18n_lookup_smoke
+i18n_table_conversions
+theme_rules_smoke
+theme_style_smoke /IOptiScaler\include
+theme_full_smoke
 deferred_module_scan_smoke
 di_filter_smoke
 drs_caller_rule_smoke
@@ -22,6 +28,7 @@ fakehdr_rules_smoke
 f5lut_adjust_smoke
 fg_follow_game_smoke
 fg_status_rule_smoke
+fg_queue_reuse_rule_smoke
 fg_window_rule_smoke
 fsr4_asic_rule_smoke
 game_fsrfg_rule_smoke
@@ -99,6 +106,7 @@ nr_weights_diff_smoke cabinet.lib
 nr_weights_per_model_smoke
 nr_kernel_set_smoke
 nr_kernel_regs_smoke
+nr_kernels_kit_smoke
 nr_safe_start_smoke
 nr_view_swap_smoke
 nr_kernel_fail_files_smoke
@@ -106,6 +114,8 @@ nr_kernel_weights_pick_smoke
 nr_weights_convert_smoke
 nr_engine_rules_smoke
 nr_engine_lists_smoke
+nr_engine_motion_smoke
+nr_engine_motion_warp
 nr_engine_router_smoke
 nr_engine_state_smoke
 opti_sharpen_gpu
@@ -117,12 +127,15 @@ present_rate_meter_smoke
 reframework_compat_smoke
 relative_path_rule_smoke
 retired_features_smoke
+rml_colour_smoke
+rml_shape_mesh_smoke
 sdr_to_hdr_plan_smoke
 sdr_to_hdr_rules_smoke
 sharpen_deferred_barriers_gpu
 status_page_rules_smoke
 swapchain_create_rule_smoke
 ue_low_latency_input_smoke
+xell_fallback_sleep_smoke
 vulkan_route_rule_smoke
 xefg_dynamic_count_smoke
 xess_ue_decode_smoke

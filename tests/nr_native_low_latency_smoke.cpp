@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <initializer_list>
 
 #include <vulkan/vulkan_core.h>
@@ -517,6 +518,27 @@ int main()
         CHECK(PlanCap(cap).owner == CapOwner::Limiter);
         CHECK(PlanCap(cap).minimumIntervalUs == 0);
 
+        // ... f5low above XeLL's 3 generated frames tells it 3 (XL26): XeLL keeps the cap in the frames it counts, 4 per
+        // rendered one (6x, cap 120: 20 rendered, 80 counted)
+        {
+            const auto shown = cap.shownPerRendered;
+            cap.xefgVsync = false;
+            cap.xellCountShort = true;
+            cap.shownPerRendered = 6;
+            CHECK(!XellIdle(cap));
+            CHECK(PlanCap(cap).owner == CapOwner::LowLatency);
+            CHECK(PlanCap(cap).minimumIntervalUs == 12500);
+            cap.shownPerRendered = 5; // 5x: 24 rendered, 96 counted
+            CHECK(PlanCap(cap).minimumIntervalUs == 10417);
+            CHECK(XellCapFps(120.0f, 5, true, true) == 96.0f);
+            CHECK(XellCapFps(120.0f, 5, true, false) == 120.0f);
+            CHECK(XellCapFps(120.0f, 5, false, false) == 24.0f);
+            cap.xefgVsync = true; // ... with V-Sync the limiter keeps it all the same
+            CHECK(PlanCap(cap).owner == CapOwner::Limiter);
+            cap.xellCountShort = false;
+            cap.shownPerRendered = shown;
+        }
+
         // ... V-Sync is XeLL's alone: Reflex in the split keeps its cap
         cap.method = Method::RealReflexWithXefg;
         CHECK(PlanCap(cap).owner == CapOwner::LowLatency);
@@ -940,6 +962,7 @@ int main()
         CHECK(!XellHoldsCap(true, true, false, false));
         CHECK(!XellHoldsCap(false, false, true, true)); // V-Sync: XeLL goes by the refresh rate
         CHECK(!XellHoldsCap(false, true, true, true));
+        CHECK(XellHoldsCap(false, false, true, false)); // also when told fewer generated frames than shown (XL26)
 
         // An input that never turned low latency off (a game that only marks frames): XeLL runs and gets the cap
         SleepMode off;
@@ -1010,6 +1033,27 @@ int main()
         CHECK(EffectiveInput(Input::Auto, false) == Input::Auto);
         for (auto input : { Input::Game, Input::OptiScaler, Input::Off })
             CHECK(EffectiveInput(input, true) == input && EffectiveInput(input, false) == input);
+
+        // ...but only while something makes the latency calls itself: the game's Reflex (any call ever made) or the UE
+        // Low Latency mod. A game that makes none gets OptiScaler's (Auto stays Auto)
+        CHECK(EffectiveInput(Input::Auto, true, true, false) == Input::Game);
+        CHECK(EffectiveInput(Input::Auto, true, false, true) == Input::Game);
+        CHECK(EffectiveInput(Input::Auto, true, false, false) == Input::Auto);
+        CHECK(EffectiveInput(Input::Auto, false, true, true) == Input::Auto);
+        for (auto input : { Input::Game, Input::OptiScaler, Input::Off })
+            CHECK(EffectiveInput(input, true, false, false) == input);
+
+        // Auto staying Auto runs ours in NR + frame generation; Game keeps standing aside
+        {
+            Inputs a;
+            a.f5lowRunning = true;
+            a.xefgRunning = true;
+            a.setting = RuleForInput(EffectiveInput(Input::Auto, true, false, false)).setting;
+            CHECK(Decide(a) == Decision::Run);
+            a.gameCallsReflex = true;
+            a.setting = RuleForInput(EffectiveInput(Input::Auto, true, true, false)).setting;
+            CHECK(Decide(a) == Decision::SettingOff);
+        }
 
         // Ini words: the new key, and the old [DlssNr] NativeLowLatency one
         for (auto input : { Input::Auto, Input::Game, Input::OptiScaler, Input::Off })
@@ -1758,6 +1802,84 @@ int main()
             wrong += pairs[f] != 1;
 
         CHECK(wrong > 0);
+    }
+
+    // ---- the notice "Low latency is off": nothing slept while our frame generation generated ----
+    {
+        NoWaitInputs n;
+        n.ownFrameGenerationGenerates = true;
+        n.msSinceSleep = -1.0; // no sleep ever
+        n.presentsSinceSleep = 100;
+        CHECK(NoWaitNotice(n) == NoWaitReason::NoLatencyCalls);
+
+        // Never without frame generation generating, and never beside DLSS FG's own Reflex
+        auto quiet = n;
+        quiet.ownFrameGenerationGenerates = false;
+        CHECK(NoWaitNotice(quiet) == NoWaitReason::None);
+        quiet = n;
+        quiet.otherOwnsReflex = true;
+        CHECK(NoWaitNotice(quiet) == NoWaitReason::None);
+
+        // 500 ms AND 20 game presents: either alone is not enough
+        auto b = n;
+        b.msSinceSleep = 499.0;
+        CHECK(NoWaitNotice(b) == NoWaitReason::None);
+        b.msSinceSleep = 500.0;
+        b.presentsSinceSleep = 19;
+        CHECK(NoWaitNotice(b) == NoWaitReason::None);
+        b.presentsSinceSleep = 20;
+        CHECK(NoWaitNotice(b) != NoWaitReason::None);
+        b.msSinceSleep = 20.0; // a sleep 20 ms ago: it waits
+        b.presentsSinceSleep = 500;
+        CHECK(NoWaitNotice(b) == NoWaitReason::None);
+
+        // Reasons, in order
+        auto r = n;
+        r.frameCapOnly = true; // Frame cap only, below the cap: calls are made, they do not wait
+        CHECK(NoWaitNotice(r) == NoWaitReason::FrameCapOnly);
+        r.input = Input::Game;
+        CHECK(NoWaitNotice(r) == NoWaitReason::InputGame);
+        r.gameReflexOff = true;
+        CHECK(NoWaitNotice(r) == NoWaitReason::ReflexOffInGame);
+        r.forceDisable = true;
+        CHECK(NoWaitNotice(r) == NoWaitReason::ForceDisable);
+        r.input = Input::Off;
+        CHECK(NoWaitNotice(r) == NoWaitReason::InputOff);
+        for (auto reason : { NoWaitReason::ReflexOffInGame, NoWaitReason::InputGame, NoWaitReason::InputOff,
+                             NoWaitReason::ForceDisable, NoWaitReason::FrameCapOnly, NoWaitReason::NoLatencyCalls })
+            CHECK(NoWaitText(reason)[0] != '\0');
+        CHECK(NoWaitText(NoWaitReason::None)[0] == '\0');
+
+        // The record: a game with Reflex Off calls Sleep every frame, XeLL skips it, nothing is noted
+        SleepRecord rec;
+        for (int i = 0; i < 60; ++i)
+            rec.GamePresent();
+        CHECK(rec.MsSinceSleep(1000.0) < 0.0 && rec.PresentsSinceSleep() == 60);
+        // ...then a sleep that waited 3 ms
+        rec.Ran(1000.0, 3.0);
+        CHECK(rec.MsSinceSleep(1100.0) == 100.0 && rec.PresentsSinceSleep() == 0);
+        for (int i = 0; i < 25; ++i)
+            rec.GamePresent();
+        CHECK(rec.PresentsSinceSleep() == 25);
+
+        // Average wait per game frame since the last look
+        SleepRecord w;
+        WaitWindow win;
+        for (int i = 0; i < 10; ++i)
+        {
+            w.GamePresent();
+            w.Ran(i * 10.0 + 1.0, 2.0);
+        }
+        auto taken = win.Take(w);
+        CHECK(taken.frames == 10 && taken.avgMs > 1.99 && taken.avgMs < 2.01);
+        const auto on = LowLatencyLogText(true, NoWaitReason::None, taken);
+        CHECK(on.find("low latency on") != std::string::npos && on.find("2.00 ms") != std::string::npos &&
+              on.find("10 game frames") != std::string::npos);
+        taken = win.Take(w);
+        CHECK(taken.frames == 0 && taken.avgMs == 0.0);
+        CHECK(LowLatencyLogText(false, NoWaitReason::ReflexOffInGame, taken) ==
+              ", low latency off (Reflex is off in the game)");
+        CHECK(LowLatencyLogText(false, NoWaitReason::None, taken).find("low latency off") != std::string::npos);
     }
 
     printf(fails == 0 ? "nr_native_low_latency_smoke: PASS\n" : "nr_native_low_latency_smoke: %d FAIL\n", fails);

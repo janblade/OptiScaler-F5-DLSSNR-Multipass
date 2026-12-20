@@ -4,6 +4,7 @@
 #include <Config.h>
 #include <upscalers/nvngx/Nvngx_RR.h>
 #include <imgui/ImGuiNotify.hpp>
+#include <upscalers/dlss/DlssInitParamsGuard.h>
 
 PFN_D3D12_CreateFeature DLSSDFeatureDx12::CreateFeature() const
 {
@@ -73,6 +74,8 @@ bool DLSSDFeatureDx12::InitDLSSD(ID3D12GraphicsCommandList* InCommandList, NVSDK
 
     if (CreateFeature() != nullptr)
     {
+        // Our changes to the create block do not outlive this create (it can be the game's, shared)
+        DlssInitParamsGuard initParamsGuard(InParameters);
         ProcessInitParams(InParameters);
 
         _p_dlssdHandle = &_dlssdHandle;

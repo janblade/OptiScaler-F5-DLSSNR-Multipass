@@ -12,6 +12,9 @@
 
 #define VS_VERSION_INFO 1
 
+// Chinese UI font, embedded as RCDATA by OptiScaler.rc (SIL OFL 1.1)
+#define IDR_ZH_FONT 200
+
 // Next default values for new objects
 //
 #ifdef APSTUDIO_INVOKED
@@ -39,7 +42,7 @@
 // compares this against the fork repo's GitHub releases, not VER_MAJOR/MINOR/HOTFIX_VERSION.
 #define NR_RELEASE_MAJOR_VERSION 0
 #define NR_RELEASE_MINOR_VERSION 1
-#define NR_RELEASE_HOTFIX_VERSION 42
+#define NR_RELEASE_HOTFIX_VERSION 43
 #define NR_RELEASE_VERSION_STR                                                                                        \
     STRINGIZE(NR_RELEASE_MAJOR_VERSION) "." STRINGIZE(NR_RELEASE_MINOR_VERSION) "." STRINGIZE(NR_RELEASE_HOTFIX_VERSION)
 

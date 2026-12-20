@@ -14,6 +14,7 @@
 #include <hooks/Vulkan_Hooks.h>
 #include <hooks/Xell_Hooks.h>
 #include <low_latency/input/input_common.h>
+#include <low_latency/low_latency_tech/SleepRecord.h>
 #include <misc/FrameLimit.h>
 #include <misc/IdentifyGpu.h>
 #include <nvapi/NvApiHooks.h>
@@ -201,7 +202,10 @@ Inputs GatherInputs()
           config->DlssNrNativeInput.value_or_default(), config->DlssNrNativeUpscaler.value_or_default() });
     const bool gameUpscaler = GameUpscalerCalledRecently();
     const bool virtualUpscaler = shown == DlssNrNativeMode::Shown::NrAndFrameGeneration && !gameUpscaler;
-    const auto input = EffectiveInput(config->FramerateLowLatencyInput.value_or_default(), virtualUpscaler);
+    // Auto stands aside in NR + frame generation only for someone who makes the calls: the game's Reflex (the latch: it
+    // has called) or the UE Low Latency mod. A game with neither gets ours.
+    const auto input = EffectiveInput(config->FramerateLowLatencyInput.value_or_default(), virtualUpscaler,
+                                      ReflexHooks::gameCalledReflex(), InputCommon::ue_mod_calls());
     const auto rule = RuleForInput(input);
     in.setting = rule.setting;
     in.blockGameLowLatency = rule.blockGameLowLatency && !FrameGenerationNeedsReflex();
@@ -331,6 +335,7 @@ CapInputs FrameCapInputs(Api api)
     in.xefgGenerating = XefgGenerating();
     in.shownPerRendered = XefgShownPerRendered();
     in.xellCountsShown = XellCountsShown();
+    in.xellCountShort = XellCountShort();
     in.driverMultipliesCap = DriverMultipliesReflexCap();
     in.vkF5Low = state.activeFgOutput == FGOutput::F5Low && state.currentVkFG != nullptr;
     in.xefgVsync = state.fgPresentVsync.load(std::memory_order_relaxed);
@@ -469,6 +474,10 @@ void PresentEnd(Api api, IUnknown* device, PresentSource source, bool movesOn)
 {
     if (device == nullptr || State::Instance().isShuttingDown || Ignored(source))
         return;
+
+    // One game frame (frame generation's own presents are Ignored above): the count the notice reads
+    if (movesOn)
+        g_sleepRecord.GamePresent();
 
     const auto decision = Evaluate(api, device);
     const auto previousDecision = g_decision.exchange(decision);
@@ -1061,6 +1070,8 @@ XefgLatency XefgSide()
 
 bool XellCountsShown() { return XeFGProxy::XellCountsShownFrames(); }
 
+bool XellCountShort() { return XeFGProxy::XellCountShort(); }
+
 bool DriverMultipliesReflexCap() { return XeFGProxy::DriverMultipliesReflexCap(); }
 
 uint32_t XefgShownPerRendered()
@@ -1072,6 +1083,34 @@ uint32_t XefgShownPerRendered()
 
     const auto fg = State::Instance().currentFG;
     return ShownPerRendered(XefgGenerating() && fg != nullptr, fg != nullptr ? fg->GetInterpolatedFrameCount() : 0);
+}
+
+NoWaitReason NoWaitNow()
+{
+    auto& state = State::Instance();
+    const auto output = state.activeFgOutput;
+    auto* fg = state.CurrentFG();
+
+    NoWaitInputs in;
+    in.ownFrameGenerationGenerates =
+        (UsesXeFGApi(output) || output == FGOutput::FSRFG) && fg != nullptr && fg->IsGenerating();
+    in.otherOwnsReflex = FrameGenerationNeedsReflex();
+    in.msSinceSleep = g_sleepRecord.MsSinceSleep(Util::MillisecondsNow());
+    in.presentsSinceSleep = g_sleepRecord.PresentsSinceSleep();
+    in.input = Config::Instance()->FramerateLowLatencyInput.value_or_default();
+    in.forceDisable = ForceReflexDisabled();
+    in.gameReflexOff = InputCommon::game_turned_low_latency_off();
+    in.frameCapOnly = InputCommon::active_output() == LowLatencyMode::FpsLimiter;
+    return NoWaitNotice(in);
+}
+
+std::string LowLatencyLogText()
+{
+    static WaitWindow window;
+    const auto waited = window.Take(g_sleepRecord);
+    const bool ran =
+        !NoSleepRan(g_sleepRecord.MsSinceSleep(Util::MillisecondsNow()), g_sleepRecord.PresentsSinceSleep());
+    return native::lowlatency::LowLatencyLogText(ran, NoWaitNow(), waited);
 }
 
 Status GetStatus()

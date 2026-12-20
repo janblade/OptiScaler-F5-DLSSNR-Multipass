@@ -104,6 +104,17 @@ F5Low::Status F5Low::QueryStatus()
     return status;
 }
 
+double F5Low::PresentToGenerationMs()
+{
+    const HMODULE module = loadedModule.load(std::memory_order_acquire);
+    if (module == nullptr)
+        return -1.0;
+
+    using PFN_f5lowPresentToGenerationMs = double(__cdecl*)();
+    const auto waitMs = (PFN_f5lowPresentToGenerationMs) GetProcAddress(module, "f5lowPresentToGenerationMs");
+    return waitMs != nullptr ? waitMs() : -1.0;
+}
+
 void F5Low::LogStatus()
 {
     static std::atomic<int> last { -2 };

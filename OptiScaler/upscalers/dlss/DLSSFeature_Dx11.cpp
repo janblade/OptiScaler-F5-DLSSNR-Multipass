@@ -4,6 +4,7 @@
 #include <imgui/ImGuiNotify.hpp>
 
 #include <dxgi.h>
+#include <upscalers/dlss/DlssInitParamsGuard.h>
 
 PFN_D3D11_CreateFeature DLSSFeatureDx11::CreateFeature() const
 {
@@ -77,6 +78,8 @@ bool DLSSFeatureDx11::InitInternal(ID3D11DeviceContext* InContext, NVSDK_NGX_Par
 
         if (CreateFeature() != nullptr)
         {
+            // Our changes to the create block do not outlive this create (it can be the game's, shared)
+            DlssInitParamsGuard initParamsGuard(InParameters);
             ProcessInitParams(InParameters);
 
             _p_dlssHandle = &_dlssHandle;

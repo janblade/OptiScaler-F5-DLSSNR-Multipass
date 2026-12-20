@@ -1,6 +1,7 @@
 #include "pch.h"
 #include <dlssnr/DlssNr.h>
 #include "FG_Hooks.h"
+#include "ResizeBuffersRule.h"
 #include <Config.h>
 #include <output/SdrToHdr_Create.h>
 
@@ -1361,6 +1362,82 @@ HRESULT FGHooks::hkGetFullscreenState(IDXGISwapChain* This, BOOL* pFullscreen, I
     return result;
 }
 
+static void ResolveZeroResizeSize(IDXGISwapChain* swapChain, const char* api, UINT& width, UINT& height)
+{
+    if ((width != 0 && height != 0) || !swapChain || State::Instance().activeFgOutput != FGOutput::DLSSG ||
+        swapChain != State::Instance().currentFGSwapchain)
+        return;
+
+    // Called before ResizeScope acquires any OptiScaler mutex (AGENTS.md rule 4).
+    bool haveDesc = false;
+    UINT descWidth = 0;
+    UINT descHeight = 0;
+    HWND hwnd = nullptr;
+
+    {
+        IDXGISwapChain1* sc1 = nullptr;
+        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1 != nullptr)
+        {
+            DXGI_SWAP_CHAIN_DESC1 desc1 {};
+            if (SUCCEEDED(sc1->GetDesc1(&desc1)))
+            {
+                haveDesc = true;
+                descWidth = desc1.Width;
+                descHeight = desc1.Height;
+            }
+
+            HWND scHwnd = nullptr;
+            if (SUCCEEDED(sc1->GetHwnd(&scHwnd)) && scHwnd != nullptr)
+                hwnd = scHwnd;
+
+            sc1->Release();
+        }
+
+        if (!haveDesc || hwnd == nullptr)
+        {
+            DXGI_SWAP_CHAIN_DESC desc {};
+            if (SUCCEEDED(swapChain->GetDesc(&desc)))
+            {
+                if (!haveDesc)
+                {
+                    haveDesc = true;
+                    descWidth = desc.BufferDesc.Width;
+                    descHeight = desc.BufferDesc.Height;
+                }
+                if (hwnd == nullptr && desc.OutputWindow != nullptr)
+                    hwnd = desc.OutputWindow;
+            }
+        }
+    }
+
+    RECT client {};
+    bool haveClient = false;
+    UINT clientWidth = 0;
+    UINT clientHeight = 0;
+    if (!hwnd || !IsWindow(hwnd))
+        return;
+
+    const bool minimized = IsIconic(hwnd) != FALSE;
+    if (!minimized && GetClientRect(hwnd, &client))
+    {
+        haveClient = true;
+        clientWidth = client.right > client.left ? (UINT) (client.right - client.left) : 0u;
+        clientHeight = client.bottom > client.top ? (UINT) (client.bottom - client.top) : 0u;
+    }
+
+    const auto resolved = ResizeBuffersRule::ResolveZeroDimensions(width, height, haveClient, clientWidth, clientHeight,
+                                                                   haveDesc, descWidth, descHeight);
+    if (!resolved.width || !resolved.height)
+    {
+        LOG_WARN("DLSSG {}: keeping {}x{} (no usable size)", api, width, height);
+        return;
+    }
+
+    LOG_INFO("DLSSG {}: {}x{} -> {}x{} minimized={}", api, width, height, resolved.width, resolved.height, minimized);
+    width = resolved.width;
+    height = resolved.height;
+}
+
 HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat,
                                  UINT SwapChainFlags)
 {
@@ -1408,6 +1485,8 @@ HRESULT FGHooks::hkResizeBuffers(IDXGISwapChain* This, UINT BufferCount, UINT Wi
             }
         }
     }
+
+    ResolveZeroResizeSize(This, "ResizeBuffers", Width, Height);
 
     LOG_DEBUG("BufferCount: {}, Width: {}, Height: {}, NewFormat:{}, SwapChainFlags: {:X}", BufferCount, Width, Height,
               (UINT) NewFormat, SwapChainFlags);
@@ -1666,6 +1745,8 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
             }
         }
     }
+
+    ResolveZeroResizeSize(This, "ResizeBuffers1", Width, Height);
 
     LOG_DEBUG("BufferCount: {}, Width: {}, Height: {}, NewFormat:{}, SwapChainFlags: {:X}, Caller: {}", BufferCount,
               Width, Height, (UINT) Format, SwapChainFlags, Util::WhoIsTheCaller(_ReturnAddress()));

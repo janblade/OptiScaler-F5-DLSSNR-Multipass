@@ -126,6 +126,7 @@ plugin_registry_smoke
 present_rate_meter_smoke
 reframework_compat_smoke
 relative_path_rule_smoke
+resize_buffers_rule_smoke
 retired_features_smoke
 rml_colour_smoke
 rml_shape_mesh_smoke

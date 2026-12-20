@@ -394,6 +394,17 @@ bool Sl_Inputs::reportResource(const sl::ResourceTag& tag, void* cmdBuffer, uint
             frameIndex = _currentIndex;
         }
     }
+    else if (state.activeFgInput == FGInput::DLSSG && state.activeFgOutput == FGOutput::DLSSG &&
+             state.currentFG != nullptr && tag.lifecycle == sl::eOnlyValidNow &&
+             (type == FG_ResourceType::Depth || type == FG_ResourceType::Velocity) &&
+             config->FGAllowedFrameAhead.value_or_default() == 1 &&
+             fgOutput->FrameCount() - fgOutput->LastDispatchedFrame() == 2 &&
+             _stricmp(state.gameExe.c_str(), "CrimsonDesert.exe") == 0)
+    {
+        // Untimed slSetTag follows this frame's constants. Predicting dispatch before its
+        // first tag is stored would keep both the resource and dispatch one frame behind.
+        frameIndex = fgOutput->GetIndex();
+    }
     else
     {
         frameIndex = fgOutput->GetIndexWillBeDispatched();

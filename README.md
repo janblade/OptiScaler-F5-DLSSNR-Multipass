@@ -15,6 +15,7 @@ This is an experimental community version of OptiScaler. Results and game suppor
 - Apply it more than once, with different settings each time. Extra passes cost more performance.
 - Lower the model resolution to reduce the performance cost.
 - Use Superior Scaling (Upscale Mode) to enlarge reduced-resolution NR with a private DLSS that steadies it over time (DirectX 12, NVIDIA DLSS).
+- Use the small **Compact view** of the menu, pick a [theme](docs/THEMES.md), or switch the menu to Simplified Chinese.
 - Switch plugins on or off on the **Plugins** page: see which `*.asi` plugins loaded or failed, disable one without touching the file, and turn the built-in multi frame generation unlock on per GPU family (off by default, no extra file needed). Changes apply at the next start. See [Plugins page](docs/PLUGINS.md).
 
 ## What you need
@@ -24,6 +25,10 @@ An NVIDIA RTX 20, 30, 40 or 50-series GPU and a supported 64-bit game. Older car
 Download the NVIDIA model file, `nvngx_dlssnr.dll`, separately. The file you need depends on your GPU. The [setup guide](INSTALL-DLSSNR.md#choose-the-correct-runtime) explains which one to use and how to check it.
 
 ## Install on Windows
+
+**The easy way:** download `OptiScaler-F5-Setup.exe` from the [latest release](https://github.com/janblade/OptiScaler-F5-DLSSNR-Multipass/releases/latest) and run it. It gets the release and the model file for your card, shows every change first, backs up what it replaces, and can remove everything again. It is not signed, so Windows may warn you. [More about the setup](installer/README.md).
+
+By hand:
 
 1. Close the game and back up any existing mod files.
 2. Download the release ZIP and extract **all files** beside the game's executable.

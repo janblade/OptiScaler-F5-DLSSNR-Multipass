@@ -3,15 +3,15 @@
 A small Windows app that puts an OptiScaler-F5 release zip into a game folder, shows every change first, and takes
 it out again exactly. Tauri 2 (Rust core + WebView2 window), GPL-3.0 like the rest of the repository.
 
-The setup ships inside the release zip and installs the release it came in. It is also a separate download on the
-release page: run alone, it downloads the release you pick.
+The setup is a separate download on the release page, `OptiScaler-F5-Setup.exe`. Run alone, it downloads the release you
+pick. Put into an extracted release folder, it installs that release.
 
 ## For players
 
-With the setup alone: run it, press "Get the latest release", and go on with step 3. With the release zip:
+Run it, press "Get the latest release", and go on with step 3. With a release zip you already have:
 
 1. Download the release zip and extract the whole zip to a folder (right-click, Extract All).
-2. Run `OptiScaler-F5 Setup.exe` from the extracted folder. Do not run it from inside the zip: Windows then copies only
+2. Put `OptiScaler-F5-Setup.exe` into the extracted folder and run it there. Do not run it from inside the zip: Windows then copies only
    the setup to a temporary folder and the setup tells you to extract first.
 3. Pick the game's .exe, read the change list, press Set up this game.
 

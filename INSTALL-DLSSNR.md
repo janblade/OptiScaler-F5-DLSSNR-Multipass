@@ -81,6 +81,9 @@ Get-FileHash .\nvngx_dlssnr.dll -Algorithm SHA256
 
 ## Install
 
+The setup program, `OptiScaler-F5-Setup.exe` on the release page, does all of this for you and can undo it
+([how it works](installer/README.md)). By hand:
+
 1. Close the game and its launcher.
 2. Find the directory containing the real game executable, which is often below the game's root.
 3. Back up any existing proxy DLL, `OptiScaler.ini`, and OptiScaler installation.

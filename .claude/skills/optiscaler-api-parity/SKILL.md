@@ -38,7 +38,7 @@ Paths:
    D3D11 frame generation bridge cannot work on it.
 6. **Build wiring:** a new source file goes into BOTH `OptiScaler/OptiScaler.vcxproj` and `.vcxproj.filters`; a new file
    under `Licenses/` goes into the Release copy list in `OptiScaler.vcxproj`; a new host test goes into
-   `tests/host_tests.txt`.
+   `tests/host_tests.txt`; menu text goes through `translations/zh-strings.json` and `tools/make_i18n_table.py`.
 7. **Say what was not run.** "Built, host tests pass, not run on Vulkan" is a good PR line; claiming parity without a run
    on that path is not.
 

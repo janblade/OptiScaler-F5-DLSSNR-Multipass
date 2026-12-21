@@ -665,6 +665,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="misc\RelativePathRule.h" />
     <ClInclude Include="misc\ExeTlsCallbacks.h" />
     <ClInclude Include="menu\MenuLifetimeRule.h" />
+    <ClInclude Include="menu\FfxVersionCombo.h" />
     <ClInclude Include="misc\Quirks.h" />
     <ClInclude Include="OwnedMutex.h" />
     <ClInclude Include="proxies\D3D12_Proxy.h" />

@@ -446,6 +446,9 @@
     <ClInclude Include="menu\MenuLifetimeRule.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="menu\FfxVersionCombo.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="inputs\FfxApi_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>

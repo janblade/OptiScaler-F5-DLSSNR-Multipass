@@ -8,6 +8,7 @@
 #include "NotificationsPage.h"
 #include "StatusPage.h"
 #include "PluginsPage.h"
+#include "FfxVersionCombo.h"
 #include <framegen/dlssg/DlssgTelemetry.h>
 #include <dlssnr/DlssNr_ExposureScan.h>
 
@@ -15,8 +16,6 @@
 
 #include <algorithm>
 #include <cfloat>
-#include <climits>
-#include <vector>
 #include <ctime>
 
 #include <dlssnr/DlssNr.h>
@@ -251,20 +250,6 @@ static Upscaler currentBackend = Upscaler::Reset;
 static std::string currentBackendName = "";
 static int refreshRate = 0;
 static ImVec2 lastPosition(-1000.0f, -1000.0f);
-
-// The SDK can expose no versions, or a different set after a provider switch.
-// Hide only the selector until both parallel arrays describe the same entries.
-static int PrepareFfxVersionCombo(const std::vector<const char*>& names, size_t idCount, int configured, int& selected)
-{
-    if (names.empty() || names.size() != idCount || idCount > INT_MAX ||
-        std::find(names.begin(), names.end(), nullptr) != names.end())
-        return 0;
-
-    const int count = static_cast<int>(idCount);
-    if (selected < 0 || selected >= count)
-        selected = std::clamp(configured, 0, count - 1);
-    return count;
-}
 
 // How many frames DLSS frame generation adds per real frame (0: off). A game's own DLSS frame generation reports it on
 // each evaluate; OptiScaler's own DLSSG output (OptiFG input, e.g. Optical F5Low's upscaler) gets no such report back,
@@ -3837,8 +3822,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             ImGui::SeparatorText("FFX Settings");
 
             const int versionCount =
-                PrepareFfxVersionCombo(state.ffxUpscalerVersionNames, state.ffxUpscalerVersionIds.size(),
-                                       config->FfxUpscalerIndex.value_or_default(), _ffxUpscalerIndex);
+                ffxcombo::PrepareVersionCombo(state.ffxUpscalerVersionNames, state.ffxUpscalerVersionIds.size(),
+                                              config->FfxUpscalerIndex.value_or_default(), _ffxUpscalerIndex);
             if (versionCount > 0)
             {
                 ImGui::PushItemWidth(135.0f * menuResScale);
@@ -5606,8 +5591,9 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
         {
             ImGui::SeparatorText("Frame Generation (FSR FG)");
 
-            const int versionCount = PrepareFfxVersionCombo(state.ffxFGVersionNames, state.ffxFGVersionIds.size(),
-                                                            config->FfxFGIndex.value_or_default(), _ffxFGIndex);
+            const int versionCount =
+                ffxcombo::PrepareVersionCombo(state.ffxFGVersionNames, state.ffxFGVersionIds.size(),
+                                              config->FfxFGIndex.value_or_default(), _ffxFGIndex);
             if (versionCount > 0)
             {
                 ImGui::PushItemWidth(135.0f * menuResScale);
@@ -7163,8 +7149,9 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
             if (activeNvngxFg == FGNvngxReplacement::FFX || activeNvngxFg == FGNvngxReplacement::Combo)
             {
-                const int versionCount = PrepareFfxVersionCombo(state.ffxFGVersionNames, state.ffxFGVersionIds.size(),
-                                                                config->FfxFGIndex.value_or_default(), _ffxFGIndex);
+                const int versionCount =
+                    ffxcombo::PrepareVersionCombo(state.ffxFGVersionNames, state.ffxFGVersionIds.size(),
+                                                  config->FfxFGIndex.value_or_default(), _ffxFGIndex);
                 if (versionCount > 0)
                 {
                     ImGui::PushItemWidth(135.0f * menuResScale);

@@ -26,6 +26,7 @@ f5low_vk_rules_smoke
 f5low_vu_route_smoke
 fakehdr_rules_smoke
 f5lut_adjust_smoke
+ffx_version_combo_smoke
 fg_follow_game_smoke
 fg_status_rule_smoke
 fg_queue_reuse_rule_smoke

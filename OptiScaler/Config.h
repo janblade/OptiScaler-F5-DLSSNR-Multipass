@@ -1537,6 +1537,7 @@ class Config
 
     // XeFG
     CustomOptional<bool> FGXeFGIgnoreInitChecks { false };
+    CustomOptional<float, NoDefault> FGXeFGSceneChangeThreshold; // auto: no call, Intel's default 0.7
     CustomOptional<int> FGXeFGMaxInterpolations { 5 };
     CustomOptional<int> FGXeFGInterpolationCount { 1 };
 

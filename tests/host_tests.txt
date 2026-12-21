@@ -138,6 +138,7 @@ ue_low_latency_input_smoke
 xell_fallback_sleep_smoke
 vulkan_route_rule_smoke
 xefg_dynamic_count_smoke
+xefg_scene_threshold_smoke
 xess_ue_decode_smoke
 model_tap_core_smoke
 model_tap_gen_smoke

@@ -6,6 +6,7 @@
 
 #include <hooks/FG_Hooks.h>
 #include <hooks/ResizeBuffersRule.h>
+#include <hooks/SwapChainSizeLookup.h>
 #include <menu/menu_overlay_dx.h>
 #include <wrapped/wrapped_factory.h>
 #include <native/NativeDriverDx11.h>
@@ -645,36 +646,10 @@ static void KeepSizeWhileWindowTiny(IDXGISwapChain* swapChain, HWND window, UINT
              clientWidth, clientHeight, haveClient, window != nullptr && IsIconic(window),
              window != nullptr && IsWindowVisible(window));
 
-    bool haveDesc = false;
-    UINT descWidth = 0;
-    UINT descHeight = 0;
-
-    if (swapChain != nullptr)
-    {
-        IDXGISwapChain1* sc1 = nullptr;
-        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1 != nullptr)
-        {
-            DXGI_SWAP_CHAIN_DESC1 desc1 {};
-            if (SUCCEEDED(sc1->GetDesc1(&desc1)))
-            {
-                haveDesc = true;
-                descWidth = desc1.Width;
-                descHeight = desc1.Height;
-            }
-            sc1->Release();
-        }
-
-        if (!haveDesc)
-        {
-            DXGI_SWAP_CHAIN_DESC current {};
-            if (SUCCEEDED(swapChain->GetDesc(&current)))
-            {
-                haveDesc = true;
-                descWidth = current.BufferDesc.Width;
-                descHeight = current.BufferDesc.Height;
-            }
-        }
-    }
+    const SwapChainSize scSize = LookupSwapChainSize(swapChain, false);
+    const bool haveDesc = scSize.haveDesc;
+    const UINT descWidth = scSize.width;
+    const UINT descHeight = scSize.height;
 
     const auto resolved = ResizeBuffersRule::ResolveZeroDimensions(width, height, haveClient, clientWidth, clientHeight,
                                                                    haveDesc, descWidth, descHeight);

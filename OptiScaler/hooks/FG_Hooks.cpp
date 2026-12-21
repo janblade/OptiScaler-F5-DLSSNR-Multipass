@@ -2,6 +2,7 @@
 #include <dlssnr/DlssNr.h>
 #include "FG_Hooks.h"
 #include "ResizeBuffersRule.h"
+#include "SwapChainSizeLookup.h"
 #include <Config.h>
 #include <output/SdrToHdr_Create.h>
 
@@ -1369,46 +1370,11 @@ static void ResolveZeroResizeSize(IDXGISwapChain* swapChain, const char* api, UI
         return;
 
     // Called before ResizeScope acquires any OptiScaler mutex (AGENTS.md rule 4).
-    bool haveDesc = false;
-    UINT descWidth = 0;
-    UINT descHeight = 0;
-    HWND hwnd = nullptr;
-
-    {
-        IDXGISwapChain1* sc1 = nullptr;
-        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc1))) && sc1 != nullptr)
-        {
-            DXGI_SWAP_CHAIN_DESC1 desc1 {};
-            if (SUCCEEDED(sc1->GetDesc1(&desc1)))
-            {
-                haveDesc = true;
-                descWidth = desc1.Width;
-                descHeight = desc1.Height;
-            }
-
-            HWND scHwnd = nullptr;
-            if (SUCCEEDED(sc1->GetHwnd(&scHwnd)) && scHwnd != nullptr)
-                hwnd = scHwnd;
-
-            sc1->Release();
-        }
-
-        if (!haveDesc || hwnd == nullptr)
-        {
-            DXGI_SWAP_CHAIN_DESC desc {};
-            if (SUCCEEDED(swapChain->GetDesc(&desc)))
-            {
-                if (!haveDesc)
-                {
-                    haveDesc = true;
-                    descWidth = desc.BufferDesc.Width;
-                    descHeight = desc.BufferDesc.Height;
-                }
-                if (hwnd == nullptr && desc.OutputWindow != nullptr)
-                    hwnd = desc.OutputWindow;
-            }
-        }
-    }
+    const SwapChainSize scSize = LookupSwapChainSize(swapChain, true);
+    const bool haveDesc = scSize.haveDesc;
+    const UINT descWidth = scSize.width;
+    const UINT descHeight = scSize.height;
+    const HWND hwnd = scSize.hwnd;
 
     RECT client {};
     bool haveClient = false;

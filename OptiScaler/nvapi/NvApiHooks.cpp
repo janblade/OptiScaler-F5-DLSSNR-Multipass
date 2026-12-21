@@ -196,15 +196,17 @@ NvAPI_Status __stdcall NvApiHooks::hkNvAPI_DRS_GetSetting(NvDRSSessionHandle hSe
             const auto callerFile = CallerModuleFileName(caller);
 
             if (drscaller::ShouldLogOtaOverrideLeftAsIs(
-                    settingId, pSetting->u32CurrentValue, State::Instance().IsOptiStreamlineModule(CallerModuleHandle(caller)),
+                    settingId, pSetting->u32CurrentValue,
+                    State::Instance().IsOptiStreamlineModule(CallerModuleHandle(caller)),
                     drscaller::IsF5LowStreamline(callerFile), State::Instance().activeFgOutput == FGOutput::DLSSG,
                     State::Instance().externalFrameGeneration))
             {
                 static std::atomic<bool> logged { false };
                 if (!logged.exchange(true))
-                    LOG_INFO("SL_DLSS_OVERRIDE is {} for this game and FG Output is DLSS-G; read by '{}', value left as "
-                             "is (not one of OptiScaler's Streamline modules)",
-                             pSetting->u32CurrentValue, wstring_to_string(callerFile));
+                    LOG_INFO(
+                        "SL_DLSS_OVERRIDE is {} for this game and FG Output is DLSS-G; read by '{}', value left as "
+                        "is (not one of OptiScaler's Streamline modules)",
+                        pSetting->u32CurrentValue, wstring_to_string(callerFile));
             }
         }
 #ifdef LOG_ALL_DRS_GET_CALLS

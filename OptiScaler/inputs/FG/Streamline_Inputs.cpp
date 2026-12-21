@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Streamline_Inputs.h"
+#include "UntimedTagRule.h"
 #include <Config.h>
 #include <resource_tracking/ResTrack_dx12.h>
 #include <magic_enum.hpp>
@@ -339,6 +340,8 @@ bool Sl_Inputs::reportResource(const sl::ResourceTag& tag, void* cmdBuffer, uint
 
     static const bool ignoreValidUntilEvaluateForFG =
         State::Instance().gameQuirks[GameQuirk::IgnoreValidUntilEvaluateForFG];
+    static const bool untimedDepthMvToCurrentFrame =
+        State::Instance().gameQuirks[GameQuirk::UntimedDepthMvToCurrentFrame];
 
     // eValidUntilEvaluate is usually used for upscaling, not FG
     // we could track multiple versions of the same resource for the same frame id
@@ -393,6 +396,22 @@ bool Sl_Inputs::reportResource(const sl::ResourceTag& tag, void* cmdBuffer, uint
             LOG_WARN("Frame ID {} not found in tracking, using current index {}", frameId, _currentIndex);
             frameIndex = _currentIndex;
         }
+    }
+    else if (UntimedTagRule::UseCurrentSlot(
+                 { .quirkOn = untimedDepthMvToCurrentFrame,
+                   .inputIsDlssg = state.activeFgInput == FGInput::DLSSG,
+                   .outputIsDlssg = state.activeFgOutput == FGOutput::DLSSG,
+                   .d3d12FgPresent = state.currentFG != nullptr,
+                   .validNow = tag.lifecycle == sl::eOnlyValidNow,
+                   .depthOrVelocity = type == FG_ResourceType::Depth || type == FG_ResourceType::Velocity,
+                   .allowedFrameAhead = config->FGAllowedFrameAhead.value_or_default(),
+                   .dispatchGap = (long long) fgOutput->FrameCount() - (long long) fgOutput->LastDispatchedFrame(),
+                   .hasFrameId = false }))
+    {
+        // Untimed slSetTag follows this frame's constants. Predicting dispatch before its
+        // first tag is stored would keep both the resource and dispatch one frame behind.
+        // Only depth and motion follow this rule; other untimed tags keep the old slot choice.
+        frameIndex = fgOutput->GetIndex();
     }
     else
     {

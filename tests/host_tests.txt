@@ -127,6 +127,7 @@ plugin_registry_smoke
 present_rate_meter_smoke
 reframework_compat_smoke
 relative_path_rule_smoke
+resize_buffers_rule_smoke
 retired_features_smoke
 rml_colour_smoke
 rml_shape_mesh_smoke
@@ -136,6 +137,7 @@ sharpen_deferred_barriers_gpu
 status_page_rules_smoke
 swapchain_create_rule_smoke
 ue_low_latency_input_smoke
+untimed_tag_rule_smoke
 xell_fallback_sleep_smoke
 vulkan_route_rule_smoke
 xefg_dynamic_count_smoke

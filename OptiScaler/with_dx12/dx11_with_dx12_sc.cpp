@@ -5,6 +5,8 @@
 #include <with_dx12/dx11_with_dx12_sync.h>
 
 #include <hooks/FG_Hooks.h>
+#include <hooks/ResizeBuffersRule.h>
+#include <hooks/SwapChainSizeLookup.h>
 #include <menu/menu_overlay_dx.h>
 #include <wrapped/wrapped_factory.h>
 #include <native/NativeDriverDx11.h>
@@ -634,34 +636,39 @@ static void KeepSizeWhileWindowTiny(IDXGISwapChain* swapChain, HWND window, UINT
     if (width != 0 && height != 0)
         return;
 
+    // Called before presentResizeLock is acquired (AGENTS.md rule 4: no swap-chain calls under our locks).
     RECT client {};
     const bool haveClient = window != nullptr && GetClientRect(window, &client);
+    const UINT clientWidth = haveClient && client.right > client.left ? (UINT) (client.right - client.left) : 0u;
+    const UINT clientHeight = haveClient && client.bottom > client.top ? (UINT) (client.bottom - client.top) : 0u;
 
     LOG_INFO("ResizeBuffers 0x0: window {:X} client {}x{} (read {}), iconic {}, visible {}", (uintptr_t) window,
-             client.right, client.bottom, haveClient, window != nullptr && IsIconic(window),
+             clientWidth, clientHeight, haveClient, window != nullptr && IsIconic(window),
              window != nullptr && IsWindowVisible(window));
 
-    if (!haveClient || swapChain == nullptr)
+    const SwapChainSize scSize = LookupSwapChainSize(swapChain, false);
+    const bool haveDesc = scSize.haveDesc;
+    const UINT descWidth = scSize.width;
+    const UINT descHeight = scSize.height;
+
+    const auto resolved = ResizeBuffersRule::ResolveZeroDimensions(width, height, haveClient, clientWidth, clientHeight,
+                                                                   haveDesc, descWidth, descHeight);
+    if (!resolved.changed)
         return;
 
-    // A real window: say its size ourselves. The swapchain behind the bridge came out 1x1 from a 0x0 here (Call to Arms leaving
-    // exclusive full screen, window 2560x1440).
-    if (client.right >= 16 && client.bottom >= 16)
+    if (!haveClient || clientWidth < ResizeBuffersRule::kMinWindowExtent ||
+        clientHeight < ResizeBuffersRule::kMinWindowExtent)
     {
-        width = (UINT) client.right;
-        height = (UINT) client.bottom;
-        return;
+        LOG_WARN("ResizeBuffers 0x0 with a {}x{} window: keeping {}x{}", clientWidth, clientHeight, resolved.width,
+                 resolved.height);
     }
 
-    DXGI_SWAP_CHAIN_DESC current {};
+    width = resolved.width;
+    height = resolved.height;
 
-    if (FAILED(swapChain->GetDesc(&current)))
-        return;
-
-    LOG_WARN("ResizeBuffers 0x0 with a {}x{} window: keeping {}x{}", client.right, client.bottom,
-             current.BufferDesc.Width, current.BufferDesc.Height);
-    width = current.BufferDesc.Width;
-    height = current.BufferDesc.Height;
+    static std::atomic_bool logged { false };
+    if (!logged.exchange(true))
+        LOG_INFO("ResizeBuffers 0x0 resolved to {}x{}", width, height);
 }
 
 HRESULT STDMETHODCALLTYPE Dx11wDx12SC::ResizeBuffers(UINT BufferCount, UINT Width, UINT Height, DXGI_FORMAT NewFormat,

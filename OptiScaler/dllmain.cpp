@@ -1555,6 +1555,8 @@ static void printQuirks(flag_set<GameQuirk>& quirks)
         stringQuirks.push_back("Keep DLSS/XeSS at the max FFX upscale size");
     if (quirks & GameQuirk::DeferStreamlineUntilRenderApi)
         stringQuirks.push_back("Defer Streamline until the rendering API is known (RDR2)");
+    if (quirks & GameQuirk::UntimedDepthMvToCurrentFrame)
+        stringQuirks.push_back("Put untimed depth and motion vector tags into the current frame slot for FG");
 
     state->detectedQuirks.append_range(stringQuirks);
     for (auto& stringQuirk : stringQuirks)

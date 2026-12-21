@@ -79,6 +79,10 @@ enum class GameQuirk : uint64_t
     // RDR2 creates D3D12 probe devices even when it renders with Vulkan: Streamline picks its API at the real swapchain
     DeferStreamlineUntilRenderApi,
 
+    // Streamline DLSS-G input to DLSS-G output: depth and motion tags sent without a frame id go to the current slot
+    // when the dispatch is two frames behind (inputs/FG/UntimedTagRule.h)
+    UntimedDepthMvToCurrentFrame,
+
     // Don't forget to add the new entry to printQuirks
     _
 };
@@ -428,7 +432,7 @@ static const QuirkEntry quirkTable[] = {
 
     // Crimson Desert
     // Spoofing disabled due to "unsupported GPU" error
-    QUIRK_ENTRY("crimsondesert.exe", GameQuirk::DisableDxgiSpoofing),
+    QUIRK_ENTRY("crimsondesert.exe", GameQuirk::DisableDxgiSpoofing, GameQuirk::UntimedDepthMvToCurrentFrame),
 
     // Assassin's Creed Mirage
     // Game not loading SL plugin even while spoofing, also avoids the "unsupported video driver" notification,

@@ -19,8 +19,6 @@
 
 #include <wrl/client.h>
 
-#include <atomic>
-
 #pragma comment(lib, "Version.lib")
 
 class StreamlineProxy
@@ -329,18 +327,12 @@ class StreamlineProxy
             device = original.Get();
         }
 
-        ScopedInitThread initScope;
         return bind ? SetD3DDeviceAndBind(device) : _slSetD3DDevice(device);
     }
 
     static sl::Result SetD3DDeviceAndBind(void* device)
     {
-        sl::Result result;
-        {
-            ScopedInitThread initScope;
-            result = _slSetD3DDevice(device);
-        }
-
+        auto result = _slSetD3DDevice(device);
         if (result != sl::Result::eOk || !_isD3D12Requested)
             return result;
 
@@ -456,11 +448,9 @@ class StreamlineProxy
             State::DisableChecks(owner);
         }
 
-        sl::Result initResult;
-        {
-            ScopedInitThread initScope { /*slInit=*/true };
-            initResult = StreamlineProxy::Init()(pref, sl::kSDKVersion);
-        }
+        _isInitializing = true;
+        auto initResult = StreamlineProxy::Init()(pref, sl::kSDKVersion);
+        _isInitializing = false;
 
         State::EnableChecks(owner);
 
@@ -515,12 +505,7 @@ class StreamlineProxy
         if (!_isVulkanRequested || _slSetVulkanInfo == nullptr)
             return false;
 
-        sl::Result result;
-        {
-            ScopedInitThread initScope;
-            result = _slSetVulkanInfo(info);
-        }
-
+        auto result = _slSetVulkanInfo(info);
         LOG_INFO("slSetVulkanInfo result: {}", (int) result);
 
         _isVulkanInited = result == sl::Result::eOk && BindActiveFeatures() && DisableReflex();
@@ -554,11 +539,7 @@ class StreamlineProxy
         pref.flags |= sl::PreferenceFlags::eUseManualHooking;
         pref.flags |= sl::PreferenceFlags::eUseFrameBasedResourceTagging;
 
-        sl::Result initResult;
-        {
-            ScopedInitThread initScope;
-            initResult = StreamlineProxy::Init()(pref, sl::kSDKVersion);
-        }
+        auto initResult = StreamlineProxy::Init()(pref, sl::kSDKVersion);
 
         if (initResult == sl::Result::eOk)
         {
@@ -575,14 +556,7 @@ class StreamlineProxy
     static bool IsD3D12Inited() { return _isD3D12Inited; }
 
     // Its plugins create temporary Vulkan instances while loading
-    // Same meaning as before the thread guard: only while InitStreamline's slInit runs, on any thread
-    static bool IsInitializing() { return _slInitDepth.load(std::memory_order_acquire) > 0; }
-
-    // True only on the thread currently inside OptiScaler's own Streamline init/device setup
-    static bool IsInitializingOnCurrentThread()
-    {
-        return _initThreadId.load(std::memory_order_acquire) == GetCurrentThreadId();
-    }
+    static bool IsInitializing() { return _isInitializing; }
 
     static PFN_slInit Init() { return _slInit; }
     static PFN_slShutdown Shutdown() { return _slShutdown; }
@@ -630,32 +604,7 @@ class StreamlineProxy
     inline static bool _isD3D12Requested = false;
     inline static bool _isVulkanInited = false;
     inline static bool _isVulkanRequested = false;
-    inline static std::atomic<DWORD> _initThreadId { 0 };
-    inline static std::atomic<int> _slInitDepth { 0 };
-
-    class ScopedInitThread
-    {
-      public:
-        explicit ScopedInitThread(bool slInit = false)
-            : _prev(_initThreadId.exchange(GetCurrentThreadId(), std::memory_order_acq_rel)), _slInit(slInit)
-        {
-            if (_slInit)
-                _slInitDepth.fetch_add(1, std::memory_order_acq_rel);
-        }
-        ~ScopedInitThread()
-        {
-            if (_slInit)
-                _slInitDepth.fetch_sub(1, std::memory_order_acq_rel);
-            _initThreadId.store(_prev, std::memory_order_release);
-        }
-
-        ScopedInitThread(const ScopedInitThread&) = delete;
-        ScopedInitThread& operator=(const ScopedInitThread&) = delete;
-
-      private:
-        DWORD _prev;
-        bool _slInit;
-    };
+    inline static bool _isInitializing = false;
 
     // Interposer
     inline static PFN_slInit _slInit = nullptr;

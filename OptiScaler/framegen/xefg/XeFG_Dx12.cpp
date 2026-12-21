@@ -15,6 +15,7 @@
 #include <misc/DeferredRelease.h>
 #include <framegen/mfgunlock/MfgUnlock.h>
 #include <framegen/f5low/F5Low.h>
+#include "XeFG_SceneThreshold.h"
 #include <imgui/ImGuiNotify.hpp>
 #include <framegen/GameFsrFgRule.h>
 #include <framegen/OpticalMotionFg_Dx12.h>
@@ -76,6 +77,41 @@ void XeFG_Dx12::xefgLogCallback(const char* message, xefg_swapchain_logging_leve
     default:
         spdlog::error("XeFG Log: {}", message);
         return;
+    }
+}
+
+// [XeFG] SceneChangeThreshold, once for each context right after it was created (the call needs the context). auto
+// makes no call. A refused or missing call is logged and never stops frame generation.
+static void ApplySceneChangeThreshold(xefg_swapchain_handle_t context)
+{
+    float applied = 0.0f;
+    xefg_swapchain_result_t result = XEFG_SWAPCHAIN_RESULT_SUCCESS;
+    const auto setThreshold = XeFGProxy::SetSceneChangeThreshold();
+
+    const auto outcome = xefg::ApplySceneThreshold(
+        Config::Instance()->FGXeFGSceneChangeThreshold, setThreshold != nullptr,
+        [&](float value)
+        {
+            result = setThreshold(context, value);
+            return result == XEFG_SWAPCHAIN_RESULT_SUCCESS;
+        },
+        applied);
+
+    switch (outcome)
+    {
+    case xefg::SceneThresholdOutcome::NotSet:
+        break;
+    case xefg::SceneThresholdOutcome::NoExport:
+        LOG_WARN(
+            "SceneChangeThreshold is set but this libxess_fg has no xefgSwapChainSetSceneChangeThreshold, ignored");
+        break;
+    case xefg::SceneThresholdOutcome::Applied:
+        LOG_INFO("SceneChangeThreshold {} set on the context", applied);
+        break;
+    case xefg::SceneThresholdOutcome::Failed:
+        LOG_ERROR("SetSceneChangeThreshold({}) error: {} ({}), ignored", applied, magic_enum::enum_name(result),
+                  (UINT) result);
+        break;
     }
 }
 
@@ -176,6 +212,8 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
 
             break;
         }
+
+        ApplySceneChangeThreshold(_swapChainContext);
 
         createResult = true;
 

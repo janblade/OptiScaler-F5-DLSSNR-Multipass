@@ -322,6 +322,10 @@ bool Config::Reload(std::filesystem::path iniPath)
         }
 
         {
+            FGXeFGSceneChangeThreshold.set_from_config(readFloat("XeFG", "SceneChangeThreshold"));
+            if (FGXeFGSceneChangeThreshold.has_value())
+                FGXeFGSceneChangeThreshold = std::clamp(FGXeFGSceneChangeThreshold.value(), 0.0f, 1.0f);
+
             FGXeFGMaxInterpolations.set_from_config(readInt("XeFG", "MaxInterpolations"));
             if (FGXeFGMaxInterpolations.has_value() &&
                 (FGXeFGMaxInterpolations.value() < 1 || FGXeFGMaxInterpolations.value() > 5))
@@ -2611,6 +2615,8 @@ bool Config::SaveIni()
 
     // XeFG output
     {
+        ini.SetValue("XeFG", "SceneChangeThreshold",
+                     GetFloatValue(Instance()->FGXeFGSceneChangeThreshold.value_for_config()).c_str());
         ini.SetValue("XeFG", "MaxInterpolations",
                      GetIntValue(Instance()->FGXeFGMaxInterpolations.value_for_config()).c_str());
         ini.SetValue("XeFG", "InterpolationCount",

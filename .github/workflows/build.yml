@@ -31,8 +31,8 @@ env:
 
   # f5low kit the nightly ships, pinned by its SHA-256 (the f5low-fg release asset, public). Repository variables
   # NIGHTLY_F5LOW_KIT_URL / NIGHTLY_F5LOW_KIT_SHA256 override the pin; an empty URL packages without F5Low.
-  F5LOW_KIT_URL: ${{ vars.NIGHTLY_F5LOW_KIT_URL || 'https://github.com/janblade/f5low-fg/releases/download/v1.1.0.221/f5low-kit-1.1.0.221%2B3184039.zip' }}
-  F5LOW_KIT_SHA256: ${{ vars.NIGHTLY_F5LOW_KIT_SHA256 || '711469207c6258978eb4d119afcd0265cb90f163dd802c9802f8d322b321a8fa' }}
+  F5LOW_KIT_URL: ${{ vars.NIGHTLY_F5LOW_KIT_URL || 'https://github.com/janblade/f5low-fg/releases/download/v1.1.0.222/f5low-kit-1.1.0.222%2Bd69b362.zip' }}
+  F5LOW_KIT_SHA256: ${{ vars.NIGHTLY_F5LOW_KIT_SHA256 || '4acb65df525d2270b75dd380014729916c72a0cbfe586085d163272065d0b3de' }}
 
 permissions:
   contents: write

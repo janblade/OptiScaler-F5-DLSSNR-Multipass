@@ -869,10 +869,10 @@
     <ClInclude Include="framegen\xefg\XeFG_DynamicTarget.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="framegen\xefg\XeFG_ShownRate.h">
+    <ClInclude Include="framegen\xefg\XeFG_SceneThreshold.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="framegen\xefg\XeFG_SceneThreshold.h">
+    <ClInclude Include="framegen\xefg\XeFG_ShownRate.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="proxies\XeFG_Proxy.h">

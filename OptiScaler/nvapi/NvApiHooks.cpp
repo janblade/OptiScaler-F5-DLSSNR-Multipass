@@ -186,6 +186,27 @@ NvAPI_Status __stdcall NvApiHooks::hkNvAPI_DRS_GetSetting(NvDRSSessionHandle hSe
                 LOG_INFO("f5low's Streamline: the NVIDIA app's Streamline override is on; f5low's DLSS-G uses its own "
                          "files instead of the override plugins (the game keeps the override)");
         }
+
+        // The override is still non-zero here: no rule above answered it. With FG Output = DLSS-G and our own FG, say
+        // once which module asked, so a log shows whether the OptiScaler rule fired or another module read it.
+        if (settingId == drscaller::kStreamlineOtaOverrideId && pSetting->version == NVDRS_SETTING_VER &&
+            pSetting->settingType == NVDRS_DWORD_TYPE && pSetting->u32CurrentValue != 0)
+        {
+            const void* caller = _ReturnAddress();
+            const auto callerFile = CallerModuleFileName(caller);
+
+            if (drscaller::ShouldLogOtaOverrideLeftAsIs(
+                    settingId, pSetting->u32CurrentValue, State::Instance().IsOptiStreamlineModule(CallerModuleHandle(caller)),
+                    drscaller::IsF5LowStreamline(callerFile), State::Instance().activeFgOutput == FGOutput::DLSSG,
+                    State::Instance().externalFrameGeneration))
+            {
+                static std::atomic<bool> logged { false };
+                if (!logged.exchange(true))
+                    LOG_INFO("SL_DLSS_OVERRIDE is {} for this game and FG Output is DLSS-G; read by '{}', value left as "
+                             "is (not one of OptiScaler's Streamline modules)",
+                             pSetting->u32CurrentValue, wstring_to_string(callerFile));
+            }
+        }
 #ifdef LOG_ALL_DRS_GET_CALLS
         LOG_TRACE("settingId: {:X}, settingLocation: {}, isCurrentPredefined: {}", settingId,
                   magic_enum::enum_name(pSetting->settingLocation), pSetting->isCurrentPredefined,

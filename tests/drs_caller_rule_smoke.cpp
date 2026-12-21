@@ -55,6 +55,15 @@ int main()
     // externalFrameGeneration leaves the driver value intact
     CHECK(!AnswerOtaOverrideOffForOpti(0x10E41E06, true, true, true));
 
+    // diagnostic line: only for a non-zero value read by a module that is neither OptiScaler's nor f5low's
+    CHECK(ShouldLogOtaOverrideLeftAsIs(0x10E41E06, 1, false, false, true, false));
+    CHECK(!ShouldLogOtaOverrideLeftAsIs(0x10E41E06, 0, false, false, true, false));  // already answered 0
+    CHECK(!ShouldLogOtaOverrideLeftAsIs(0x10E41E06, 1, true, false, true, false));   // OptiScaler's own caller
+    CHECK(!ShouldLogOtaOverrideLeftAsIs(0x10E41E06, 1, false, true, true, false));   // f5low logs its own line
+    CHECK(!ShouldLogOtaOverrideLeftAsIs(0x10E41E06, 1, false, false, false, false)); // FG Output is not DLSS-G
+    CHECK(!ShouldLogOtaOverrideLeftAsIs(0x10E41E06, 1, false, false, true, true));   // external FG
+    CHECK(!ShouldLogOtaOverrideLeftAsIs(0x10E41E03, 1, false, false, true, false));  // other setting
+
     if (fails == 0)
         printf("drs_caller_rule_smoke: PASS\n");
     return fails == 0 ? 0 : 1;

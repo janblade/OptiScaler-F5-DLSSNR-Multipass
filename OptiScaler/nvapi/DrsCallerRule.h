@@ -45,4 +45,13 @@ inline bool AnswerOtaOverrideOffForOpti(unsigned settingId, bool callerIsOptiStr
 {
     return settingId == kStreamlineOtaOverrideId && callerIsOptiStreamline && fgOutputIsDlssg && !externalFg;
 }
+
+// The override is still on after the rules above, FG Output = DLSS-G, OptiScaler's own FG, and the caller is neither
+// OptiScaler's Streamline nor f5low's: worth one log line naming the caller, so a tester log shows who asked.
+inline bool ShouldLogOtaOverrideLeftAsIs(unsigned settingId, unsigned currentValue, bool callerIsOptiStreamline,
+                                         bool callerIsF5Low, bool fgOutputIsDlssg, bool externalFg)
+{
+    return settingId == kStreamlineOtaOverrideId && currentValue != 0 && !callerIsOptiStreamline && !callerIsF5Low &&
+           fgOutputIsDlssg && !externalFg;
+}
 } // namespace drscaller

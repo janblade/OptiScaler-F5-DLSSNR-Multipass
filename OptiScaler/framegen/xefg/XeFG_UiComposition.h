@@ -23,32 +23,56 @@ class UiCompositionPolicy
     static constexpr int kMissLimit = 120;
     // Same with HUDFix off: nothing captures a HUD-less then, so only a game that tags its own keeps it
     static constexpr int kMissLimitNoHudfix = 10;
+    // After it was let go for lack of a HUD-less, it only comes back after this many dispatched frames in a row with
+    // one, and the miss limit doubles each time (up to this many times over), so a game that tags a HUD-less now and
+    // then does not flip it on and off every few frames
+    static constexpr int kReenableFrames = 30;
+    static constexpr int kMaxLimitScale = 8;
 
-    // Once per dispatched frame. `wanted`: the config asks for it and HUD-less is not disabled. `hudless`: this
-    // frame has one tagged. `hudfix`: HUDFix is on.
-    Action Frame(bool wanted, bool hudless, bool hudfix)
+    // Once per dispatched frame. `wanted`: the config asks for it and HUD-less is not disabled. `hudless`: the frame
+    // being dispatched has one tagged. `hudlessAny`: any frame slot has one (only a frame with none is a miss).
+    // `hudfix`: HUDFix is on.
+    Action Frame(bool wanted, bool hudless, bool hudlessAny, bool hudfix)
     {
         if (!wanted)
-        {
-            _misses = 0;
-            return Set(false, Reason::Config);
-        }
+            return ConfigOff();
 
         if (hudless)
         {
             _misses = 0;
+            if (_holdOff && ++_hits < kReenableFrames)
+                return Action::None;
+
+            _holdOff = false;
+            _hits = 0;
             return Set(true, Reason::Hudless);
         }
 
+        _hits = 0;
+
+        if (!_applied || hudlessAny)
+            return Action::None;
+
+        const int limit = (hudfix ? kMissLimit : kMissLimitNoHudfix) * _limitScale;
+        if (++_misses >= limit)
+            return DropForNoHudless();
+
+        return Action::None;
+    }
+
+    // Frame generation is about to come back after a pause. That pause is the free moment to switch composition off:
+    // do it now when it is not wanted, or when HUDFix is off and no slot has a HUD-less, instead of costing a second
+    // pause later
+    Action Resume(bool wanted, bool hudlessAny, bool hudfix)
+    {
         if (!_applied)
             return Action::None;
 
-        const int limit = hudfix ? kMissLimit : kMissLimitNoHudfix;
-        if (++_misses >= limit)
-        {
-            _misses = 0;
-            return Set(false, Reason::NoHudless);
-        }
+        if (!wanted)
+            return ConfigOff();
+
+        if (!hudfix && !hudlessAny)
+            return DropForNoHudless();
 
         return Action::None;
     }
@@ -58,6 +82,9 @@ class UiCompositionPolicy
     {
         _applied = false;
         _misses = 0;
+        _hits = 0;
+        _holdOff = false;
+        _limitScale = 1;
     }
 
     bool Applied() const { return _applied; }
@@ -71,6 +98,25 @@ class UiCompositionPolicy
     Reason LastReason() const { return _reason; }
 
   private:
+    Action ConfigOff()
+    {
+        _misses = 0;
+        _hits = 0;
+        _holdOff = false;
+        _limitScale = 1;
+        return Set(false, Reason::Config);
+    }
+
+    Action DropForNoHudless()
+    {
+        _misses = 0;
+        _hits = 0;
+        _holdOff = true;
+        if (_limitScale < kMaxLimitScale)
+            _limitScale *= 2;
+        return Set(false, Reason::NoHudless);
+    }
+
     Action Set(bool on, Reason reason)
     {
         if (on == _applied)
@@ -83,6 +129,9 @@ class UiCompositionPolicy
 
     bool _applied = false;
     int _misses = 0;
+    int _hits = 0;
+    bool _holdOff = false;
+    int _limitScale = 1;
     Reason _reason = Reason::Config;
 };
 } // namespace xefg

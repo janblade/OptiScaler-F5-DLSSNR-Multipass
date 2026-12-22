@@ -6124,9 +6124,12 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::EndDisabled();
 
                 if (!canCompose)
-                    ImGui::TextDisabled(!fgOutput->IsUsingHudlessAny()
-                                            ? "UI Composition: the FG input sends no HUDless image in this game"
-                                            : "UI Composition: this XeFG library does not offer it");
+                    ImGui::TextDisabled(
+                        !fgOutput->IsUsingHudlessAny()
+                            ? ((!config->FGHUDFix.value_or_default() || config->FGDisableHudless.value_or_default())
+                                   ? "UI Composition: HUD-less is switched off (HUDFix unticked or Disable HUDless)"
+                                   : "UI Composition: the FG input sends no HUDless image in this game")
+                            : "UI Composition: this XeFG library does not offer it");
             }
 
             if (auto group = ScopedCollapsingHeader("Display##xefg"); group.IsHeaderOpen())

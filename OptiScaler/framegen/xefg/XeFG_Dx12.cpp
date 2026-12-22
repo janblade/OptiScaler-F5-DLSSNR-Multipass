@@ -162,6 +162,11 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
         }
 
         LOG_INFO("XeFG context created");
+
+        // A new context starts with composition off and its default frame count (also when the last one was parked)
+        _framesToInterpolate = -1;
+        _uiPolicy.Reset();
+
         if (f5low)
             F5Low::LogStatus();
         result = XeFGProxy::SetLoggingCallback()(_swapChainContext, XEFG_SWAPCHAIN_LOGGING_LEVEL_DEBUG, xefgLogCallback,
@@ -939,6 +944,45 @@ void XeFG_Dx12::CreateContext(ID3D12Device* device, FG_Constants& fgConstants)
     }
 }
 
+bool XeFG_Dx12::UiCompositionWanted()
+{
+    auto* config = Config::Instance();
+    return config->FGXeFGUIComposition.value_or_default() && !config->FGDisableHudless.value_or_default();
+}
+
+const char* XeFG_Dx12::UiCompositionReason() const
+{
+    switch (_uiPolicy.LastReason())
+    {
+    case xefg::UiCompositionPolicy::Reason::Hudless:
+        return "HUD-less tagged";
+    case xefg::UiCompositionPolicy::Reason::NoHudless:
+        return "no HUD-less for a while (HUDFix off or the game stopped sending one)";
+    default:
+        return "setting off or HUD-less disabled";
+    }
+}
+
+// The policy has already moved on; when XeFG refuses it is not asked again until the state changes
+bool XeFG_Dx12::SetUiComposition(bool enable)
+{
+    auto uiState = enable ? XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED : XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_DISABLED;
+
+#ifndef DONT_USE_XMX
+    ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
+#endif // !DONT_USE_XMX
+
+    auto uiResult = XeFGProxy::SetUiCompositionState()(_swapChainContext, uiState);
+
+    if (uiResult != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+    {
+        LOG_ERROR("SetUiCompositionState error: {} ({}), not retried until the state changes",
+                  magic_enum::enum_name(uiResult), (UINT) uiResult);
+        return false;
+    }
+
+    return true;
+}
 void XeFG_Dx12::Activate()
 {
     LOG_DEBUG("");
@@ -973,6 +1017,16 @@ void XeFG_Dx12::Activate()
         (IsLowResMV() || nativeAA || flowMotion || (State::Instance().gameQuirks & GameQuirk::ForceFGRenderSizeMVs) ||
          Config::Instance()->FGXeFGIgnoreInitChecks.value_or_default()))
     {
+        // Back from a pause already: switching composition off now costs no second pause
+        if (XeFGProxy::SetUiCompositionState() != nullptr &&
+            _uiPolicy.Resume(UiCompositionWanted(), IsUsingHudlessAny(),
+                             Config::Instance()->FGHUDFix.value_or_default()) ==
+                xefg::UiCompositionPolicy::Action::Disable)
+        {
+            LOG_INFO("UI composition off: {}, with the pause already running", UiCompositionReason());
+            SetUiComposition(false);
+        }
+
         auto result = XeFGProxy::SetEnabled()(_swapChainContext, true);
 
         if (result == XEFG_SWAPCHAIN_RESULT_SUCCESS)
@@ -1092,37 +1146,17 @@ bool XeFG_Dx12::Dispatch()
 
     if (XeFGProxy::SetUiCompositionState() != nullptr)
     {
-        auto* config = Config::Instance();
-        const bool wanted =
-            config->FGXeFGUIComposition.value_or_default() && !config->FGDisableHudless.value_or_default();
-
-        const auto action = _uiPolicy.Frame(wanted, IsUsingHudless(fIndex), config->FGHUDFix.value_or_default());
+        const auto action = _uiPolicy.Frame(UiCompositionWanted(), IsUsingHudless(fIndex), IsUsingHudlessAny(),
+                                            Config::Instance()->FGHUDFix.value_or_default());
 
         if (action != xefg::UiCompositionPolicy::Action::None)
         {
-            const bool enable = action == xefg::UiCompositionPolicy::Action::Enable;
+            LOG_INFO("UI composition {}: {}, skipping rendering for 10 frames",
+                     action == xefg::UiCompositionPolicy::Action::Enable ? "on" : "off", UiCompositionReason());
 
-            const char* reason = _uiPolicy.LastReason() == xefg::UiCompositionPolicy::Reason::Hudless
-                                     ? "HUD-less tagged"
-                                 : _uiPolicy.LastReason() == xefg::UiCompositionPolicy::Reason::NoHudless
-                                     ? "no HUD-less for a while (HUDFix off or the game stopped sending one)"
-                                     : "setting off or HUD-less disabled";
-
-            // To prevent XeLL issues
-            LOG_INFO("UI composition {}: {}, skipping rendering for 10 frames", enable ? "on" : "off", reason);
-            state.WAR_xefgRequestFGToggle = true;
-
-            auto uiState =
-                enable ? XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_ENABLED : XEFG_SWAPCHAIN_UI_COMPOSITION_STATE_DISABLED;
-
-#ifndef DONT_USE_XMX
-            ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
-#endif // !DONT_USE_XMX
-
-            auto uiResult = XeFGProxy::SetUiCompositionState()(_swapChainContext, uiState);
-
-            if (uiResult != XEFG_SWAPCHAIN_RESULT_SUCCESS)
-                LOG_ERROR("SetUiCompositionState error: {} ({})", magic_enum::enum_name(uiResult), (UINT) uiResult);
+            // To prevent XeLL issues: frame generation is running here, so it takes the pause
+            if (SetUiComposition(action == xefg::UiCompositionPolicy::Action::Enable))
+                state.WAR_xefgRequestFGToggle = true;
         }
     }
 

@@ -117,6 +117,9 @@ class XeFG_Dx12 : public virtual IFGFeature_Dx12
     bool ReleaseSwapchain(HWND hwnd) override final;
 
     void CreateContext(ID3D12Device* device, FG_Constants& fgConstants) override final;
+    bool UiCompositionWanted();
+    const char* UiCompositionReason() const;
+    bool SetUiComposition(bool enable);
     void Activate() override final;
     void Deactivate() override final;
     void DestroyFGContext() override final;

@@ -1568,6 +1568,7 @@ static void ApplyPassPreset(Config* config, unsigned int passes)
     // Exposure back to its default (DlssNr_ExposureDefault.h: Game exposure when the game hands one over, on the scale
     // measured for the game, else Automatic at its default brightness).
     config->DlssNrWhitePointSource = DlssNrExposureDefault::kSourceAuto;
+    config->DlssNrAutoExposureSearch = false;
     config->DlssNrAutoExposureTrim = std::nullopt;
     config->DlssNrMaxRatio = 2.0f;               // Highlight guard
 
@@ -3775,17 +3776,25 @@ static void RenderExposureControls(Config* config, float menuResScale)
         const int source = (int) DlssNr::WhitePointSourceEffective(*config);
 
         HelpMarker("Where NR's brightness reference comes from.\n"
-                   "Auto: the game's exposure when the game gives one. Else, in D3D12 games, OptiScaler looks for\n"
-                   "the game's own exposure among its GPU buffers while you play; once found, the game's value moves\n"
-                   "the brightness at Automatic exposure's level. Until then, or if none is found, Automatic exposure.\n"
+                   "Auto: the game's exposure when the game gives one, else Automatic exposure.\n"
                    "Manual: Paper white.\n"
                    "Game exposure: the game's own value.\n"
-                   "Scanned exposure: read from game buffers; needs calibration.\n"
+                   "Scanned exposure: read from game buffers; needs calibration. Experimental: copies the game's\n"
+                   "buffers, can hang some games.\n"
                    "Automatic exposure: OptiScaler measures the frame itself.");
 
         // Auto's exposure search, while Auto is chosen: searching, found, not needed, ...
         if (configuredSource == DlssNrExposureDefault::kSourceAuto)
         {
+            bool autoSearch = config->DlssNrAutoExposureSearch.value_or_default();
+
+            if (Ui::Checkbox("Search the game's buffers for its exposure (experimental, D3D12)", &autoSearch))
+                config->DlssNrAutoExposureSearch = autoSearch;
+
+            HelpMarker("Auto also looks for the exposure the game computes for itself among its GPU buffers, and\n"
+                       "uses it once found. Experimental: it copies the game's buffers, which can hang some games\n"
+                       "(FF7 Rebirth). Leave it off unless a game's picture needs it. Direct3D 12 games only.");
+
             const std::string search = DlssNr::ExposureScan::AutoStatus();
 
             if (!search.empty())

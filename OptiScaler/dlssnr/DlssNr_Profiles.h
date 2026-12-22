@@ -277,6 +277,7 @@ inline constexpr std::string_view kLeftOutKeys[] = {
     "ModelSkinMaskAnyModel",
     "AutoCapture",
     "ScanExposure",
+    "AutoExposureSearch",
     "RecordExposureScan",
     "UseProxy",
     "ProxyProbe",

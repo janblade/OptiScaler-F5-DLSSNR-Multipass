@@ -16,14 +16,24 @@ inline constexpr int kNoFrameYet = -1;
 inline constexpr bool FinishedPictureNow(int noted, bool setting) { return noted < 0 ? setting : noted != 0; }
 
 // `asked`: ScanExposure, RecordExposureScan or white point source Scan. `autoOn`: white point source Auto.
-inline constexpr bool Wanted(bool asked, bool autoOn, bool finishedPicture)
+// `autoSearch`: [DlssNr] AutoExposureSearch. Plain Auto no longer copies the game's buffers unless asked to: the copies
+// hung FF7 Rebirth again (issue 480) and the search found nothing there. The explicit modes are unchanged.
+inline constexpr bool Wanted(bool asked, bool autoOn, bool autoSearch, bool finishedPicture)
 {
-    return (asked || autoOn) && !finishedPicture;
+    return (asked || (autoOn && autoSearch)) && !finishedPicture;
 }
 
 // Would run, but stands aside for a finished picture (Auto's status line and the log say so instead of going quiet)
-inline constexpr bool Paused(bool asked, bool autoOn, bool finishedPicture)
+inline constexpr bool Paused(bool asked, bool autoOn, bool autoSearch, bool finishedPicture)
 {
-    return (asked || autoOn) && finishedPicture;
+    return (asked || (autoOn && autoSearch)) && finishedPicture;
+}
+
+// Auto's own search (lifecycle, status line, found exposure) is live: Auto, and either the key or a developer override
+// (ScanExposure, RecordExposureScan) wants candidates. With the key off and nothing asked it is idle, and the lifecycle
+// state is started afresh when it comes back on.
+inline constexpr bool AutoSearchLive(bool askedByOverride, bool autoOn, bool autoSearch)
+{
+    return autoOn && (autoSearch || askedByOverride);
 }
 } // namespace DlssNrExposureScanGate

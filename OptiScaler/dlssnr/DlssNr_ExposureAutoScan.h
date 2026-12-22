@@ -21,6 +21,15 @@ namespace AutoScan
 // The white point source is Auto
 bool On();
 
+// Auto's search is live: Auto, and [DlssNr] AutoExposureSearch or a developer override (ScanExposure,
+// RecordExposureScan) wants candidates. Plain Auto with the key off is idle: nothing is held, no lifecycle, no status.
+// (DlssNrExposureScanGate::AutoSearchLive)
+bool SearchOn();
+
+// The scan has nothing to do this frame because SearchOn() is false (Tick's not-wanted path): says once that Auto is
+// not searching, and has the search start afresh when it comes back on. Atomics only, cheap on every frame.
+void NoteIdle();
+
 // Once per NR frame, by the pass that runs NR (Core::EndFrameLocked), before the recording's row
 void FrameLocked(const FrameExposure& frame);
 

@@ -3,6 +3,7 @@
 #include "DlssNr_ExposureAutoScan.h"
 #include "DlssNr_ExposureAuto.h"
 #include "DlssNr_ExposureMatch.h"
+#include "DlssNr_ExposureScanGate.h"
 #include "DlssNr_ExposureScanRecord.h"
 #include "DlssNr_GameDefaults.h"
 
@@ -401,12 +402,42 @@ bool On()
     return Config::Instance()->DlssNrWhitePointSource.value_or_default() == DlssNrExposureDefault::kSourceAuto;
 }
 
+bool SearchOn()
+{
+    const Config* cfg = Config::Instance();
+    return DlssNrExposureScanGate::AutoSearchLive(cfg->DlssNrScanExposure.value_or_default() ||
+                                                      cfg->DlssNrRecordExposureScan.value_or_default(),
+                                                  On(), cfg->DlssNrAutoExposureSearch.value_or_default());
+}
+
+namespace
+{
+std::atomic<bool> g_restart { false };
+}
+
+void NoteIdle()
+{
+    if (!On() || SearchOn())
+        return;
+
+    // Off while Auto is the source: the next time the search is live it starts from nothing (FrameLocked)
+    g_restart.store(true, std::memory_order_relaxed);
+
+    static std::atomic<bool> said { false };
+    if (!said.exchange(true))
+        LOG_INFO("DLSS-NR exposure scan: off on Auto (AutoExposureSearch=false); game exposure or Automatic meter "
+                 "used");
+}
+
 void FrameLocked(const FrameExposure& frame)
 {
     using namespace DlssNrExposureAuto;
 
-    if (!On())
+    if (!SearchOn())
         return;
+
+    if (g_restart.exchange(false, std::memory_order_relaxed))
+        g_auto = AutoState();
 
     const auto now = std::chrono::steady_clock::now();
 
@@ -467,7 +498,7 @@ void FrameLocked(const FrameExposure& frame)
     }
 }
 
-bool ClosedLocked(int rank) { return On() && (g_auto.life.Closed() || (rank < 2 && !g_auto.life.CopiesAll())); }
+bool ClosedLocked(int rank) { return SearchOn() && (g_auto.life.Closed() || (rank < 2 && !g_auto.life.CopiesAll())); }
 
 void AdoptedLocked(int rank)
 {
@@ -478,7 +509,7 @@ void AdoptedLocked(int rank)
 
 bool CopiesLocked(size_t slot)
 {
-    if (!On())
+    if (!SearchOn())
         return true;
 
     if (g_auto.life.CopiesAll())
@@ -487,12 +518,12 @@ bool CopiesLocked(size_t slot)
     return g_auto.life.CopiesMatchOnly() && (int) slot == g_auto.found;
 }
 
-bool SearchingLocked() { return !On() || g_auto.life.CopiesAll(); }
+bool SearchingLocked() { return !SearchOn() || g_auto.life.CopiesAll(); }
 } // namespace AutoScan
 
 std::string AutoStatus()
 {
-    if (!AutoScan::On())
+    if (!AutoScan::SearchOn())
         return {};
 
     if (PausedForFinishedPicture())
@@ -529,7 +560,7 @@ std::string AutoStatus()
 
 bool FoundExposure(float* multiplier, float* preExposure)
 {
-    if (multiplier == nullptr || !AutoScan::On())
+    if (multiplier == nullptr || !AutoScan::SearchOn())
         return false;
 
     std::lock_guard<std::mutex> lock(Core::Mutex());

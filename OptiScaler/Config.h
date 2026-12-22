@@ -803,6 +803,11 @@ class Config
     // game that hands its exposure over. Under Auto this flag does not stop that.
     CustomOptional<bool> DlssNrScanExposure { false };
 
+    // Auto also searches the game's GPU buffers for its own eye-adaptation value (D3D12 only, experimental). Off by
+    // default: the search copies the game's buffers on its command list and can hang some games (FF7 Rebirth, issue
+    // 480). ScanExposure, RecordExposureScan and white point source Scan do not depend on it.
+    CustomOptional<bool> DlssNrAutoExposureSearch { false };
+
     // Write the exposure scan's recording (<log>.exposurescan.csv: every candidate beside NR's brightness reading) for
     // diagnosis. Turns the scan on. Separate from ScanExposure so a scan that runs for the picture never writes a file.
     CustomOptional<bool> DlssNrRecordExposureScan { false };

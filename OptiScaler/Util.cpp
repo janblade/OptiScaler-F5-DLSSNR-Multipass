@@ -3,6 +3,7 @@
 #include "Util.h"
 #include "misc/PathUnder.h"
 #include "Config.h"
+#include "dlssnr/DlssNr_ExposureScan.h"
 
 #include <proxies/Ntdll_Proxy.h>
 #include <proxies/KernelBase_Proxy.h>
@@ -1098,7 +1099,10 @@ void Util::GetDeviceRemovedReason(ID3D12Device* pDevice)
     }
 
     if (reason != S_OK)
+    {
+        LOG_ERROR("DLSS-NR exposure scan at device removal: {}", DlssNr::ExposureScan::StateLine());
         LogDredReport(pDevice);
+    }
 }
 
 void Util::LoadProxyLibrary(const std::wstring& name, const std::wstring& optiPath, const std::wstring& overridePath,

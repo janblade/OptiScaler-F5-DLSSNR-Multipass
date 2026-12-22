@@ -412,16 +412,26 @@ bool SearchOn()
 
 namespace
 {
-std::atomic<bool> g_restart { false };
+std::atomic<bool> g_wasLive { false };
+
+// Under Core::Mutex(): the search just came back on, so it starts from nothing (not from a GaveUp of an earlier run)
+void TrackLocked()
+{
+    const bool live = SearchOn();
+
+    if (DlssNrExposureScanGate::RestartNeeded(g_wasLive.load(std::memory_order_relaxed), live))
+        g_auto = AutoState();
+
+    g_wasLive.store(live, std::memory_order_relaxed);
 }
+} // namespace
 
 void NoteIdle()
 {
     if (!On() || SearchOn())
         return;
 
-    // Off while Auto is the source: the next time the search is live it starts from nothing (FrameLocked)
-    g_restart.store(true, std::memory_order_relaxed);
+    g_wasLive.store(false, std::memory_order_relaxed);
 
     static std::atomic<bool> said { false };
     if (!said.exchange(true))
@@ -433,11 +443,10 @@ void FrameLocked(const FrameExposure& frame)
 {
     using namespace DlssNrExposureAuto;
 
+    TrackLocked();
+
     if (!SearchOn())
         return;
-
-    if (g_restart.exchange(false, std::memory_order_relaxed))
-        g_auto = AutoState();
 
     const auto now = std::chrono::steady_clock::now();
 
@@ -498,7 +507,11 @@ void FrameLocked(const FrameExposure& frame)
     }
 }
 
-bool ClosedLocked(int rank) { return SearchOn() && (g_auto.life.Closed() || (rank < 2 && !g_auto.life.CopiesAll())); }
+bool ClosedLocked(int rank)
+{
+    TrackLocked();
+    return SearchOn() && (g_auto.life.Closed() || (rank < 2 && !g_auto.life.CopiesAll()));
+}
 
 void AdoptedLocked(int rank)
 {

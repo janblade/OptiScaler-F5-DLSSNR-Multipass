@@ -59,6 +59,10 @@ int main()
     // An override steers Auto's lifecycle as before, key off
     CHECK(AutoSearchLive(true, true, false));
 
+    // The search restarts only when it comes back on
+    CHECK(RestartNeeded(false, true) && !RestartNeeded(true, true) && !RestartNeeded(true, false) &&
+          !RestartNeeded(false, false));
+
     // Nothing asked, not Auto: never
     CHECK(!Wanted(false, false, false, false));
     CHECK(!Paused(false, false, false, true));

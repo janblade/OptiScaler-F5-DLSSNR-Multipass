@@ -793,14 +793,15 @@ class Config
     // Force the exposure scan on (it looks for the exposure the game computed but never handed to the upscaler), for
     // diagnosis: the log compares every candidate, and nothing it finds moves the picture through this flag.
     //
-    // The scan also runs without it: the white point source Auto, the default, searches in a D3D12 game that hands over
-    // no exposure, and a match it finds moves the white point (user decision 2026-10-19/20; DlssNr_ExposureAuto.h).
-    // That carries the risk this flag once kept opt-in: reading a resource the game owns means assuming what state it
-    // is in, and unlike depth and motion vectors -- where NGX documents the contract -- a buffer found by its shape
-    // comes with no promise at all. UNORDERED_ACCESS is the reasonable assumption, since every candidate got here by
-    // having a UAV made on it. Auto keeps the exposure short: it lets go of every candidate it has finished with (a
-    // game's teardown with its resources still pinned removed the device in Cyberpunk 2077), and of all of them in a
-    // game that hands its exposure over. Under Auto this flag does not stop that.
+    // The scan also runs for the white point source Auto, but only with AutoExposureSearch (or an asked mode): in a
+    // D3D12 game that hands over no exposure, a match it finds moves the white point (DlssNr_ExposureAuto.h).
+    // Plain Auto no longer searches (issue 480). That search carries the risk this flag once kept opt-in: reading a
+    // resource the game owns means assuming what state it is in, and unlike depth and motion vectors -- where NGX
+    // documents the contract -- a buffer found by its shape comes with no promise at all. UNORDERED_ACCESS is the
+    // reasonable assumption, since every candidate got here by having a UAV made on it. Auto keeps the exposure short:
+    // it lets go of every candidate it has finished with (a game's teardown with its resources still pinned removed the
+    // device in Cyberpunk 2077), and of all of them in a game that hands its exposure over. Under Auto this flag does
+    // not stop that.
     CustomOptional<bool> DlssNrScanExposure { false };
 
     // Auto also searches the game's GPU buffers for its own eye-adaptation value (D3D12 only, experimental). Off by

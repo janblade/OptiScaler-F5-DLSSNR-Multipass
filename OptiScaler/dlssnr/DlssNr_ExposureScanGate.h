@@ -32,6 +32,9 @@ inline constexpr bool Paused(bool asked, bool autoOn, bool autoSearch, bool fini
 // Auto's own search (lifecycle, status line, found exposure) is live: Auto, and either the key or a developer override
 // (ScanExposure, RecordExposureScan) wants candidates. With the key off and nothing asked it is idle, and the lifecycle
 // state is started afresh when it comes back on.
+// The search went from idle to live: its state starts afresh
+inline constexpr bool RestartNeeded(bool wasLive, bool live) { return live && !wasLive; }
+
 inline constexpr bool AutoSearchLive(bool askedByOverride, bool autoOn, bool autoSearch)
 {
     return autoOn && (autoSearch || askedByOverride);

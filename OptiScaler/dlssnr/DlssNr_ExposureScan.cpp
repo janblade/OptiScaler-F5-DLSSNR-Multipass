@@ -222,9 +222,9 @@ bool EnsureReadback(ID3D12Device* device)
 // compared in the log (ScanExposure), or recording it to a file (RecordExposureScan). That is
 // validation work, not a control, and it does not belong in a panel.
 //
-// Auto (the default white point source) wants the scan too, since story 5: it looks for the game's exposure by itself
-// and lets go of what it does not need (DlssNr_ExposureAutoScan.h), on D3D12 only for now. The asked-for modes keep
-// every candidate, as before, on every API.
+// Auto (the default white point source) wants the scan only with [DlssNr] AutoExposureSearch (or an asked mode): it
+// then looks for the game's exposure by itself and lets go of what it does not need (DlssNr_ExposureAutoScan.h), on
+// D3D12 only. The asked-for modes keep every candidate, as before, on every API.
 bool AskedFor()
 {
     return Config::Instance()->DlssNrWhitePointSource.value_or_default() == DlssNrExposureDefault::kSourceScan ||

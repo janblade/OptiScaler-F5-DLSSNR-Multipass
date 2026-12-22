@@ -76,8 +76,8 @@ class HeldScope
 
 bool Held();
 
-// The scan is wanted on this API: WhitePointSource 2, ScanExposure or RecordExposureScan on any; Auto on D3D12 only for
-// now (DlssNr_ExposureAutoScan.h). Adopting also needs NR on (Active).
+// The scan is wanted on this API: WhitePointSource 2, ScanExposure or RecordExposureScan on any; Auto on D3D12 only,
+// and only with AutoExposureSearch (DlssNr_ExposureAutoScan.h). Adopting also needs NR on (Active).
 bool Wanted(Api api);
 bool Active(Api api);
 

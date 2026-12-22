@@ -94,6 +94,8 @@ static void Keys()
               !IsKept("NativeDebugView") && !IsKept("Compare"),
           "the player's own and session keys left out");
     Check(!IsKept("Unknown"), "unknown key left out");
+    Check(IsLeftOut("AutoExposureSearch") && !IsKept("AutoExposureSearch"),
+          "the experimental buffer search stays off in a shared profile");
 
     Check(SameGame("NBA2K27.exe", "nba2k27.EXE") && SameGame("", "x.exe") && !SameGame("Cyberpunk2077.exe", "x.exe"),
           "same game by exe name, a file without one counts as this game's");

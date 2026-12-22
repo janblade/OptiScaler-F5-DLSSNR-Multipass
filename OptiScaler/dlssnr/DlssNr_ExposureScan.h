@@ -115,6 +115,10 @@ void NoteFinishedPicture(bool finishedPicture);
 // Whether the scan would run but stands aside for a finished picture (for the menu)
 bool PausedForFinishedPicture();
 
+// One line for a device-removed report: whether the scan is wanted and how many D3D12 candidates it holds (never waits
+// for the scan's lock: "unknown" when another thread has it)
+std::string StateLine();
+
 // Returns whether copies were recorded on cmdList this frame (for the GPU timer around it).
 bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameExposure& frame);
 

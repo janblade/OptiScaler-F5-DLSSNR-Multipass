@@ -1450,6 +1450,7 @@ void Config::ReadDlssNr()
     DlssNrProxyProbe.set_from_config(readBool("DlssNr", "ProxyProbe"));
     DlssNrUseProxy.set_from_config(readBool("DlssNr", "UseProxy"));
     DlssNrScanExposure.set_from_config(readBool("DlssNr", "ScanExposure"));
+    DlssNrAutoExposureSearch.set_from_config(readBool("DlssNr", "AutoExposureSearch"));
     DlssNrRecordExposureScan.set_from_config(readBool("DlssNr", "RecordExposureScan"));
     DlssNrWhitePointSource.set_from_config(readUInt("DlssNr", "WhitePointSource"));
     DlssNrGameExposureScale.set_from_config(readUInt("DlssNr", "GameExposureScale"));
@@ -1858,6 +1859,7 @@ static void WriteDlssNr(Config& c, CSimpleIniA& out)
     // ScanExposure and RecordExposureScan are developer overrides with no menu control; persist them so a set ini keeps
     // them.
     out.SetValue("DlssNr", "ScanExposure", GetBoolValue(c.DlssNrScanExposure.value_for_config()).c_str());
+    out.SetValue("DlssNr", "AutoExposureSearch", GetBoolValue(c.DlssNrAutoExposureSearch.value_for_config()).c_str());
     out.SetValue("DlssNr", "RecordExposureScan",
                  GetBoolValue(c.DlssNrRecordExposureScan.value_for_config()).c_str());
     out.SetValue("DlssNr", "WhitePointScale",

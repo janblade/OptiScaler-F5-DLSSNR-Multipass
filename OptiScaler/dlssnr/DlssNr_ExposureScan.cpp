@@ -222,9 +222,9 @@ bool EnsureReadback(ID3D12Device* device)
 // compared in the log (ScanExposure), or recording it to a file (RecordExposureScan). That is
 // validation work, not a control, and it does not belong in a panel.
 //
-// Auto (the default white point source) wants the scan too, since story 5: it looks for the game's exposure by itself
-// and lets go of what it does not need (DlssNr_ExposureAutoScan.h), on D3D12 only for now. The asked-for modes keep
-// every candidate, as before, on every API.
+// Auto (the default white point source) wants the scan only with [DlssNr] AutoExposureSearch (or an asked mode): it
+// then looks for the game's exposure by itself and lets go of what it does not need (DlssNr_ExposureAutoScan.h), on
+// D3D12 only. The asked-for modes keep every candidate, as before, on every API.
 bool AskedFor()
 {
     return Config::Instance()->DlssNrWhitePointSource.value_or_default() == DlssNrExposureDefault::kSourceScan ||
@@ -242,7 +242,12 @@ bool FinishedPictureNow()
                                                       Config::Instance()->DlssNrFinishedPicture.value_or_default());
 }
 
-bool Wanted() { return DlssNrExposureScanGate::Wanted(AskedFor(), AutoScan::On(), FinishedPictureNow()); }
+bool Wanted()
+{
+    return DlssNrExposureScanGate::Wanted(AskedFor(), AutoScan::On(),
+                                          Config::Instance()->DlssNrAutoExposureSearch.value_or_default(),
+                                          FinishedPictureNow());
+}
 
 // Releases the D3D12 references whose last copy has retired (all of them when `all`: at feature teardown and shutdown,
 // where the GPU is done with them)
@@ -1071,6 +1076,8 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
     // references are released as their last copies retire -- not left pinned until the next feature release
     if (!Wanted())
     {
+        AutoScan::NoteIdle();
+
         std::lock_guard<std::mutex> lock(g_scanMutex);
 
         if (g_scan.retiring.empty() && g_scan.waiting.empty() && !Core::AnyAliveLocked(Api::D3D12))
@@ -1469,7 +1476,7 @@ void NoteFinishedPicture(bool finishedPicture)
     // Said when it changes, and only where the scan would otherwise run (the asked-for modes have no menu line). A few
     // times per session: frames that alternate between the two would otherwise fill the log.
     static std::atomic<int> said { 0 };
-    if (was != (finishedPicture ? 1 : 0) && (AskedFor() || AutoScan::On()) && said.fetch_add(1) < 8)
+    if (was != (finishedPicture ? 1 : 0) && (AskedFor() || AutoScan::SearchOn()) && said.fetch_add(1) < 8)
         LOG_INFO("DLSS-NR exposure scan: {}",
                  finishedPicture ? "off while NR runs on the finished picture (it keeps its own white point)"
                                  : "runs (NR at the upscaler)");
@@ -1477,7 +1484,26 @@ void NoteFinishedPicture(bool finishedPicture)
 
 bool PausedForFinishedPicture()
 {
-    return DlssNrExposureScanGate::Paused(AskedFor(), AutoScan::On(), FinishedPictureNow());
+    return DlssNrExposureScanGate::Paused(AskedFor(), AutoScan::On(),
+                                          Config::Instance()->DlssNrAutoExposureSearch.value_or_default(),
+                                          FinishedPictureNow());
+}
+
+std::string StateLine()
+{
+    std::string line = Wanted() ? "wanted" : "off";
+
+    std::unique_lock<std::mutex> lock(g_scanMutex, std::try_to_lock);
+
+    if (!lock.owns_lock())
+        return line + ", candidates held: unknown";
+
+    size_t held = 0;
+
+    for (const Tracked& t : g_scan.tracked)
+        held += t.alive && t.api == Api::D3D12 ? 1 : 0;
+
+    return line + ", candidates held: " + std::to_string(held);
 }
 
 bool Holding()

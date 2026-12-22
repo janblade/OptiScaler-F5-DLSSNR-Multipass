@@ -198,6 +198,62 @@ int main()
         Check(Step(p, true, true, true) == A::Enable, "new context: enables again");
     }
 
+
+    {
+
+        // Neural Rendering on the finished picture makes it not wanted (XeFG_Dx12::UiCompositionWanted): off once, stays
+
+        // off however many frames carry a HUD-less, back once when it clears and a HUD-less is tagged
+
+        P p;
+
+        Step(p, true, true, true);
+
+        int on = 0, off = 0;
+
+        for (int i = 0; i < 500; ++i)
+
+        {
+
+            const auto a = Step(p, false, true, true);
+
+            on += a == A::Enable;
+
+            off += a == A::Disable;
+
+        }
+
+        Check(off == 1 && on == 0 && !p.Applied() && p.LastReason() == P::Reason::Config,
+
+              "NR on the finished picture: off once, stays off with a HUD-less every frame");
+
+        int back = 0;
+
+        for (int i = 0; i < 500; ++i)
+
+            back += Step(p, true, true, true) == A::Enable;
+
+        Check(back == 1 && p.Applied(), "NR off again with a HUD-less tagged: on once");
+
+        P q;
+
+        Check(q.Resume(false, true, true) == A::None, "never applied: a resume costs nothing");
+
+        Step(q, true, true, true);
+
+        Check(q.Resume(false, true, true) == A::Disable && !q.Applied(), "NR switched on during a pause: off with it");
+
+        int again = 0;
+
+        for (int i = 0; i < 100; ++i)
+
+            again += Step(q, false, true, true) != A::None;
+
+        Check(again == 0, "and nothing more while it holds");
+
+    }
+
+
     std::printf(failures ? "FAILED: %d\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

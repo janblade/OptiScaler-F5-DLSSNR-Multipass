@@ -117,6 +117,10 @@ class XeFG_Dx12 : public virtual IFGFeature_Dx12
     bool ReleaseSwapchain(HWND hwnd) override final;
 
     void CreateContext(ID3D12Device* device, FG_Constants& fgConstants) override final;
+    // Neural Rendering runs on the finished picture (at present, after the HUD): the HUD-less copy is taken earlier and
+    // has no Neural Rendering, so composing from it would show the unprocessed real frame as the generated one. The
+    // same pair of settings the finished-picture pass itself gates on (DlssNr_Late.inl ApplyFinishedSwapchain)
+    static bool NrOnFinishedPicture();
     bool UiCompositionWanted();
     const char* UiCompositionReason() const;
     bool SetUiComposition(bool enable);

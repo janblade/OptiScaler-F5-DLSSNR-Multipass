@@ -944,10 +944,17 @@ void XeFG_Dx12::CreateContext(ID3D12Device* device, FG_Constants& fgConstants)
     }
 }
 
+bool XeFG_Dx12::NrOnFinishedPicture()
+{
+    auto* config = Config::Instance();
+    return config->DlssNrEnabled.value_or_default() && config->DlssNrFinishedPicture.value_or_default();
+}
+
 bool XeFG_Dx12::UiCompositionWanted()
 {
     auto* config = Config::Instance();
-    return config->FGXeFGUIComposition.value_or_default() && !config->FGDisableHudless.value_or_default();
+    return config->FGXeFGUIComposition.value_or_default() && !config->FGDisableHudless.value_or_default() &&
+           !NrOnFinishedPicture();
 }
 
 const char* XeFG_Dx12::UiCompositionReason() const
@@ -959,7 +966,8 @@ const char* XeFG_Dx12::UiCompositionReason() const
     case xefg::UiCompositionPolicy::Reason::NoHudless:
         return "no HUD-less for a while (HUDFix off or the game stopped sending one)";
     default:
-        return "setting off or HUD-less disabled";
+        return NrOnFinishedPicture() ? "Neural Rendering runs on the finished picture"
+                                     : "setting off or HUD-less disabled";
     }
 }
 

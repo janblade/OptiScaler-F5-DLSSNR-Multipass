@@ -45,6 +45,7 @@
 
 #include <proxies/XeSS_Proxy.h>
 #include <proxies/XeFG_Proxy.h>
+#include <framegen/xefg/XeFG_Dx12.h>
 #include <proxies/FfxApi_Proxy.h>
 #include <upscalers/ffx/FFXFeature.h>
 #include <upscalers/dlssd/DLSSDFeature.h>
@@ -6112,7 +6113,9 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             {
                 const bool canCompose = fgOutput->IsUsingHudlessAny() && XeFGProxy::SetUiCompositionState() != nullptr;
 
-                ImGui::BeginDisabled(!canCompose || !correctMVs || cantActivate);
+                const bool nrFinished = XeFG_Dx12::NrOnFinishedPicture();
+
+                ImGui::BeginDisabled(!canCompose || !correctMVs || cantActivate || nrFinished);
                 bool fgCompositeUI = config->FGXeFGUIComposition.value_or_default();
                 if (Ui::Checkbox("UI Composition", &fgCompositeUI))
                     config->FGXeFGUIComposition = fgCompositeUI;
@@ -6123,7 +6126,10 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                                "On by default; turn it off if the HUD looks tinted or doubled");
                 ImGui::EndDisabled();
 
-                if (!canCompose)
+                if (nrFinished)
+                    ImGui::TextDisabled("UI Composition: off while Neural Rendering runs on the finished picture "
+                                        "(the HUD-less copy has no Neural Rendering)");
+                else if (!canCompose)
                     ImGui::TextDisabled(
                         !fgOutput->IsUsingHudlessAny()
                             ? ((!config->FGHUDFix.value_or_default() || config->FGDisableHudless.value_or_default())

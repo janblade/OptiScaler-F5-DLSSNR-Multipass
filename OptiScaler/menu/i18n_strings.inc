@@ -3275,6 +3275,7 @@
     { "U5 reported maximum fallback", u8"U5 上报最大值回退" },
     { "UI Composition", u8"UI 合成" },
     { "UI Composition: HUD-less is switched off (HUDFix unticked or Disable HUDless)", u8"UI 合成：无 HUD 画面已关闭（未勾选 HUDFix 或已禁用无 HUD）" },
+    { "UI Composition: off while Neural Rendering runs on the finished picture (the HUD-less copy has no Neural Rendering)", u8"UI 合成：Neural Rendering 作用于最终画面时关闭（无 HUD 副本没有 Neural Rendering 效果）" },
     { "UI Composition: the FG input sends no HUDless image in this game", u8"UI 合成：此游戏中帧生成输入不发送无 HUD 画面" },
     { "UI Composition: this XeFG library does not offer it", u8"UI 合成：此 XeFG 库不提供此功能" },
     { "UI Texture", u8"UI 贴图" },

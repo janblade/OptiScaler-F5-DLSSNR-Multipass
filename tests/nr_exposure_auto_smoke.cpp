@@ -89,7 +89,7 @@ int main()
         CHECK(l.Now() == Phase::Baked);
     }
 
-    // No verdict (or None) for searchSeconds -> gave up, Automatic; new candidates start a new search
+    // No verdict (or None) for searchSeconds -> gave up, Automatic; only the user's "Search again" starts a new search
     {
         Lifecycle l(Settings { 300.0f });
         l.OnFrame(At(10.0f));
@@ -103,13 +103,13 @@ int main()
         CHECK(l.Now() == Phase::GaveUp && l.LetsGo());
         l.OnFrame(At(400.0f));
         CHECK(l.Now() == Phase::GaveUp);
-        Frame loading = At(500.0f);
-        loading.newCandidates = true;
-        l.OnFrame(loading);
+        l.OnFrame(At(5000.0f));
+        CHECK(l.Now() == Phase::GaveUp && l.SearchNumber() == 1); // no automatic restart, however long it waits
+        CHECK(l.SearchAgain(600.0f));
         CHECK(l.Now() == Phase::Searching && l.SearchNumber() == 2);
-        l.OnFrame(At(799.0f));
+        l.OnFrame(At(899.0f));
         CHECK(l.Now() == Phase::Searching); // the new search has its own time
-        l.OnFrame(At(800.0f));
+        l.OnFrame(At(900.0f));
         CHECK(l.Now() == Phase::GaveUp);
     }
 
@@ -157,32 +157,67 @@ int main()
         CHECK(l.Now() == Phase::NotHere && l.LetsGo() && l.Closed() && !l.CopiesAll());
     }
 
-    // Given up: new candidates wait out the retry time, doubled with each search given up
+    // Given up: candidates are still held (not copied) and nothing starts a search by itself: not new candidates, not
+    // time (issue 480: the restarts after 60 s and 120 s were part of the hang). Search again starts one.
     {
-        Lifecycle l(Settings { 300.0f, 60.0f, 1800.0f });
+        Lifecycle l(Settings { 300.0f });
         l.OnFrame(At(10.0f));
         l.OnFrame(At(310.0f));
-        CHECK(l.Now() == Phase::GaveUp && !l.Closed() && !l.CopiesAll() && l.RetrySeconds() == 60.0f);
-        Frame fresh = At(330.0f);
-        fresh.newCandidates = true;
-        l.OnFrame(fresh);
-        CHECK(l.Now() == Phase::GaveUp); // held, not searched yet
-        l.OnFrame(At(369.0f));
+        CHECK(l.Now() == Phase::GaveUp && !l.Closed() && !l.CopiesAll() && !l.Final());
+        for (float s = 330.0f; s < 20000.0f; s += 700.0f)
+            l.OnFrame(At(s));
+        CHECK(l.Now() == Phase::GaveUp && l.SearchNumber() == 1);
+        CHECK(l.SearchAgain(1.0f) && l.Now() == Phase::Searching && l.SearchNumber() == 2);
+        CHECK(!l.SearchAgain(2.0f)); // nothing given up: nothing to do
+        l.OnFrame(At(700.0f));
         CHECK(l.Now() == Phase::GaveUp);
-        l.OnFrame(At(370.0f)); // remembered, no new candidate needed on this frame
-        CHECK(l.Now() == Phase::Searching && l.SearchNumber() == 2);
-        l.OnFrame(At(670.0f));
-        CHECK(l.Now() == Phase::GaveUp && l.RetrySeconds() == 120.0f);
-        fresh.seconds = 680.0f;
-        l.OnFrame(fresh);
-        l.OnFrame(At(789.0f));
-        CHECK(l.Now() == Phase::GaveUp);
-        l.OnFrame(At(790.0f));
+    }
+
+    // The churn guard gives up for good: nothing held, nothing taken, until Search again
+    {
+        Lifecycle l;
+        l.OnFrame(At(10.0f));
         CHECK(l.Now() == Phase::Searching);
-        // without new candidates a give-up stays given up
-        l.OnFrame(At(1090.0f));
-        l.OnFrame(At(5000.0f));
-        CHECK(l.Now() == Phase::GaveUp && l.RetrySeconds() == 240.0f);
+        l.GiveUpForGood(20.0f);
+        CHECK(l.Now() == Phase::GaveUp && l.Final() && l.Closed() && l.LetsGo() && !l.CopiesAll());
+        l.OnFrame(At(9000.0f));
+        CHECK(l.Now() == Phase::GaveUp && l.Final());
+        CHECK(l.GiveUpForGood(9500.0f) && l.Final()); // again: still closed
+        CHECK(l.SearchAgain(9001.0f) && l.Now() == Phase::Searching && !l.Final() && !l.Closed());
+
+        // A scan that is not needed is not churn's business
+        Lifecycle h;
+        Frame handed = At(0.0f);
+        handed.handed = true;
+        h.OnFrame(handed);
+        h.GiveUpForGood(1.0f);
+        CHECK(h.Now() == Phase::Done && !h.Final());
+        Lifecycle w; // watching, before the first search: nothing to give up yet
+        CHECK(!w.GiveUpForGood(1.0f) && !w.Final() && w.Now() == Phase::Watching);
+
+        // A found exposure stays in use: churn closes adoption elsewhere, not this
+        Lifecycle found;
+        found.OnFrame(At(0.0f));
+        Frame verdict = At(30.0f);
+        verdict.verdict = Verdict::Found;
+        found.OnFrame(verdict);
+        CHECK(found.Now() == Phase::Found);
+        CHECK(!found.GiveUpForGood(40.0f) && found.Now() == Phase::Found && !found.Final() && found.CopiesMatchOnly());
+
+        // A search already given up on (five minutes, nothing found) closes for good when churn comes after
+        Lifecycle late(Settings { 300.0f });
+        late.OnFrame(At(10.0f));
+        late.OnFrame(At(310.0f));
+        CHECK(late.Now() == Phase::GaveUp && !late.Final());
+        CHECK(late.GiveUpForGood(400.0f) && late.Final() && late.Closed());
+
+        // A frame from a game that is not D3D12 does not undo it, and a D3D12 frame after it does not search
+        Frame d3d11 = At(500.0f);
+        d3d11.supported = false;
+        late.OnFrame(d3d11);
+        late.OnFrame(At(600.0f));
+        CHECK(late.Now() == Phase::GaveUp && late.Final() && late.SearchNumber() == 1);
+        CHECK(late.SearchAgain(700.0f) && late.Now() == Phase::Searching);
     }
 
     // Done and Baked take no candidate; Found and GaveUp do (held for the next search)

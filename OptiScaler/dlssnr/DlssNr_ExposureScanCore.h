@@ -59,6 +59,7 @@ struct Tracked
     unsigned int inRange = 0;    // reads that could plausibly be an exposure
     unsigned int notDecimal = 0; // reads that are no decimal number (DlssNrExposureScanShape::NotADecimal)
     bool moves = false;
+    bool copied = false; // a copy of it was recorded at least once (the churn guard counts only those)
     bool handed = false; // this is the exposure texture the game hands to the upscaler: the known answer
 };
 
@@ -87,6 +88,10 @@ bool FromGameLocked(void* caller);
 
 // Counts a resource looked at by any backend's creation hook (the readout's "examined").
 void ExaminedLocked();
+
+// Opens the churn guard again (DlssNr_ExposureScanChurn.h): Auto's search starts afresh, or the user asked to search
+// again
+void ResetChurnLocked();
 
 std::vector<Tracked>& ListLocked();
 

@@ -2017,6 +2017,8 @@ static HRESULT hkCreateCommittedResource1(ID3D12Device4* device, const D3D12_HEA
                                    pOptimizedClearValue, pProtectedSession, riidResource, ppvResource);
     if (scope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, pDesc, created, ppvResource, caller);
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NoteResource(pDesc, (ID3D12Resource*) *ppvResource, caller);
     return created;
 }
 
@@ -2036,6 +2038,10 @@ static HRESULT hkCreateCommittedResource2(ID3D12Device8* device, const D3D12_HEA
     if (scope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc), created,
                             ppvResource, caller);
+    // D3D12_RESOURCE_DESC1 begins with D3D12_RESOURCE_DESC's fields, as GpuMemNoteCommitted reads it
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NoteResource(reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc),
+                                           (ID3D12Resource*) *ppvResource, caller);
     return created;
 }
 
@@ -2055,6 +2061,9 @@ static HRESULT hkCreateCommittedResource3(ID3D12Device10* device, const D3D12_HE
     if (scope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc), created,
                             ppvResource, caller);
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NoteResource(reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc),
+                                           (ID3D12Resource*) *ppvResource, caller);
     return created;
 }
 
@@ -2095,7 +2104,7 @@ static HRESULT hkCreateCommittedResource(ID3D12Device* device, const D3D12_HEAP_
     if (gpuMemScope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, pDesc, created, ppvResource, caller);
 
-    // Where the exposure scan sees the game's resources. Silent and cheap for everything that does
+    // Where the exposure scan sees the game's (committed) resources. Silent and cheap for everything that does
     // not match, and it does nothing at all unless Neural Rendering is running.
     if (SUCCEEDED(created) && ppvResource != nullptr)
         DlssNr::ExposureScan::NoteResource(pDesc, (ID3D12Resource*) *ppvResource, _ReturnAddress());
@@ -2132,8 +2141,11 @@ static HRESULT hkCreatePlacedResource(ID3D12Device* device, ID3D12Heap* pHeap, U
     const HRESULT created = o_CreatePlacedResource(device, pHeap, HeapOffset, pDesc, InitialState,
                                                    pOptimizedClearValue, riid, ppvResource);
 
+    // Never adopted by the exposure scan: a placed resource aliases heap memory other resources use, and the scan
+    // adopts committed resources only (DlssNr_ExposureScanCommitted.h). Counted, so a game run says whether it
+    // mattered.
     if (SUCCEEDED(created) && ppvResource != nullptr)
-        DlssNr::ExposureScan::NoteResource(pDesc, (ID3D12Resource*) *ppvResource, _ReturnAddress());
+        DlssNr::ExposureScan::NotePlacedResource(pDesc, _ReturnAddress());
 
     return created;
 }

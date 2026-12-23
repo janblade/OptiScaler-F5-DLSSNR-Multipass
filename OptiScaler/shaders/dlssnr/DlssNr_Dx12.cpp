@@ -10,6 +10,7 @@
 #include <dlssnr/DlssNr_Weights.h>
 #include <dlssnr/DlssNr_SuperiorGains.h>
 #include <dlssnr/DlssNr_GpuLifetime.h>
+#include <dlssnr/DlssNr_ExposureScanRetire.h>
 #include <dlssnr/DlssNr_AllocatorEpochs.h>
 #include <output/SdrToHdr_ProxyDx12.h>
 #include <native/DriverInitGate.h>
@@ -1384,6 +1385,16 @@ bool EngineSaveWatcher(ID3D12GraphicsCommandList* cmd, const std::shared_ptr<std
                                            state->store((int) (submitted ? DlssNr::EngineRules::SaveState::Done
                                                                          : DlssNr::EngineRules::SaveState::Discarded));
                                        });
+}
+
+// Tells the exposure scan when the list it recorded its copies on has finished on the GPU (Tick's `watch`): its
+// references and readback slots are released and reused only then. False when the lists are not watched.
+bool ScanListWatcher(ID3D12GraphicsCommandList* cmd, const std::shared_ptr<std::atomic<int>>& state)
+{
+    if (!g_nrListsReported || cmd == nullptr)
+        return false;
+
+    return DlssNrExposureScanRetire::Watch(NrLifetime(), cmd, state);
 }
 
 void EngineDeviceAddRef(ID3D12Device* device)
@@ -6567,7 +6578,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
             g_scanTime->Start(cmdList);
 
         GpuMarkers::Mark(cmdList, L"NR: exposure scan");
-        const bool copied = DlssNr::ExposureScan::Tick(device, cmdList, scanFrame);
+        const bool copied = DlssNr::ExposureScan::Tick(device, cmdList, scanFrame, &ScanListWatcher);
         GpuMarkers::Mark(cmdList, L"NR: exposure scan end");
 
         if (timeScan && copied)

@@ -11,6 +11,7 @@
 #include "XeFG_DynamicCap.h"
 #include "XeFG_DynamicTarget.h"
 #include "XeFG_ShownRate.h"
+#include "XeFG_UiComposition.h"
 
 #include <xell.h>
 #include <xell_d3d12.h>
@@ -43,7 +44,7 @@ class XeFG_Dx12 : public virtual IFGFeature_Dx12
     uint32_t _height = 0;
     bool _infiniteDepth = false;
     std::optional<bool> _haveHudless = std::nullopt;
-    bool _uiComposition = false;
+    xefg::UiCompositionPolicy _uiPolicy;
 
     std::unique_ptr<DI_Dx12> _depthInvert;
 
@@ -116,6 +117,13 @@ class XeFG_Dx12 : public virtual IFGFeature_Dx12
     bool ReleaseSwapchain(HWND hwnd) override final;
 
     void CreateContext(ID3D12Device* device, FG_Constants& fgConstants) override final;
+    // Neural Rendering runs on the finished picture (at present, after the HUD): the HUD-less copy is taken earlier and
+    // has no Neural Rendering, so composing from it would show the unprocessed real frame as the generated one. The
+    // same pair of settings the finished-picture pass itself gates on (DlssNr_Late.inl ApplyFinishedSwapchain)
+    static bool NrOnFinishedPicture();
+    bool UiCompositionWanted();
+    const char* UiCompositionReason() const;
+    bool SetUiComposition(bool enable);
     void Activate() override final;
     void Deactivate() override final;
     void DestroyFGContext() override final;

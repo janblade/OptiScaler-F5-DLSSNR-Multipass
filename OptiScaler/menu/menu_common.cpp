@@ -45,6 +45,7 @@
 
 #include <proxies/XeSS_Proxy.h>
 #include <proxies/XeFG_Proxy.h>
+#include <framegen/xefg/XeFG_Dx12.h>
 #include <proxies/FfxApi_Proxy.h>
 #include <upscalers/ffx/FFXFeature.h>
 #include <upscalers/dlssd/DLSSDFeature.h>
@@ -4477,7 +4478,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         { FGOutput::NoFG, "None" },
         { FGOutput::FSRFG, "FSR FG", "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG" },
         { FGOutput::DLSSG, "DLSSG", "DLSSG output\ncan be used in conjuction with Nukem's for example" },
-        { FGOutput::XeFG, "XeFG", "XeFG - heaviest, but best universal FG\n\nXeFG 3 overall deals best with HUD\n\nEnable UI Composition if HUD ghosting" },
+        { FGOutput::XeFG, "XeFG", "XeFG - heaviest, but best universal FG\n\nXeFG 3 overall deals best with HUD\n\nUI Composition keeps the HUD sharp (turn it off if the HUD looks tinted)" },
         { FGOutput::F5Low, "F5Low", "F5Low frame generation - our own, up to 6x\n\nSame options as XeFG, plus the Frame Generator\nthat makes the frames (XeFG Tensor: NVIDIA tensor cores)" },
         { FGOutput::FlipMeter, "Flip Meter (WIP)", "Frames of a FG Nvngx Replacement, paced by AMD's driver flip metering\n\n- AMD only, needs driver support\n- Only generates in exclusive or borderless fullscreen\n- Works with Anti-Lag 2" },
     };
@@ -6112,20 +6113,29 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             {
                 const bool canCompose = fgOutput->IsUsingHudlessAny() && XeFGProxy::SetUiCompositionState() != nullptr;
 
-                ImGui::BeginDisabled(!canCompose || !correctMVs || cantActivate);
+                const bool nrFinished = XeFG_Dx12::NrOnFinishedPicture();
+
+                ImGui::BeginDisabled(!canCompose || !correctMVs || cantActivate || nrFinished);
                 bool fgCompositeUI = config->FGXeFGUIComposition.value_or_default();
                 if (Ui::Checkbox("UI Composition", &fgCompositeUI))
                     config->FGXeFGUIComposition = fgCompositeUI;
 
-                ShowHelpMarker("Disable HUD/UI interpolation\n"
-                               "Reverts back to previous XeFG 2 behaviour\n\n"
-                               "Fixes artifacting transparent HUD/UI");
+                ShowHelpMarker("Keeps the HUD sharp: XeFG draws the HUD/UI on top of the generated\n"
+                               "frames instead of interpolating it\n\n"
+                               "Needs the game to send a HUD-less picture (and ideally a UI picture)\n"
+                               "On by default; turn it off if the HUD looks tinted or doubled");
                 ImGui::EndDisabled();
 
-                if (!canCompose)
-                    ImGui::TextDisabled(!fgOutput->IsUsingHudlessAny()
-                                            ? "UI Composition: the FG input sends no HUDless image in this game"
-                                            : "UI Composition: this XeFG library does not offer it");
+                if (nrFinished)
+                    ImGui::TextDisabled("UI Composition: off while Neural Rendering runs on the finished picture "
+                                        "(the HUD-less copy has no Neural Rendering)");
+                else if (!canCompose)
+                    ImGui::TextDisabled(
+                        !fgOutput->IsUsingHudlessAny()
+                            ? ((!config->FGHUDFix.value_or_default() || config->FGDisableHudless.value_or_default())
+                                   ? "UI Composition: HUD-less is switched off (HUDFix unticked or Disable HUDless)"
+                                   : "UI Composition: the FG input sends no HUDless image in this game")
+                            : "UI Composition: this XeFG library does not offer it");
             }
 
             if (auto group = ScopedCollapsingHeader("Display##xefg"); group.IsHeaderOpen())

@@ -1554,7 +1554,7 @@ class Config
     CustomOptional<int> FGXeFGRoundingDMFG { 1 };             // 0 at most, 1 around, 2 at least the target
     CustomOptional<bool> FGXeFGDynamicAllow1X { true };       // Dynamic MFG may turn frame generation off (1X)
     CustomOptional<bool> FGXeFGTargetAsCapDMFG { false };     // The Dynamic MFG target is also the FPS limit
-    CustomOptional<bool> FGXeFGUIComposition { false };
+    CustomOptional<bool> FGXeFGUIComposition { true }; // on when the game tags HUD-less colour; XeFG picks the mode
     CustomOptional<bool> FGXeFGDepthInverted { true };
     CustomOptional<bool> FGXeFGJitteredMV { false };
     CustomOptional<bool> FGXeFGHighResMV { false };

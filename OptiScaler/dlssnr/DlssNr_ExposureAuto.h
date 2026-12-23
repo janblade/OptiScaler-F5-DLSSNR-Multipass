@@ -28,9 +28,11 @@
 //   c61/c62) is let go too; reading one image of the pair is at most a frame late, and a lag of a row is eased.
 // - Baked: let go of every candidate.
 // - GaveUp: no verdict, or none found, within searchSeconds: let go of every candidate, Automatic. Candidates the game
-//   makes after that (a loading screen, a recreated feature) are held, not copied, and start a new search once
-//   retrySeconds have passed, doubled with every search given up: a game that keeps making small buffers (Starfield
-//   remakes its frame generation resources hundreds of times) must not keep the scan copying for the whole session.
+//   makes after that (a loading screen, a recreated feature) are held, not copied. A new search starts only when the
+//   user asks for one (SearchAgain, the menu's "Search again"): a game that keeps making small buffers (Starfield
+//   remakes its frame generation resources hundreds of times) must not keep the scan copying for the whole session, and
+//   the automatic restarts after 60 s and 120 s were part of what ended in a hang in FF7 Rebirth (issue 480). The churn
+//   guard (DlssNr_ExposureScanChurn.h) gives up for good (GiveUpForGood): the same state, with nothing held or taken.
 // The backend lets go when a phase is entered; candidates taken after that, in Found or GaveUp, are held for the next
 // search without being copied. A match that goes away (the game destroyed it, or a feature release let go of it)
 // searches again: nothing is kept by candidate number from one session or one search to the next.
@@ -66,8 +68,6 @@ enum class Verdict
 struct Settings
 {
     float searchSeconds = 300.0f; // NR time without a verdict, or with None, before giving up
-    float retrySeconds = 60.0f;   // after giving up, before new candidates start a search; doubled each time
-    float maxRetrySeconds = 1800.0f;
 };
 
 // One NR frame's news, from the backend that runs NR. `handed` and `preExposure` are latched for the session by the
@@ -80,8 +80,7 @@ struct Frame
     bool preExposure = false;     // the call's pre-exposure moves with the light (PreExposureMotion)
     bool supported = true;        // the game renders with D3D12
     Verdict verdict = Verdict::NotSure;
-    bool matchAlive = true;       // the found candidate is still there (only asked while Found)
-    bool newCandidates = false;   // the scan took a likely candidate since the last frame
+    bool matchAlive = true; // the found candidate is still there (only asked while Found)
 };
 
 class Lifecycle
@@ -129,16 +128,36 @@ class Lifecycle
                 Search(f.seconds);
             break;
 
-        case Phase::GaveUp:
-            _newSince = _newSince || f.newCandidates;
-            if (_newSince && f.seconds - _since >= _retry)
-                Search(f.seconds);
-            break;
-
+        case Phase::GaveUp: // until SearchAgain
         case Phase::Baked:
             break;
         }
     }
+
+    // The churn guard tripped: given up for good (nothing held, nothing taken) until SearchAgain. Not while a handed
+    // texture or a moving pre-exposure already made the scan unnecessary.
+    void GiveUpForGood(float seconds)
+    {
+        if (_phase == Phase::Done || _phase == Phase::NotHere || _phase == Phase::Baked)
+            return;
+
+        _phase = Phase::GaveUp;
+        _since = seconds;
+        _final = true;
+    }
+
+    // The user asked to search again. Only from a given-up search; false otherwise.
+    bool SearchAgain(float seconds)
+    {
+        if (_phase != Phase::GaveUp)
+            return false;
+
+        Search(seconds);
+        return true;
+    }
+
+    // Given up for good (GiveUpForGood), not for lack of a verdict
+    bool Final() const { return _phase == Phase::GaveUp && _final; }
 
     Phase Now() const { return _phase; }
 
@@ -153,10 +172,10 @@ class Lifecycle
     }
 
     // No candidate is taken any more (the backend's adopt): the scan is not needed while this holds
-    bool Closed() const { return _phase == Phase::Done || _phase == Phase::Baked || _phase == Phase::NotHere; }
-
-    // How long the current give-up waits before new candidates start a search
-    float RetrySeconds() const { return _retry; }
+    bool Closed() const
+    {
+        return _phase == Phase::Done || _phase == Phase::Baked || _phase == Phase::NotHere || Final();
+    }
 
     // A new search starts from no history: the backend clears what the matcher reads when this changes
     unsigned int SearchNumber() const { return _searches; }
@@ -166,6 +185,7 @@ class Lifecycle
     {
         _phase = Phase::Searching;
         _since = seconds;
+        _final = false;
         ++_searches;
     }
 
@@ -173,17 +193,13 @@ class Lifecycle
     {
         _phase = Phase::GaveUp;
         _since = seconds;
-        _newSince = false;
-        _retry = _givenUp++ == 0 ? _s.retrySeconds : std::min(_retry * 2.0f, _s.maxRetrySeconds);
     }
 
     Settings _s;
     Phase _phase = Phase::Watching;
     float _since = 0.0f;
     unsigned int _searches = 0;
-    unsigned int _givenUp = 0;
-    float _retry = 0.0f;
-    bool _newSince = false;
+    bool _final = false;
 };
 
 // Whether the upscaler call's pre-exposure moves with the light (audit HC16: Dawnwalker, UE5, 1.0 -> 0.59 -> 0.45 ->

@@ -34,12 +34,20 @@ void NoteIdle();
 void FrameLocked(const FrameExposure& frame);
 
 // Core::AdoptLocked takes no candidate of this rank: Auto has finished with candidates (the game hands its exposure
-// over, the picture is already exposed, or the game's upscaler is not D3D12), or, once found or given up, a bigger
-// buffer (rank 1), which would be held without ever starting a search (AdoptedLocked)
+// over, the picture is already exposed, the game's upscaler is not D3D12, or the churn guard closed the search), or,
+// once found or given up, a bigger buffer (rank 1), which would be held without ever being searched
 bool ClosedLocked(int rank);
 
-// Core::AdoptLocked took a candidate of this rank (DlssNrExposureScanShape::Rank)
-void AdoptedLocked(int rank);
+// The churn guard tripped (DlssNr_ExposureScanChurn.h): the game releases its buffers too fast to scan. Auto's search
+// gives up for good: everything held is let go of and nothing is taken until SearchAgainLocked. No-op when Auto is not
+// searching.
+void ChurnLocked();
+
+// The search has given up (found nothing, or churn) and "Search again" would start one
+bool CanSearchAgainLocked();
+
+// The user asked to search again: a new search from nothing. False when it had not given up.
+bool SearchAgainLocked();
 
 // Whether the backend copies this slot's value this frame: every candidate while watching and searching, only the match
 // once found, none after giving up (those are held for the next search). Always true when Auto is not on.

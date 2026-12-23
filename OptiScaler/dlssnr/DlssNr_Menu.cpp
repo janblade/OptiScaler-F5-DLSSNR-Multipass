@@ -3805,12 +3805,18 @@ static void RenderExposureControls(Config* config, float menuResScale)
 
             HelpMarker("Auto also looks for the exposure the game computes for itself among its GPU buffers, and\n"
                        "uses it once found. Experimental: it copies the game's buffers, which can hang some games\n"
-                       "(FF7 Rebirth). Leave it off unless a game's picture needs it. Direct3D 12 games only.");
+                       "(FF7 Rebirth). Leave it off unless a game's picture needs it. Direct3D 12 games only.\n"
+                       "Only buffers the game created as its own memory are looked at. A search that finds nothing\n"
+                       "stops, and starts again only when you press Search again.");
 
             const std::string search = DlssNr::ExposureScan::AutoStatus();
 
             if (!search.empty())
                 ImGui::TextDisabled("Exposure search: %s", search.c_str());
+
+            // Only after a search has given up (nothing found, or the game's buffers came and went too fast to scan)
+            if (scanHere && DlssNr::ExposureScan::CanSearchAgain() && ImGui::Button("Search again"))
+                DlssNr::ExposureScan::SearchAgain();
         }
 
         // Availability, in colour, for the option currently chosen. Two lines at most, whichever source.

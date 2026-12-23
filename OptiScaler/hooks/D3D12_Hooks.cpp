@@ -2095,7 +2095,7 @@ static HRESULT hkCreateCommittedResource(ID3D12Device* device, const D3D12_HEAP_
     if (gpuMemScope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, pDesc, created, ppvResource, caller);
 
-    // Where the exposure scan sees the game's resources. Silent and cheap for everything that does
+    // Where the exposure scan sees the game's (committed) resources. Silent and cheap for everything that does
     // not match, and it does nothing at all unless Neural Rendering is running.
     if (SUCCEEDED(created) && ppvResource != nullptr)
         DlssNr::ExposureScan::NoteResource(pDesc, (ID3D12Resource*) *ppvResource, _ReturnAddress());
@@ -2129,13 +2129,10 @@ static HRESULT hkCreatePlacedResource(ID3D12Device* device, ID3D12Heap* pHeap, U
         }
     }
 
-    const HRESULT created = o_CreatePlacedResource(device, pHeap, HeapOffset, pDesc, InitialState,
-                                                   pOptimizedClearValue, riid, ppvResource);
-
-    if (SUCCEEDED(created) && ppvResource != nullptr)
-        DlssNr::ExposureScan::NoteResource(pDesc, (ID3D12Resource*) *ppvResource, _ReturnAddress());
-
-    return created;
+    // Not shown to the exposure scan: a placed resource aliases heap memory other resources use, and the scan adopts
+    // committed resources only (DlssNr_ExposureScanCommitted.h)
+    return o_CreatePlacedResource(device, pHeap, HeapOffset, pDesc, InitialState, pOptimizedClearValue, riid,
+                                  ppvResource);
 }
 
 VALIDATE_HOOK(hkSetResidencyPriority, PFN_SetResidencyPriority)

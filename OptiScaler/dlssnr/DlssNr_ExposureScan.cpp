@@ -2,9 +2,12 @@
 
 #include "DlssNr_ExposureScan.h"
 #include "DlssNr_ExposureAutoScan.h"
+#include "DlssNr_ExposureScanChurn.h"
+#include "DlssNr_ExposureScanCommitted.h"
 #include "DlssNr_ExposureScanCore.h"
 #include "DlssNr_ExposureScanGate.h"
 #include "DlssNr_ExposureScanRecord.h"
+#include "DlssNr_ExposureScanRetire.h"
 #include "DlssNr_ExposureScanShape.h"
 #include "DlssNr_ExposureScanSource.h"
 #include "DlssNr_GameDefaults.h"
@@ -101,14 +104,19 @@ struct ScanState
     uint32_t readbackGeneration[kSlots][kMaxCandidates] = {};
     unsigned long long frames12 = 0;
 
-    // D3D12 candidates let go of, with the frame (frames12) of their last copy: the reference is released only once
-    // that copy has retired (kSlots frames on, as the readback ring assumes), not under a command list still in flight
-    struct Retiring
-    {
-        ID3D12Resource* resource;
-        unsigned long long frame;
-    };
-    std::vector<Retiring> retiring;
+    // D3D12 candidates let go of, each with the copies that may still be in flight: the reference is released only once
+    // the GPU has finished the command lists that recorded them (DlssNr_ExposureScanRetire.h), not under a list in
+    // flight
+    DlssNrExposureScanRetire::Ledger<ID3D12Resource*> retiring;
+
+    // The copies last recorded into each readback slot (empty: none). A slot is read, and written again, only once its
+    // list has finished. `ticks` counts the Ticks that ran (frames12 only counts the ones that picked a slot).
+    DlssNrExposureScanRetire::Token slotCopy[kSlots];
+    unsigned long long ticks = 0;
+
+    // Candidates the game released again within moments (DlssNr_ExposureScanChurn.h): too many close the scan to new
+    // ones
+    DlssNrExposureScanChurn::Guard churn;
 
     // Core::NoteHandedLocked: the game's own handed exposure for the coming EndFrameLocked, when the pass sees a copy
     const void* handedNote = nullptr;
@@ -249,19 +257,45 @@ bool Wanted()
                                           FinishedPictureNow());
 }
 
-// Releases the D3D12 references whose last copy has retired (all of them when `all`: at feature teardown and shutdown,
-// where the GPU is done with them)
+// Releases the D3D12 references whose last copies the GPU has finished (all of them when `all`: at shutdown, where
+// the caller knows the GPU is done with them)
 void ReleaseRetiredLocked(bool all)
 {
-    auto& r = g_scan.retiring;
-    const auto done = [all](const ScanState::Retiring& x)
+    g_scan.retiring.Release(g_scan.ticks, all, [](ID3D12Resource* resource) { resource->Release(); });
+}
+
+// The ring's copies that may still be in flight: what a resource let go of now has to wait for
+std::vector<DlssNrExposureScanRetire::Token> InFlightLocked()
+{
+    std::vector<DlssNrExposureScanRetire::Token> waits;
+
+    for (const auto& t : g_scan.slotCopy)
     {
-        if (!all && g_scan.frames12 < x.frame + kSlots + 1)
-            return false;
-        x.resource->Release();
-        return true;
-    };
-    r.erase(std::remove_if(r.begin(), r.end(), done), r.end());
+        if (!t.Finished(g_scan.ticks, DlssNrExposureScanRetire::kUnwatchedTicks))
+            waits.push_back(t);
+    }
+
+    return waits;
+}
+
+double SecondsNow()
+{
+    static const auto start = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+// The game released `n` candidates we held (Tick's check). Too many in a short time: the scan takes no new ones for the
+// session, and Auto's search closes (DlssNr_ExposureScanChurn.h). Said once.
+void NoteGameReleasedLocked(unsigned int n)
+{
+    if (!g_scan.churn.Note(SecondsNow(), n))
+        return;
+
+    LOG_WARN("DLSS-NR exposure scan: the game released {} candidates within {:.0f} s: its buffers come and go too fast "
+             "to scan safely. No more are taken for this session (Auto's search is closed; \"Search again\" in the "
+             "menu reopens it)",
+             g_scan.churn.InWindow(), (double) DlssNrExposureScanChurn::kWindowSeconds);
+    AutoScan::ChurnLocked();
 }
 
 // Lets go of the candidates waiting for a slot: those that arrived `freshSeconds` or more ago (all: 0). Never copied
@@ -613,6 +647,8 @@ bool FromGameLocked(void* caller) { return ExposureScan::FromGameLocked(caller);
 
 void ExaminedLocked() { g_scan.examined++; }
 
+void ResetChurnLocked() { g_scan.churn.Reset(); }
+
 std::vector<Tracked>& ListLocked() { return g_scan.tracked; }
 
 const char* ApiSuffix(Api api)
@@ -636,6 +672,10 @@ int AdoptLocked(Api api, void* handle, void* device, const std::string& shape, u
     const int rank = DlssNrExposureScanShape::Rank(isBuffer, size);
 
     if (handle == nullptr || AutoScan::ClosedLocked(rank))
+        return -1;
+
+    // The game's buffers come and go too fast (NoteGameReleasedLocked): D3D12 takes no more, whatever the mode
+    if (api == Api::D3D12 && g_scan.churn.Tripped())
         return -1;
 
     for (const Tracked& t : g_scan.tracked)
@@ -741,7 +781,6 @@ int AdoptLocked(Api api, void* handle, void* device, const std::string& shape, u
     }
 
     g_scan.listVersion++;
-    AutoScan::AdoptedLocked(rank);
 
     if (!quiet)
         LOG_INFO("DLSS-NR exposure scan: candidate {} -- {}{}", slot + 1, shape, ApiSuffix(api));
@@ -758,10 +797,10 @@ void DropLocked(size_t slot)
 
     Tracked& t = g_scan.tracked[slot];
 
-    // D3D12: a copy recorded in the last kSlots frames may still be running; release once it has retired. D3D11 tracks
+    // D3D12: a copy recorded earlier may still be running; release once the GPU has finished its list. D3D11 tracks
     // its own in-flight use of a resource; Vulkan holds no reference.
     if (t.api == Api::D3D12 && t.handle != nullptr)
-        g_scan.retiring.push_back({ (ID3D12Resource*) t.handle, g_scan.frames12 });
+        g_scan.retiring.Add((ID3D12Resource*) t.handle, InFlightLocked());
     else if (t.api == Api::D3D11 && t.handle != nullptr)
         ((IUnknown*) t.handle)->Release();
 
@@ -969,10 +1008,13 @@ void EndFrameLocked(const FrameExposure& passFrame)
     }
 
     g_scan.frames++;
-    g_scan.status = "";
+    g_scan.status = g_scan.churn.Tripped() ? "the game's buffers come and go too fast: no more are taken" : "";
 }
 } // namespace Core
 
+// Committed resources only (hkCreateCommittedResource): a placed resource aliases memory other resources use and is
+// never adopted (DlssNr_ExposureScanCommitted.h). What looks like a candidate is marked on the resource, so NoteUav
+// adopts it later when a view is made on it.
 void NoteResource(const D3D12_RESOURCE_DESC* desc, ID3D12Resource* resource, void* caller)
 {
     if (Core::Held())
@@ -1015,6 +1057,7 @@ void NoteResource(const D3D12_RESOURCE_DESC* desc, ID3D12Resource* resource, voi
     if (!FromGameLocked(caller))
         return;
 
+    DlssNrExposureScanCommitted::Mark(resource);
     Core::AdoptLocked(Api::D3D12, resource, nullptr, shape, bytes, isBuffer, (uint32_t) fmt,
                       isBuffer ? desc->Width : desc->Width * desc->Height * desc->DepthOrArraySize);
 }
@@ -1047,7 +1090,8 @@ void NoteUav(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* d
     if (!Config::Instance()->DlssNrEnabled.value_or_default() || !Wanted())
         return;
 
-    if (resource == nullptr)
+    // Only a resource the game made committed (NoteResource marked it): a placed one is never adopted
+    if (resource == nullptr || !DlssNrExposureScanCommitted::IsMarked(resource))
         return;
 
     const D3D12_RESOURCE_DESC rd = resource->GetDesc();
@@ -1070,8 +1114,10 @@ void NoteUav(ID3D12Resource* resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC* d
                       isBuffer ? rd.Width : rd.Width * rd.Height * rd.DepthOrArraySize);
 }
 
-bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameExposure& frame)
+bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameExposure& frame, ListWatcher watch)
 {
+    using namespace DlssNrExposureScanRetire;
+
     // No longer wanted (the source moved off Auto mid-search, say): what the scan holds is let go here, once, and the
     // references are released as their last copies retire -- not left pinned until the next feature release
     if (!Wanted())
@@ -1080,7 +1126,7 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
 
         std::lock_guard<std::mutex> lock(g_scanMutex);
 
-        if (g_scan.retiring.empty() && g_scan.waiting.empty() && !Core::AnyAliveLocked(Api::D3D12))
+        if (g_scan.retiring.Empty() && g_scan.waiting.empty() && !Core::AnyAliveLocked(Api::D3D12))
             return false;
 
         for (size_t i = 0; i < g_scan.tracked.size(); ++i)
@@ -1091,7 +1137,7 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
 
         ReleaseWaitingLocked();
 
-        g_scan.frames12++;
+        g_scan.ticks++;
         ReleaseRetiredLocked(false);
         return false;
     }
@@ -1109,13 +1155,18 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
     std::lock_guard<std::mutex> lock(g_scanMutex);
     Core::HeldScope held;
 
+    g_scan.ticks++;
     ReleaseRetiredLocked(false);
 
-    // Read the slot written four frames ago before overwriting it. Retired by now, so this reads
-    // mapped memory rather than waiting on the GPU.
-    if (g_scan.frames12 >= kSlots)
+    // The slot this frame writes was last written kSlots copies ago. It is read, and written again, only once the GPU
+    // has finished the list that copied into it (never waited for: a slot still in flight is skipped this frame, and
+    // the copy waits for the next). A list that was reset without being submitted never wrote it: nothing to read.
+    const unsigned int slot = (unsigned int) (g_scan.frames12 % kSlots);
+    Token& last = g_scan.slotCopy[slot];
+    const bool slotFree = SlotFree(last, g_scan.ticks);
+
+    if (slotFree && last.Ran())
     {
-        const unsigned int slot = (unsigned int) (g_scan.frames12 % kSlots);
         ID3D12Resource* old = g_scan.readback[slot];
         void* mapped = nullptr;
         D3D12_RANGE range { 0, kStride * kMaxCandidates };
@@ -1135,19 +1186,23 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
         }
     }
 
+    if (slotFree)
+        last = Token {};
+
     // The frame's bookkeeping, once per NR frame, for the candidates of every API (a D3D11 or Vulkan game whose NR
     // runs here has its values read on its own API: DlssNr_ExposureScan_Dx11.cpp, DlssNr_ExposureScan_Vk.cpp)
     Core::EndFrameLocked(frame);
 
-    const unsigned int slot = (unsigned int) (g_scan.frames12 % kSlots);
     ID3D12Resource* dst = g_scan.readback[slot];
 
     if (dst == nullptr)
         return false;
 
-    // A candidate only we still hold: the game has let go of it (a level unloaded, a pool recycled). Copying it on reads
-    // memory the game may have given back (a placed resource in a heap it freed), and holding it pins what the game
-    // meant to free; Auto now holds candidates in every D3D12 game, so this is checked every frame.
+    // A candidate only we still hold: the game has let go of it (a level unloaded, a pool recycled). Holding it pins
+    // what the game meant to free, and a game that does this over and over is not one to scan (the churn guard counts
+    // them).
+    unsigned int gameReleased = 0;
+
     for (size_t i = 0; i < g_scan.tracked.size(); ++i)
     {
         Tracked& t = g_scan.tracked[i];
@@ -1162,6 +1217,7 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
         {
             LOG_INFO("DLSS-NR exposure scan: candidate {} ({}) let go: the game has released it", i + 1, t.shape);
             Core::LetGoLocked(i);
+            ++gameReleased;
         }
     }
 
@@ -1184,16 +1240,26 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
         if (released > 0)
             LOG_INFO("DLSS-NR exposure scan: {} waiting candidates let go: the game has released them; {} still wait",
                      released, g_scan.waiting.size());
+
+        gameReleased += (unsigned int) released;
     }
+
+    NoteGameReleasedLocked(gameReleased);
+
+    // The slot's last copies are still in flight: no new copy into it this frame
+    if (!slotFree)
+        return false;
 
     // The state a candidate is in is the game's business and nothing here has a contract about it.
     //
     // UNORDERED_ACCESS is the assumption, and it is the reasonable one: every candidate got here by
     // having an unordered access view created on it, which is what a compute shader writes through,
     // and an eye adaptation buffer is written every frame and read by the next pass. It is still an
-    // assumption, and since story 5 every D3D12 game on Auto (the default) runs it while the scan searches (checked
-    // in Cyberpunk 2077; NBA 2K27 hands its exposure over and lets go at the first frame). A game where it is wrong is
-    // exposed only while a search runs (5 minutes at most), and the copies stop once the game hands its exposure over.
+    // assumption: the state is tracked only as far as it is put back (the second batch below returns every candidate
+    // to UNORDERED_ACCESS), never read from the game, so a game that leaves one in another state at this point gets a
+    // wrong barrier (the debug layer says so; checked in Cyberpunk 2077 only). The scan runs only on request now
+    // (Auto's search is opt-in, issue 480), for committed resources only, and stops once the game hands its exposure
+    // over.
     //
     // The transitions go in two batches, all candidates at once on each side of the copies, not two per candidate:
     // each ResourceBarrier call is a GPU sync point, and 128 of them a frame was most of the scan's cost while it held
@@ -1229,6 +1295,18 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
     {
         g_scan.frames12++;
         return false;
+    }
+
+    // Watched before anything is recorded: when the list cannot be watched the slot and the references fall back to a
+    // count of Ticks (DlssNr_ExposureScanRetire.h)
+    std::shared_ptr<std::atomic<int>> watched;
+
+    if (watch != nullptr)
+    {
+        auto state = std::make_shared<std::atomic<int>>(kPending);
+
+        if (watch(cmdList, state))
+            watched = std::move(state);
     }
 
     cmdList->ResourceBarrier((UINT) toCopy.size(), toCopy.data());
@@ -1271,6 +1349,7 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
 
     cmdList->ResourceBarrier((UINT) toCopy.size(), toCopy.data());
 
+    last = Recorded(g_scan.ticks, std::move(watched));
     g_scan.frames12++;
     return true;
 }
@@ -1504,6 +1583,25 @@ std::string StateLine()
         held += t.alive && t.api == Api::D3D12 ? 1 : 0;
 
     return line + ", candidates held: " + std::to_string(held);
+}
+
+bool CanSearchAgain()
+{
+    if (!AutoScan::SearchOn())
+        return false;
+
+    std::lock_guard<std::mutex> lock(g_scanMutex);
+    return AutoScan::CanSearchAgainLocked();
+}
+
+bool SearchAgain()
+{
+    if (!AutoScan::SearchOn())
+        return false;
+
+    std::lock_guard<std::mutex> lock(g_scanMutex);
+    g_scan.churn.Reset();
+    return AutoScan::SearchAgainLocked();
 }
 
 bool Holding()
@@ -1752,7 +1850,10 @@ void ReleaseTrackedResources()
             Core::DropLocked(i);
     }
 
-    ReleaseRetiredLocked(true);
+    // Not forced: the copies of the last frames may still be running on the GPU, so what was just dropped is released
+    // by the next Tick once their lists have finished (nothing the game frees is pinned by it: committed resources own
+    // their memory)
+    ReleaseRetiredLocked(false);
     ReleaseWaitingLocked(kFreshSeconds);
     g_scan.complained = false;
 }
@@ -1779,6 +1880,9 @@ void Shutdown()
 
     g_scan.frames = 0;
     g_scan.frames12 = 0;
+    g_scan.ticks = 0;
+    std::fill(std::begin(g_scan.slotCopy), std::end(g_scan.slotCopy), DlssNrExposureScanRetire::Token {});
+    g_scan.churn.Reset();
     g_scan.status = "not started";
 }
 

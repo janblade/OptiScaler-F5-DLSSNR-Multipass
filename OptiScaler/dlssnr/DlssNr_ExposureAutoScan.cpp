@@ -56,8 +56,6 @@ struct AutoState
     bool started = false;
     std::chrono::steady_clock::time_point start;
     unsigned long long frames = 0; // NR frames Auto has seen (the scan's own count stops while nothing is held)
-    unsigned int adoptions = 0;    // likely candidates taken, ever (rank 2 and up)
-    unsigned int adoptionsSeen = 0;
     unsigned int search = 0; // the search the history belongs to (Lifecycle::SearchNumber)
     unsigned int notD3D12 = 0; // NR frames in a row the game's presents were not D3D12 (kNotD3D12Frames)
 
@@ -119,7 +117,7 @@ const char* PhaseName(DlssNrExposureAuto::Phase p)
     case Phase::Baked:
         return "the picture is already exposed";
     case Phase::GaveUp:
-        return "found nothing, Automatic";
+        return "found nothing, Automatic (Search again below)";
     case Phase::NotHere:
         return "D3D12 games only for now, Automatic";
     }
@@ -420,7 +418,10 @@ void TrackLocked()
     const bool live = SearchOn();
 
     if (DlssNrExposureScanGate::RestartNeeded(g_wasLive.load(std::memory_order_relaxed), live))
+    {
         g_auto = AutoState();
+        Core::ResetChurnLocked();
+    }
 
     g_wasLive.store(live, std::memory_order_relaxed);
 }
@@ -475,8 +476,6 @@ void FrameLocked(const FrameExposure& frame)
     f.supported = g_auto.notD3D12 < kNotD3D12Frames;
     f.verdict = CollectMatchLocked();
     f.matchAlive = MatchAliveLocked();
-    f.newCandidates = g_auto.adoptions != g_auto.adoptionsSeen;
-    g_auto.adoptionsSeen = g_auto.adoptions;
 
     g_auto.life.OnFrame(f);
 
@@ -496,10 +495,13 @@ void FrameLocked(const FrameExposure& frame)
     {
         g_auto.said = g_auto.life.Now();
 
-        if (g_auto.said == Phase::GaveUp)
-            LOG_INFO("DLSS-NR exposure scan (Auto): {}; candidates the game makes from here start a new search after "
-                     "{:.0f} s",
-                     PhaseName(g_auto.said), g_auto.life.RetrySeconds());
+        if (g_auto.said == Phase::GaveUp && g_auto.life.Final())
+            LOG_INFO("DLSS-NR exposure scan (Auto): closed for this session, the game's buffers come and go too fast; "
+                     "nothing is held. \"Search again\" in the menu reopens it");
+        else if (g_auto.said == Phase::GaveUp)
+            LOG_INFO("DLSS-NR exposure scan (Auto): {}; no new search starts by itself, \"Search again\" in the menu "
+                     "starts one",
+                     PhaseName(g_auto.said));
         else if (g_auto.said == Phase::Done && f.preExposure && !f.handed)
             LOG_INFO("DLSS-NR exposure scan (Auto): not needed: the game's pre-exposure moves with the light");
         else
@@ -513,11 +515,30 @@ bool ClosedLocked(int rank)
     return SearchOn() && (g_auto.life.Closed() || (rank < 2 && !g_auto.life.CopiesAll()));
 }
 
-void AdoptedLocked(int rank)
+void ChurnLocked()
 {
-    // A bigger buffer (rank 1) is not worth a new search on its own: Starfield-like games keep making them
-    if (rank >= 2)
-        g_auto.adoptions++;
+    if (!SearchOn())
+        return;
+
+    g_auto.life.GiveUpForGood(std::chrono::duration<float>(std::chrono::steady_clock::now() - g_auto.start).count());
+    LetGoOnEntryLocked();
+}
+
+bool CanSearchAgainLocked() { return SearchOn() && g_auto.life.Now() == DlssNrExposureAuto::Phase::GaveUp; }
+
+bool SearchAgainLocked()
+{
+    if (!CanSearchAgainLocked())
+        return false;
+
+    const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_auto.start).count();
+
+    if (!g_auto.life.SearchAgain(seconds))
+        return false;
+
+    LOG_INFO("DLSS-NR exposure scan (Auto): searching again (asked for in the menu)");
+    g_auto.said = g_auto.life.Now();
+    return true;
 }
 
 bool CopiesLocked(size_t slot)
@@ -553,6 +574,9 @@ std::string AutoStatus()
     if (g_auto.life.Now() == DlssNrExposureAuto::Phase::Done && g_auto.pre.Moving() &&
         !DlssNr::GameExposureOffer().Confirmed())
         return "not needed: the game's pre-exposure moves with the light, Automatic";
+
+    if (g_auto.life.Final())
+        return "closed for this session: the game's buffers come and go too fast, Automatic (Search again below)";
 
     std::string line = PhaseName(g_auto.life.Now());
     const std::vector<Tracked>& tracked = Core::ListLocked();

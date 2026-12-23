@@ -32,7 +32,9 @@
 // against the value at the moment the user set their white point, where the units cancel -- not an
 // absolute number.
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -119,8 +121,15 @@ bool PausedForFinishedPicture();
 // for the scan's lock: "unknown" when another thread has it)
 std::string StateLine();
 
+// `watch` says when cmdList has finished on the GPU: it records the list's completion into `state`
+// (DlssNr_GpuLifetime.h AfterRecording) and returns whether it could. The copies' references and readback slots are
+// released and reused only then; without it (null, or false) they are held a fixed number of Ticks
+// (DlssNr_ExposureScanRetire.h).
+using ListWatcher = bool (*)(ID3D12GraphicsCommandList* cmdList, const std::shared_ptr<std::atomic<int>>& state);
+
 // Returns whether copies were recorded on cmdList this frame (for the GPU timer around it).
-bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameExposure& frame);
+bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameExposure& frame,
+          ListWatcher watch = nullptr);
 
 // What the scan has to say right now, in one line, for an indicator that can be read while playing.
 enum class Verdict
@@ -141,6 +150,13 @@ const char* Headline();
 std::vector<Candidate> Report();
 const char* Status();
 bool Scanning();
+
+// Auto's search has given up (found nothing, or the churn guard closed it) and the menu offers "Search again". Auto
+// never starts another search by itself.
+bool CanSearchAgain();
+
+// "Search again": a new search from nothing, and the churn guard open again. False when there is nothing given up.
+bool SearchAgain();
 
 // Whether the scan holds a D3D12 candidate it copies, i.e. whether Tick will likely record copies this frame (to time
 // them).

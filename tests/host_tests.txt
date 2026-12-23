@@ -57,6 +57,8 @@ nr_exposure_match_smoke
 nr_exposure_meter_smoke
 nr_exposure_scan_record_smoke
 nr_exposure_scan_gate_smoke
+nr_exposure_scan_hardening_smoke
+nr_exposure_scan_retire_gpu
 nr_exposure_scan_shape_smoke
 nr_exposure_state_smoke
 nr_finished_gate_smoke

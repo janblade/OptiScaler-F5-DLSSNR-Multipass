@@ -88,6 +88,10 @@ bool FromGameLocked(void* caller);
 // Counts a resource looked at by any backend's creation hook (the readout's "examined").
 void ExaminedLocked();
 
+// Opens the churn guard again (DlssNr_ExposureScanChurn.h): Auto's search starts afresh, or the user asked to search
+// again
+void ResetChurnLocked();
+
 std::vector<Tracked>& ListLocked();
 
 // Takes a free slot for a new candidate; D3D12/D3D11 handles get a reference. `size`: bytes for a buffer, texels for a

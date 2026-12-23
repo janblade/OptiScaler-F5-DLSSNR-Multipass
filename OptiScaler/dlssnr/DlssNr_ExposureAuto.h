@@ -92,7 +92,9 @@ class Lifecycle
     {
         if (!f.supported)
         {
-            _phase = Phase::NotHere;
+            // Closed for good stays closed: a D3D12 frame after a D3D11 one must not start a search by itself
+            if (!Final())
+                _phase = Phase::NotHere;
             return;
         }
 
@@ -134,16 +136,19 @@ class Lifecycle
         }
     }
 
-    // The churn guard tripped: given up for good (nothing held, nothing taken) until SearchAgain. Not while a handed
-    // texture or a moving pre-exposure already made the scan unnecessary.
-    void GiveUpForGood(float seconds)
+    // The churn guard tripped: a search under way, or one given up on, is given up for good (nothing held, nothing
+    // taken) until SearchAgain. Anything else is left alone: a found exposure is still in use, and a scan that is not
+    // needed (handed texture, moving pre-exposure, not D3D12) or not started has nothing to give up. Returns whether it
+    // did.
+    bool GiveUpForGood(float seconds)
     {
-        if (_phase == Phase::Done || _phase == Phase::NotHere || _phase == Phase::Baked)
-            return;
+        if (_phase != Phase::Searching && _phase != Phase::GaveUp)
+            return false;
 
         _phase = Phase::GaveUp;
         _since = seconds;
         _final = true;
+        return true;
     }
 
     // The user asked to search again. Only from a given-up search; false otherwise.

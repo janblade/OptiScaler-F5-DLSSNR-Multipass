@@ -42,6 +42,7 @@ struct ID3D12Device;
 struct ID3D12Resource;
 struct ID3D12GraphicsCommandList;
 struct D3D12_UNORDERED_ACCESS_VIEW_DESC;
+struct D3D12_RESOURCE_DESC;
 
 namespace DlssNr
 {
@@ -155,8 +156,17 @@ bool Scanning();
 // never starts another search by itself.
 bool CanSearchAgain();
 
-// "Search again": a new search from nothing, and the churn guard open again. False when there is nothing given up.
+// "Search again": a new search from nothing, and the churn guard open again once it has restarted. False when there is
+// nothing given up. Hidden while the search is paused for a finished picture.
 bool SearchAgain();
+
+// White point source Scanned exposure (or ScanExposure / RecordExposureScan without Auto's search): the churn guard has
+// closed the scan to new candidates and the menu offers "Scan again". Same reset as SearchAgain.
+bool CanScanAgain();
+bool ScanAgain();
+
+// A placed resource was created (the scan never adopts one): counted and said when it would have been a candidate.
+void NotePlacedResource(const D3D12_RESOURCE_DESC* desc, void* caller);
 
 // Whether the scan holds a D3D12 candidate it copies, i.e. whether Tick will likely record copies this frame (to time
 // them).

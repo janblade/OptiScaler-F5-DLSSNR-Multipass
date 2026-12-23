@@ -182,6 +182,7 @@ int main()
         CHECK(l.Now() == Phase::GaveUp && l.Final() && l.Closed() && l.LetsGo() && !l.CopiesAll());
         l.OnFrame(At(9000.0f));
         CHECK(l.Now() == Phase::GaveUp && l.Final());
+        CHECK(l.GiveUpForGood(9500.0f) && l.Final()); // again: still closed
         CHECK(l.SearchAgain(9001.0f) && l.Now() == Phase::Searching && !l.Final() && !l.Closed());
 
         // A scan that is not needed is not churn's business
@@ -191,9 +192,32 @@ int main()
         h.OnFrame(handed);
         h.GiveUpForGood(1.0f);
         CHECK(h.Now() == Phase::Done && !h.Final());
-        Lifecycle w; // watching, before the first search
-        w.GiveUpForGood(1.0f);
-        CHECK(w.Final() && w.LetsGo());
+        Lifecycle w; // watching, before the first search: nothing to give up yet
+        CHECK(!w.GiveUpForGood(1.0f) && !w.Final() && w.Now() == Phase::Watching);
+
+        // A found exposure stays in use: churn closes adoption elsewhere, not this
+        Lifecycle found;
+        found.OnFrame(At(0.0f));
+        Frame verdict = At(30.0f);
+        verdict.verdict = Verdict::Found;
+        found.OnFrame(verdict);
+        CHECK(found.Now() == Phase::Found);
+        CHECK(!found.GiveUpForGood(40.0f) && found.Now() == Phase::Found && !found.Final() && found.CopiesMatchOnly());
+
+        // A search already given up on (five minutes, nothing found) closes for good when churn comes after
+        Lifecycle late(Settings { 300.0f });
+        late.OnFrame(At(10.0f));
+        late.OnFrame(At(310.0f));
+        CHECK(late.Now() == Phase::GaveUp && !late.Final());
+        CHECK(late.GiveUpForGood(400.0f) && late.Final() && late.Closed());
+
+        // A frame from a game that is not D3D12 does not undo it, and a D3D12 frame after it does not search
+        Frame d3d11 = At(500.0f);
+        d3d11.supported = false;
+        late.OnFrame(d3d11);
+        late.OnFrame(At(600.0f));
+        CHECK(late.Now() == Phase::GaveUp && late.Final() && late.SearchNumber() == 1);
+        CHECK(late.SearchAgain(700.0f) && late.Now() == Phase::Searching);
     }
 
     // Done and Baked take no candidate; Found and GaveUp do (held for the next search)

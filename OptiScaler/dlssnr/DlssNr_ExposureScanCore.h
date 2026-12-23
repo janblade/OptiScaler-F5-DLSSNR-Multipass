@@ -59,6 +59,7 @@ struct Tracked
     unsigned int inRange = 0;    // reads that could plausibly be an exposure
     unsigned int notDecimal = 0; // reads that are no decimal number (DlssNrExposureScanShape::NotADecimal)
     bool moves = false;
+    bool copied = false; // a copy of it was recorded at least once (the churn guard counts only those)
     bool handed = false; // this is the exposure texture the game hands to the upscaler: the known answer
 };
 

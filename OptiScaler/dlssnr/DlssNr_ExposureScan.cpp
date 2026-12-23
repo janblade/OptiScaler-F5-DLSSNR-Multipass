@@ -118,6 +118,11 @@ struct ScanState
     // ones
     DlssNrExposureScanChurn::Guard churn;
 
+    // Placed resources that looked like candidates and were skipped (committed-only), and what the log has said already
+    unsigned int placedSkipped = 0;
+    bool saidExpired = false;
+    bool saidSlotExpired = false;
+
     // Core::NoteHandedLocked: the game's own handed exposure for the coming EndFrameLocked, when the pass sees a copy
     const void* handedNote = nullptr;
     Api handedNoteApi = Api::D3D12;
@@ -262,6 +267,14 @@ bool Wanted()
 void ReleaseRetiredLocked(bool all)
 {
     g_scan.retiring.Release(g_scan.ticks, all, [](ID3D12Resource* resource) { resource->Release(); });
+
+    if (g_scan.retiring.TakeExpired() > 0 && !g_scan.saidExpired)
+    {
+        g_scan.saidExpired = true;
+        LOG_WARN("DLSS-NR exposure scan: a command list the scan copied on was never reported finished; its references "
+                 "were released after {} frames instead",
+                 (unsigned long long) DlssNrExposureScanRetire::kWatchedMaxTicks);
+    }
 }
 
 // The ring's copies that may still be in flight: what a resource let go of now has to wait for
@@ -284,18 +297,27 @@ double SecondsNow()
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
-// The game released `n` candidates we held (Tick's check). Too many in a short time: the scan takes no new ones for the
-// session, and Auto's search closes (DlssNr_ExposureScanChurn.h). Said once.
+// The game released `n` transient candidates (Tick's check, DlssNr_ExposureScanChurn.h). Too many in a short time: the
+// scan takes no new D3D12 ones for the session, and Auto's search closes (unless it has found the exposure). Said once,
+// naming only the button the menu shows for the mode that is on.
 void NoteGameReleasedLocked(unsigned int n)
 {
     if (!g_scan.churn.Note(SecondsNow(), n))
         return;
 
-    LOG_WARN("DLSS-NR exposure scan: the game released {} candidates within {:.0f} s: its buffers come and go too fast "
-             "to scan safely. No more are taken for this session (Auto's search is closed; \"Search again\" in the "
-             "menu reopens it)",
-             g_scan.churn.InWindow(), (double) DlssNrExposureScanChurn::kWindowSeconds);
     AutoScan::ChurnLocked();
+
+    const char* reopen = "restart the game to reopen it";
+
+    if (AutoScan::SearchOn())
+        reopen = AutoScan::CanSearchAgainLocked() ? "\"Search again\" in the menu reopens it"
+                                                  : "the exposure it found stays in use";
+    else if (Config::Instance()->DlssNrWhitePointSource.value_or_default() == DlssNrExposureDefault::kSourceScan)
+        reopen = "\"Scan again\" in the menu reopens it";
+
+    LOG_WARN("DLSS-NR exposure scan: the game released {} candidates within {:.0f} s of their being taken: its buffers "
+             "come and go too fast to scan safely. No more are taken for this session; {}",
+             g_scan.churn.InWindow(), (double) DlssNrExposureScanChurn::kWindowSeconds, reopen);
 }
 
 // Lets go of the candidates waiting for a slot: those that arrived `freshSeconds` or more ago (all: 0). Never copied
@@ -1062,6 +1084,36 @@ void NoteResource(const D3D12_RESOURCE_DESC* desc, ID3D12Resource* resource, voi
                       isBuffer ? desc->Width : desc->Width * desc->Height * desc->DepthOrArraySize);
 }
 
+// Placed resources are never adopted. The ones that would have been candidates are counted and said, so a game run
+// shows whether a game's exposure lived there (said at the first, then at 64 and 4096)
+void NotePlacedResource(const D3D12_RESOURCE_DESC* desc, void* caller)
+{
+    if (Core::Held() || desc == nullptr)
+        return;
+
+    if (!Config::Instance()->DlssNrEnabled.value_or_default() || !Wanted())
+        return;
+
+    std::string shape;
+    unsigned int bytes = 4;
+    bool isBuffer = false;
+    DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+
+    if (!LooksLikeANumber(*desc, &shape, &bytes, &isBuffer, &fmt))
+        return;
+
+    std::lock_guard<std::mutex> lock(g_scanMutex);
+
+    if (!FromGameLocked(caller))
+        return;
+
+    ++g_scan.placedSkipped;
+
+    if (g_scan.placedSkipped == 1 || g_scan.placedSkipped == 64 || g_scan.placedSkipped == 4096)
+        LOG_INFO("DLSS-NR exposure scan: {} placed candidates skipped (committed resources only; the last: {})",
+                 g_scan.placedSkipped, shape);
+}
+
 unsigned int Examined()
 {
     std::lock_guard<std::mutex> lock(g_scanMutex);
@@ -1165,6 +1217,14 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
     Token& last = g_scan.slotCopy[slot];
     const bool slotFree = SlotFree(last, g_scan.ticks);
 
+    if (last.Expired(g_scan.ticks) && !g_scan.saidSlotExpired)
+    {
+        g_scan.saidSlotExpired = true;
+        LOG_WARN("DLSS-NR exposure scan: a readback slot waited {} frames for a command list that was never reported "
+                 "finished; it is used again without reading it",
+                 (unsigned long long) DlssNrExposureScanRetire::kWatchedMaxTicks);
+    }
+
     if (slotFree && last.Ran())
     {
         ID3D12Resource* old = g_scan.readback[slot];
@@ -1202,6 +1262,7 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
     // what the game meant to free, and a game that does this over and over is not one to scan (the churn guard counts
     // them).
     unsigned int gameReleased = 0;
+    const auto releasedAt = std::chrono::steady_clock::now();
 
     for (size_t i = 0; i < g_scan.tracked.size(); ++i)
     {
@@ -1216,14 +1277,20 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
         if (resource->Release() == 1)
         {
             LOG_INFO("DLSS-NR exposure scan: candidate {} ({}) let go: the game has released it", i + 1, t.shape);
+
+            // Only a candidate we copied and the game freed within moments is a transient; one never copied (held while
+            // Auto had found or given up) or an old one is not churn
+            if (DlssNrExposureScanChurn::CountsAsTransient(
+                    t.copied, std::chrono::duration<double>(releasedAt - t.adoptedAt).count()))
+                ++gameReleased;
+
             Core::LetGoLocked(i);
-            ++gameReleased;
         }
     }
 
     // ... and the same for those waiting for a slot, now and then: they are never copied from, so holding one a moment
     // past the game only keeps its memory a moment longer (up to 1024 of them would be ~2k interlocked calls a frame)
-    if (g_scan.frames12 % 60 == 0 && !g_scan.waiting.empty())
+    if (g_scan.ticks % 60 == 0 && !g_scan.waiting.empty())
     {
         const size_t released = std::erase_if(g_scan.waiting,
                                               [](const ScanState::Waiting& w)
@@ -1240,8 +1307,6 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
         if (released > 0)
             LOG_INFO("DLSS-NR exposure scan: {} waiting candidates let go: the game has released them; {} still wait",
                      released, g_scan.waiting.size());
-
-        gameReleased += (unsigned int) released;
     }
 
     NoteGameReleasedLocked(gameReleased);
@@ -1317,6 +1382,7 @@ bool Tick(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList, const FrameE
 
         ID3D12Resource* resource = (ID3D12Resource*) t.handle;
         g_scan.readbackGeneration[slot][i] = t.generation;
+        t.copied = true;
 
         if (t.isBuffer)
         {
@@ -1571,6 +1637,8 @@ bool PausedForFinishedPicture()
 std::string StateLine()
 {
     std::string line = Wanted() ? "wanted" : "off";
+    line += ", churn guard " + std::string(g_scan.churn.Tripped() ? "tripped" : "ok") +
+            ", placed skipped: " + std::to_string(g_scan.placedSkipped);
 
     std::unique_lock<std::mutex> lock(g_scanMutex, std::try_to_lock);
 
@@ -1585,9 +1653,28 @@ std::string StateLine()
     return line + ", candidates held: " + std::to_string(held);
 }
 
+namespace
+{
+// The one reset the menu's "Search again" (Auto) and "Scan again" (white point source Scanned exposure) share: Auto's
+// search starts afresh, and only once it really has, the churn guard opens again. Under g_scanMutex.
+bool ReopenLocked()
+{
+    if (AutoScan::SearchOn())
+    {
+        if (!AutoScan::SearchAgainLocked())
+            return false;
+    }
+    else if (!g_scan.churn.Tripped())
+        return false;
+
+    g_scan.churn.Reset();
+    return true;
+}
+} // namespace
+
 bool CanSearchAgain()
 {
-    if (!AutoScan::SearchOn())
+    if (!AutoScan::SearchOn() || PausedForFinishedPicture())
         return false;
 
     std::lock_guard<std::mutex> lock(g_scanMutex);
@@ -1596,12 +1683,29 @@ bool CanSearchAgain()
 
 bool SearchAgain()
 {
-    if (!AutoScan::SearchOn())
+    if (!AutoScan::SearchOn() || PausedForFinishedPicture())
         return false;
 
     std::lock_guard<std::mutex> lock(g_scanMutex);
-    g_scan.churn.Reset();
-    return AutoScan::SearchAgainLocked();
+    return ReopenLocked();
+}
+
+bool CanScanAgain()
+{
+    if (AutoScan::SearchOn() || !Scanning())
+        return false;
+
+    std::lock_guard<std::mutex> lock(g_scanMutex);
+    return g_scan.churn.Tripped();
+}
+
+bool ScanAgain()
+{
+    if (AutoScan::SearchOn() || !Scanning())
+        return false;
+
+    std::lock_guard<std::mutex> lock(g_scanMutex);
+    return ReopenLocked();
 }
 
 bool Holding()
@@ -1817,15 +1921,15 @@ std::string SerializeAnchors()
 
 // Drop the scan's references to the resources it captured, WITHOUT touching our own readback buffers.
 //
-// The scan AddRef's every candidate it adopts (Adopt) but nothing ever released them -- Shutdown() has
-// no callers -- so a Streamline/DLSS-D-owned resource that passes the filter is pinned by our stray
-// AddRef, and when the driver frees its (placed) heap at feature teardown the surviving wrapper points
-// at freed memory: the use-after-free that removed the device in Cyberpunk (a lock on a freed object in
-// nvwgf2umx). Calling this at feature release drops our references first, so nothing we hold outlives
-// the heap. Only the candidates (foreign resources) are released here -- NOT the readback ring, which
-// is ours and may have GPU copies in flight; freeing that here would be a new hazard. Capture is gated
-// on NR being enabled AND the scan being wanted (NoteUav), so this is a no-op whenever the scan is off
-// (nothing captured). The scan re-adopts candidates as the game creates new resources.
+// The scan AddRef's every candidate it adopts (Adopt), and nothing released them at feature teardown -- Shutdown() has
+// no callers -- so a Streamline/DLSS-D-owned resource that passed the filter was pinned by our stray AddRef, and when
+// the driver freed its (placed) heap at feature teardown the surviving wrapper pointed at freed memory: the
+// use-after-free that removed the device in Cyberpunk (a lock on a freed object in nvwgf2umx). Placed resources are
+// never adopted now (committed only), so a held reference cannot outlive a heap; dropping the references at feature
+// release stays as tidiness and so a feature's own resources are not kept alive. Only the candidates (foreign
+// resources) are released here -- NOT the readback ring, which is ours and may have GPU copies in flight; freeing that
+// here would be a new hazard. Capture is gated on NR being enabled AND the scan being wanted (NoteUav), so this is a
+// no-op whenever the scan is off (nothing captured). The scan re-adopts candidates as the game creates new resources.
 void ReleaseTrackedResources()
 {
     std::lock_guard<std::mutex> lock(g_scanMutex);

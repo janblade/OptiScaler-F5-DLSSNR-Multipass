@@ -120,6 +120,34 @@ int main()
         CHECK(!Guard().Note(1.0, 0));
     }
 
+    // ---- what counts as churn: transients only ----
+    {
+        using namespace DlssNrExposureScanChurn;
+
+        CHECK(CountsAsTransient(true, 0.1) && CountsAsTransient(true, 1.9));
+        CHECK(!CountsAsTransient(true, 2.0) && !CountsAsTransient(true, 60.0)); // a level unload frees old buffers
+        CHECK(!CountsAsTransient(false, 0.1));                                  // never copied (held in Found / waiting)
+
+        // 200 releases of candidates aged 60 s (one level's worth, then more): never trips
+        Guard old;
+        for (int i = 0; i < 200; ++i)
+            old.Note(i * 0.01, CountsAsTransient(true, 60.0) ? 1 : 0);
+        CHECK(!old.Tripped() && old.InWindow() == 0);
+
+        // 200 candidates the game never saw copied, released young: not churn either
+        Guard held;
+        for (int i = 0; i < 200; ++i)
+            held.Note(i * 0.01, CountsAsTransient(false, 0.5) ? 1 : 0);
+        CHECK(!held.Tripped());
+
+        // FF7's stream: ~20 a second, each freed 50 ms after it was taken and copied
+        Guard ff7;
+        bool tripped = false;
+        for (int i = 0; i < 400 && !tripped; ++i)
+            tripped = ff7.Note(i * 0.05, CountsAsTransient(true, 0.05) ? 1 : 0);
+        CHECK(tripped);
+    }
+
     // ---- tokens: when the GPU is done ----
     {
         const auto watched = [] { return std::make_shared<std::atomic<int>>(kPending); };
@@ -129,7 +157,7 @@ int main()
 
         // Watched: finished when the flag says so, not by the count
         Token t = Recorded(10, watched());
-        CHECK(!t.Finished(10, 32) && !t.Finished(100000, 32) && !SlotFree(t, 100000) && !t.Ran());
+        CHECK(!t.Finished(10, 32) && !t.Finished(1000, 32) && !SlotFree(t, 1000) && !t.Ran());
         t.state->store(kDone);
         CHECK(t.Finished(10, 32) && t.Ran() && SlotFree(t, 10));
 
@@ -137,6 +165,13 @@ int main()
         Token d = Recorded(11, watched());
         d.state->store(kDiscarded);
         CHECK(d.Finished(11, 32) && !d.Ran());
+
+        // Watched but never reported: finished by time without having run, and says so
+        Token stuck = Recorded(5, watched());
+        CHECK(!stuck.Finished(5 + kWatchedMaxTicks - 1, 32) && !stuck.Expired(5 + kWatchedMaxTicks - 1));
+        CHECK(stuck.Finished(5 + kWatchedMaxTicks, 32) && stuck.Expired(5 + kWatchedMaxTicks) && !stuck.Ran());
+        stuck.state->store(kDone);
+        CHECK(!stuck.Expired(5 + kWatchedMaxTicks) && stuck.Ran()); // reported after all
 
         // Unwatched: by count only, the slot after kUnwatchedSlotTicks, a reference after kUnwatchedTicks
         Token u = Recorded(10, nullptr);
@@ -158,15 +193,15 @@ int main()
         CHECK(ledger.Size() == 2);
 
         // Count of frames passing changes nothing for watched copies
-        ledger.Release(100000, false, release);
+        ledger.Release(1000, false, release);
         CHECK(released == 1 && ledger.Size() == 1); // the one with nothing to wait for goes at once
 
         a.state->store(kDone);
-        ledger.Release(100001, false, release);
+        ledger.Release(1001, false, release);
         CHECK(released == 1); // b still runs
 
         b.state->store(kDiscarded);
-        ledger.Release(100002, false, release);
+        ledger.Release(1002, false, release);
         CHECK(released == 2 && ledger.Empty());
 
         // Unwatched: after the lag, not before
@@ -174,6 +209,13 @@ int main()
         late.Add(3, { Recorded(50, nullptr) });
         CHECK(late.Release(50 + kUnwatchedTicks - 1, false, release) == 0);
         CHECK(late.Release(50 + kUnwatchedTicks, false, release) == 1);
+
+        // A list that never reports: its reference goes after the bound, and the ledger says it was by time
+        Ledger<int> neverDone;
+        neverDone.Add(6, { Recorded(100, watched()) });
+        CHECK(neverDone.Release(100 + kWatchedMaxTicks - 1, false, release) == 0 && neverDone.TakeExpired() == 0);
+        CHECK(neverDone.Release(100 + kWatchedMaxTicks, false, release) == 1 && neverDone.TakeExpired() == 1);
+        CHECK(neverDone.TakeExpired() == 0);
 
         // Teardown (all): everything, whatever the GPU says
         Ledger<int> teardown;

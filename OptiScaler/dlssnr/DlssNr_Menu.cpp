@@ -3807,7 +3807,9 @@ static void RenderExposureControls(Config* config, float menuResScale)
                        "uses it once found. Experimental: it copies the game's buffers, which can hang some games\n"
                        "(FF7 Rebirth). Leave it off unless a game's picture needs it. Direct3D 12 games only.\n"
                        "Only buffers the game created as its own memory are looked at. A search that finds nothing\n"
-                       "stops, and starts again only when you press Search again.");
+                       "stops, and starts again only when you press Search again. Press it before a loading screen\n"
+                       "or a resolution change: buffers the game made long ago are picked up again only when the\n"
+                       "game makes new views of them.");
 
             const std::string search = DlssNr::ExposureScan::AutoStatus();
 
@@ -4329,6 +4331,15 @@ static void RenderExposureControls(Config* config, float menuResScale)
         // Shown when the scan is actually running, whichever way it got switched on.
         if (DlssNr::ExposureScan::Scanning())
         {
+            // The scan stopped taking buffers because the game frees them again within moments (issue 480)
+            if (DlssNr::ExposureScan::CanScanAgain())
+            {
+                ImGui::TextColored(WarnAmber(), "Scan closed: the game's buffers come and go too fast.");
+
+                if (ImGui::Button("Scan again"))
+                    DlssNr::ExposureScan::ScanAgain();
+            }
+
             // Anchoring: one press, then it never needs touching again.
             //
             // The absolute white point cannot come out of a buffer whose units are unknown.

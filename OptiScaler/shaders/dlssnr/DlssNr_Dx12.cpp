@@ -1394,9 +1394,7 @@ bool ScanListWatcher(ID3D12GraphicsCommandList* cmd, const std::shared_ptr<std::
     if (!g_nrListsReported || cmd == nullptr)
         return false;
 
-    return NrLifetime().AfterRecording(
-        cmd, [state](bool submitted)
-        { state->store(submitted ? DlssNrExposureScanRetire::kDone : DlssNrExposureScanRetire::kDiscarded); });
+    return DlssNrExposureScanRetire::Watch(NrLifetime(), cmd, state);
 }
 
 void EngineDeviceAddRef(ID3D12Device* device)

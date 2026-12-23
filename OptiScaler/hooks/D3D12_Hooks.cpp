@@ -2017,6 +2017,8 @@ static HRESULT hkCreateCommittedResource1(ID3D12Device4* device, const D3D12_HEA
                                    pOptimizedClearValue, pProtectedSession, riidResource, ppvResource);
     if (scope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, pDesc, created, ppvResource, caller);
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NoteResource(pDesc, (ID3D12Resource*) *ppvResource, caller);
     return created;
 }
 
@@ -2036,6 +2038,10 @@ static HRESULT hkCreateCommittedResource2(ID3D12Device8* device, const D3D12_HEA
     if (scope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc), created,
                             ppvResource, caller);
+    // D3D12_RESOURCE_DESC1 begins with D3D12_RESOURCE_DESC's fields, as GpuMemNoteCommitted reads it
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NoteResource(reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc),
+                                           (ID3D12Resource*) *ppvResource, caller);
     return created;
 }
 
@@ -2055,6 +2061,9 @@ static HRESULT hkCreateCommittedResource3(ID3D12Device10* device, const D3D12_HE
     if (scope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc), created,
                             ppvResource, caller);
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NoteResource(reinterpret_cast<const D3D12_RESOURCE_DESC*>(pDesc),
+                                           (ID3D12Resource*) *ppvResource, caller);
     return created;
 }
 
@@ -2129,10 +2138,16 @@ static HRESULT hkCreatePlacedResource(ID3D12Device* device, ID3D12Heap* pHeap, U
         }
     }
 
-    // Not shown to the exposure scan: a placed resource aliases heap memory other resources use, and the scan adopts
-    // committed resources only (DlssNr_ExposureScanCommitted.h)
-    return o_CreatePlacedResource(device, pHeap, HeapOffset, pDesc, InitialState, pOptimizedClearValue, riid,
-                                  ppvResource);
+    const HRESULT created = o_CreatePlacedResource(device, pHeap, HeapOffset, pDesc, InitialState,
+                                                   pOptimizedClearValue, riid, ppvResource);
+
+    // Never adopted by the exposure scan: a placed resource aliases heap memory other resources use, and the scan
+    // adopts committed resources only (DlssNr_ExposureScanCommitted.h). Counted, so a game run says whether it
+    // mattered.
+    if (SUCCEEDED(created) && ppvResource != nullptr)
+        DlssNr::ExposureScan::NotePlacedResource(pDesc, _ReturnAddress());
+
+    return created;
 }
 
 VALIDATE_HOOK(hkSetResidencyPriority, PFN_SetResidencyPriority)

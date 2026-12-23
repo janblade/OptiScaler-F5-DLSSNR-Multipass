@@ -1147,13 +1147,15 @@ const CachedAnswer* FindDigitAnswer(std::string_view text)
     if (found == digits.previous.end())
         return nullptr;
 
-    // Still asked for: keep it for another generation.
+    // Still asked for: keep it for another generation. Copy the answer first: the swap below replaces
+    // `previous`, and `found` points into it.
+    CachedAnswer promoted = found->second;
     if (digits.current.size() >= kMaxDigitAnswers)
     {
         digits.previous = std::move(digits.current);
         digits.current.clear();
     }
-    return &digits.current.emplace(std::string(text), found->second).first->second;
+    return &digits.current.emplace(std::string(text), std::move(promoted)).first->second;
 }
 
 // Exact entry or a rule; the result lives in the per-frame arena (see TranslationArena above), so the

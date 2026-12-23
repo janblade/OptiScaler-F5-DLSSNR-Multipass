@@ -282,6 +282,24 @@ int main()
         // it were dropped; it must not run at all.
         expect(gDigitRuns - runsBefore == 10000, "the fixed digit line stayed cached across the swaps");
         expect(DigitCurrentSize() <= 1024 && DigitPreviousSize() <= 1024, "digit generations bounded at the end");
+
+        // A line found in the previous generation while the current one is exactly full: the swap must not
+        // lose its answer (it used to read it from the moved-from map and return no translation).
+        ExpectTranslation("Quality level 424242", u8"质量级别 424242");
+        int serial = 300000;
+        const size_t swapStart = DigitCurrentSize();
+        while (DigitCurrentSize() >= swapStart || DigitCurrentSize() == 0)
+        {
+            Translate("Quality level " + std::to_string(serial++), nullptr, true);
+            if (DigitCurrentSize() < swapStart && DigitCurrentSize() != 0)
+                break;
+        }
+        while (DigitCurrentSize() < 1024)
+            Translate("Quality level " + std::to_string(serial++), nullptr, true);
+        expect(DigitCurrentSize() == 1024, "the current digit generation is exactly full");
+        ExpectTranslation("Quality level 424242", u8"质量级别 424242");
+        ExpectTranslation("Quality level 424242", u8"质量级别 424242");
+        expect(DigitCurrentSize() <= 1024 && DigitPreviousSize() <= 1024, "digit generations bounded after the promote");
     }
 
     if (failures != 0)

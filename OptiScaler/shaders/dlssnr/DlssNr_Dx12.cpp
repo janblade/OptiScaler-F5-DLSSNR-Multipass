@@ -64,6 +64,7 @@
 #include "DlssNr_ExposureMeter.h"
 #include "DlssNr_FinishedReady.h"
 #include <dlssnr/DlssNr_OpticalMotion.h>
+#include <dlssnr/DlssNr_FinishedDx11.h>
 #include <dlssnr/DlssNr_FinishedDx11Rules.h>
 #include <dlssnr/DlssNr_FinishedVkRules.h>
 #include <native/NativeLowLatencyRule.h>
@@ -8647,10 +8648,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         // the picture (NativeMotionDx11::OnFGPresent), as native D3D12 Finished Picture runs before FG
         // Not when the game presents through a D3D12 swapchain of its own: that present takes only what is captured by
         // Late::Capture below
-        const bool captureForD3D12Present = FinishedDx11Rules::CaptureForD3D12Present(
-            State::Instance().api == API::DX11, timingQueue != nullptr,
-            State::Instance().swapchainInteropApi != SwapchainInteropApi::None,
-            State::Instance().swapchainApi == API::DX12, finishedMode == 2);
+        const bool captureForD3D12Present =
+            FinishedDx11::CapturesForD3D12Present(timingQueue != nullptr, finishedMode == 2);
         if (!captureForD3D12Present && timingQueue && State::Instance().api == API::DX11 &&
             (State::Instance().swapchainInteropApi == SwapchainInteropApi::None ||
              State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12))
@@ -8701,7 +8700,27 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         else
         {
             DeferredSr::Cancel();
-            if (beforeUpscale) Late::Capture(cmdList, params, rayReconstruction);
+            if (captureForD3D12Present)
+            {
+                static bool logged = false;
+                if (!logged && beforeUpscale && cmdList)
+                {
+                    logged = true;
+                    ID3D12Device* listDevice = nullptr;
+                    cmdList->GetDevice(IID_PPV_ARGS(&listDevice));
+                    LOG_INFO("DLSS-NR finished picture: a D3D11 game's DLSS w/Dx12 evaluate is captured for the D3D12 "
+                             "present (w/Dx12 queue {:X}, game present queue {:X}, same device as the present: {})",
+                             (size_t) timingQueue, (size_t) State::Instance().currentCommandQueue,
+                             listDevice == State::Instance().currentD3D12Device);
+                    if (listDevice)
+                        listDevice->Release();
+                }
+            }
+            // The D3D12 side of a D3D11 game's shared guides rests in COMMON, not in a shader-readable state
+            if (beforeUpscale)
+                Late::Capture(cmdList, params, rayReconstruction,
+                              captureForD3D12Present ? D3D12_RESOURCE_STATE_COMMON
+                                                     : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         return;
     }

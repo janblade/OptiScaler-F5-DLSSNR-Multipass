@@ -18,4 +18,10 @@ namespace DlssNr::FinishedDx11
 void OnEvaluate(ID3D11Device* device, ID3D11DeviceContext* context, NVSDK_NGX_Parameter* params, IFeature_Dx11* feature,
                 bool ran);
 
+// True when a D3D11 game's DLSS w/Dx12 evaluate is captured at the D3D12 present by the D3D12 path (Late::Capture): the
+// game presents through a D3D12 swap chain of its own, with no bridge of ours
+// (FinishedDx11Rules::CaptureForD3D12Present with the current State). Both the D3D12 evaluate and the D3D11 entry ask
+// this, so they always agree.
+bool CapturesForD3D12Present(bool withDx12, bool beforeSr);
+
 } // namespace DlssNr::FinishedDx11

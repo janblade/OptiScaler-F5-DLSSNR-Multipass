@@ -144,6 +144,14 @@ inline bool CaptureForD3D12Present(bool d3d11Game, bool withDx12, bool bridge, b
     return d3d11Game && withDx12 && !bridge && presentsOnD3D12 && !beforeSr;
 }
 
+// A plain D3D11 upscaler (not w/Dx12) in that same setup (a D3D11 game, no bridge of ours, the present on D3D12): the
+// ring above is filled and no present takes it, so Finished Picture would do nothing and show nothing. Only a "w/Dx12"
+// upscaler is captured at the D3D12 present, so the menu says that.
+inline bool NeedsWithDx12ForD3D12Present(bool d3d11Game, bool withDx12, bool bridge, bool presentsOnD3D12)
+{
+    return d3d11Game && !withDx12 && !bridge && presentsOnD3D12;
+}
+
 enum class Availability
 {
     Available,

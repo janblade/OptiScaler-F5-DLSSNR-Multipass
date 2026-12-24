@@ -404,6 +404,9 @@ ULONG STDMETHODCALLTYPE Dx11wDx12SC::Release()
             State::Instance().currentD3D11Device = nullptr;
 
         State::Instance().swapchainInteropApi = SwapchainInteropApi::None;
+        // This bridge set swapchainApi to D3D12 (constructor). Left there, an ordinary D3D11 game would look like one
+        // that presents through a D3D12 swap chain of its own until its next D3D11 present writes the value again.
+        State::Instance().swapchainApi = API::NotSelected;
 
         auto fg = State::Instance().currentFG;
         const bool releaseFg = fg != nullptr && fg->Mutex.getOwner() != 1 && fg->SwapchainContext() != nullptr;

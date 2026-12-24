@@ -153,6 +153,13 @@ int main()
     CHECK(!CaptureForD3D12Present(true, true, false, true, true));
     CHECK(!CaptureForD3D12Present(false, true, false, true, false));
 
+    // A plain D3D11 upscaler with the present on D3D12 and no bridge: nothing takes its capture, so it is told
+    CHECK(NeedsWithDx12ForD3D12Present(true, false, false, true));
+    CHECK(!NeedsWithDx12ForD3D12Present(false, false, false, true));
+    CHECK(!NeedsWithDx12ForD3D12Present(true, true, false, true));
+    CHECK(!NeedsWithDx12ForD3D12Present(true, false, true, true));
+    CHECK(!NeedsWithDx12ForD3D12Present(true, false, false, false));
+
     // The menu: no feature yet = offered; a D3D11 game (native D3D11 backend or w/Dx12) yes, not on dxvk; native D3D12
     // and Vulkan yes; a Vulkan game on a D3D12 backend no
     CHECK(FinishedPictureAvailability(false, false, false, false, false) == Availability::Available);

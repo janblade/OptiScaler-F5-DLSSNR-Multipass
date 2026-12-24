@@ -8645,7 +8645,13 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         // and NR runs at the game's present (native/NativeDriverDx11.cpp). Running before SR stays refused there.
         // With OptiScaler's frame generation too (Dx11wDx12SC): NR runs at its present, before frame generation takes
         // the picture (NativeMotionDx11::OnFGPresent), as native D3D12 Finished Picture runs before FG
-        if (timingQueue && State::Instance().api == API::DX11 &&
+        // Not when the game presents through a D3D12 swapchain of its own: that present takes only what is captured by
+        // Late::Capture below
+        const bool captureForD3D12Present = FinishedDx11Rules::CaptureForD3D12Present(
+            State::Instance().api == API::DX11, timingQueue != nullptr,
+            State::Instance().swapchainInteropApi != SwapchainInteropApi::None,
+            State::Instance().swapchainApi == API::DX12, finishedMode == 2);
+        if (!captureForD3D12Present && timingQueue && State::Instance().api == API::DX11 &&
             (State::Instance().swapchainInteropApi == SwapchainInteropApi::None ||
              State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12))
         {
@@ -8664,7 +8670,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             Late::Cancel();
             return;
         }
-        if (timingQueue || State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
+        if ((timingQueue && !captureForD3D12Present) ||
+            State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
         {
             DeferredSr::Cancel();
             Late::Cancel();

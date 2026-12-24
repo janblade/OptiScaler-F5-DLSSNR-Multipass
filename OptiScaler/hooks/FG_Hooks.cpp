@@ -2097,7 +2097,11 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
 
                 context->Release();
             }
-            else if (state.swapchainInteropApi == SwapchainInteropApi::None && currentCommandQueue != nullptr)
+            // A plain D3D11 feature casts the void* to ID3D11DeviceContext*, so it must never get the D3D12 queue. That
+            // happens in a D3D11 game that presents through a D3D12 swapchain of its own (Skyrim with Community Shaders
+            // frame generation), where no bridge of ours is involved.
+            else if (state.swapchainInteropApi == SwapchainInteropApi::None && currentCommandQueue != nullptr &&
+                     currentFeature->Api() != API::DX11)
             {
                 if (upscalerTimeOpt = currentFeature->ReadUpscalerTime(currentCommandQueue);
                     upscalerTimeOpt.has_value())

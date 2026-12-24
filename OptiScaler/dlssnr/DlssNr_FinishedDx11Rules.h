@@ -134,6 +134,16 @@ inline const char* CaptureRefusal(bool otherBridge, bool beforeSr, bool dxvk)
     return nullptr;
 }
 
+// A D3D11 game can present through a D3D12 swapchain of its own, with no bridge of ours (Skyrim with Community Shaders
+// frame generation). Then no D3D11 present takes the ring above, and the D3D12 present reads only Late::slots
+// (shaders/dlssnr/DlssNr_Late.inl), so the DLSS w/Dx12 evaluate must be captured there, as for a D3D12 game.
+// `withDx12`: the evaluate runs on the paired D3D12 queue; `bridge`: a swap-chain bridge is in use; `presentsOnD3D12`:
+// the last present was a D3D12 swapchain's; `beforeSr`: as for CaptureRefusal, still refused on a D3D11 game.
+inline bool CaptureForD3D12Present(bool d3d11Game, bool withDx12, bool bridge, bool presentsOnD3D12, bool beforeSr)
+{
+    return d3d11Game && withDx12 && !bridge && presentsOnD3D12 && !beforeSr;
+}
+
 enum class Availability
 {
     Available,

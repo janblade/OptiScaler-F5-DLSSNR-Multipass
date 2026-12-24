@@ -113,13 +113,13 @@ bool Supported(bool local)
 {
     const auto& state = State::Instance();
     const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None;
+    // The bundled local plugin uses the SL2 before-hook ABI and never runs with a replaced model.
     if (local)
         return !replaced && state.gameQuirks[GameQuirk::Kcd2NrBeforeFg];
-    // FG Input NvngxFG replaces only the model behind the game's DLSS-G. The game's Streamline plugin still owns the
-    // chain, its application buffers and its presents, so the handoff is the same as without a replacement (Forza
-    // Horizon 6 with MFGUnlocker). With another FG Input the replacement serves OptiScaler's own frame generation.
-    // The bundled local plugin uses the SL2 before-hook ABI. For a game's runtime, reject
-    // unknown/SL1/future major ABIs rather than calling an export with an assumed signature.
+    // FG Input NvngxFG replaces only the model behind the game's DLSS-G: the game's Streamline plugin still owns the
+    // chain, its application buffers and its presents, so the handoff is the same as without a replacement. With any
+    // other FG Input the replacement serves OptiScaler's own frame generation and the handoff stays off.
+    // For a game's runtime, reject unknown/SL1/future major ABIs rather than calling an export with an assumed signature.
     return (!replaced || state.activeFgInput == FGInput::NvngxFG) && state.streamlineVersion.major == 2;
 }
 
@@ -239,9 +239,9 @@ bool NativeFgRunning()
 {
     const auto& state = State::Instance();
     auto* fg = state.currentFG;
-    // A replacement counts as the game's own frame generation only where the handoff has taken over its chain: then the
-    // steps that read the display buffers must stand aside. Without the handoff they keep running, as before.
-    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None && !GameHandoffRegistered();
+    // A replaced model behind the game's DLSS-G on FG Input NvngxFG is still the game's own frame generation, handoff
+    // or not. A replacement with any other FG Input serves OptiScaler's own frame generation.
+    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None && state.activeFgInput != FGInput::NvngxFG;
     return !replaced &&
            GameFrameGenerationOn(fg && fg->IsActive() && !fg->IsPaused(), state.activeFgInput == FGInput::DLSSG,
                                  state.activeFgOutput == FGOutput::DLSSG, GameFgMayBeRunning(), UINT64_MAX);

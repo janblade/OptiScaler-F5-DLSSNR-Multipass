@@ -249,8 +249,11 @@ try
     Expect(!Wrap("slHookPresent", Plugin<0>::Get), "Assumed an unknown before-hook ABI with a replaced model");
     State::Instance().streamlineVersion.major = 2;
     State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOn;
-    Expect(!NativeFgRunning() && !PauseEvaluation(), "A replaced model without a handoff changed the ordinary route");
+    // The game's own frame generation is on and nothing is registered (SL1, missing exports, a chain made some other
+    // way): the conservative pause, same as without a replacement.
+    Expect(NativeFgRunning() && PauseEvaluation(), "A replaced model without a handoff kept the display buffers in use");
     State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
+    Expect(!NativeFgRunning() && !PauseEvaluation(), "A replaced model with game FG off left the ordinary route");
     State::Instance().activeFgInput = FGInput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::None;
     Expect(FinishedPicturePluginFunction("slHookPresent", MissingBuffer, false) == &Plugin<0>::Present,
@@ -522,6 +525,48 @@ try
     State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
     DlssgTelemetry::RecordSetOptions(1, 1, false, 0);
     Expect(!PauseEvaluation(), "FG Off did not resume evaluate without registration");
+    // Replaced model behind the game's DLSS-G (FG Input NvngxFG): registration through the create hook while the
+    // replacement is already active, release of that chain, and FG Off pass-through.
+    State::Instance().activeFgNvngx = FGNvngxReplacement::Other;
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    auto replacedCreate = reinterpret_cast<decltype(&Plugin<0>::CreateHwnd)>(
+        Wrap("slHookCreateSwapChainForHwnd", Plugin<0>::Get));
+    auto replacedPresent = reinterpret_cast<decltype(&Plugin<0>::Present)>(Wrap("slHookPresent", Plugin<0>::Get));
+    Expect(replacedCreate && replacedPresent, "No wrappers for a replaced model");
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOn;
+    Expect(PauseEvaluation(), "Replaced model, game FG on, nothing registered did not pause");
+    Check(factory->CreateSwapChainForComposition(queue.Get(), &desc, nullptr, &Plugin<0>::chain));
+    Plugin<0>::handled = true;
+    skip = false;
+    ComPtr<IDXGISwapChain1> replacedChain;
+    Check(replacedCreate(nullptr, queue.Get(), nullptr, nullptr, nullptr, nullptr, &replacedChain, skip));
+    Expect(registrations[0].load() == 1 && Owns(replacedChain.Get()), "Create hook did not register a replaced model's chain");
+    Expect(NativeFgRunning() && !PauseEvaluation(), "Registered replaced model still paused or used display buffers");
+    replacedChain.Reset();
+    Plugin<0>::chain.Reset();
+    Expect(registrations[0].load() == 0 && PauseEvaluation(), "Released replaced-model chain kept evaluate enabled");
+    // Game FG off on a registered replaced-model chain: NR goes on through the pass-through edit, no pause.
+    Check(factory->CreateSwapChainForComposition(queue.Get(), &desc, nullptr, &Plugin<0>::chain));
+    skip = false;
+    Check(replacedCreate(nullptr, queue.Get(), nullptr, nullptr, nullptr, nullptr, &replacedChain, skip));
+    Check(replacedChain->GetBuffer(0, IID_PPV_ARGS(&Plugin<0>::picture)));
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
+    Expect(registrations[0].load() == 1 && !NativeFgRunning() && !PauseEvaluation(),
+           "FG Off on a replaced model left the ordinary route");
+    const auto passBefore = passthroughEdits;
+    Plugin<0>::handled = true;
+    Plugin<0>::bufferHandled = false;
+    expectedQueue = queue.Get();
+    Plugin<0>::expectedEdits = edits + 1;
+    skip = false;
+    Check(replacedPresent(replacedChain.Get(), 0, 0, skip));
+    Expect(passthroughEdits == passBefore + 1, "FG Off on a replaced model did not pass NR through");
+    replacedChain.Reset();
+    Plugin<0>::picture.Reset();
+    Plugin<0>::chain.Reset();
+    State::Instance().activeFgInput = FGInput::Other;
+    State::Instance().activeFgNvngx = FGNvngxReplacement::None;
+    puts("PASS: replaced model on FG Input NvngxFG: registration, release and FG Off pass-through");
     puts("PASS: actual DXGI resize/reacquire, queue registration retained, no stale app buffers");
     puts("PASS: FG Off recovery, no-FG startup, 64 FG and NR Off/On cycles, native/local separation, no duplicate "
          "edits");

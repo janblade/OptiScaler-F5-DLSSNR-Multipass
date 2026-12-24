@@ -20,6 +20,10 @@ its protection against circular render/present queue waits. No new setting is re
   including on registered chains, with an explicit status and a one-time flow-history reset.
   With FG Off its ordinary path resumes. Native FG without
   a usable handoff keeps the conservative pause; generated frames must never enter NR history.
+  This holds for a replaced model on FG Input `NvngxFG` too: with game FG on and no registered
+  chain (SL1, missing exports, a chain made by another route, or the registered chain destroyed)
+  it pauses; with game FG off the ordinary route runs. A replacement with any other FG Input serves
+  OptiScaler's own frame generation and is handled as without the game's DLSS-G.
   Evaluate and guide acquisition check a lock-free live-registration count before recording
   copies, pre-SR NR or private DLSS. Swapchain-owned COM tokens decrement the count on
   destruction/re-registration; evaluate never queries DXGI while holding the NR mutex.
@@ -116,3 +120,7 @@ rule out the wider integration. Those detailed transition observations precede t
 corrections. On 2026-10-29 the author additionally tested the corrected DLL (`d0e138ac`)
 and reported that it works. The author has not tested it in any Unreal Engine title; the
 parallel-recording regression is covered by the isolated tests, not by a UE game run.
+
+The route with a replaced model behind the game's DLSS-G (FG Input `NvngxFG`) is covered by the isolated tests
+only (hook wrapping, registration through the create hook, release of the chain, FG Off pass-through, the pause
+without a handoff). It has not been run in a game.

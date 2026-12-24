@@ -437,9 +437,13 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCm
     const bool nrOnApplicationPicture = DlssNr::StreamlinePicture::NrOnGameApplicationPicture();
     static std::atomic<bool> loggedNrOnApplicationPicture { false };
     if (loggedNrOnApplicationPicture.exchange(nrOnApplicationPicture) != nrOnApplicationPicture)
-        LOG_INFO(nrOnApplicationPicture
-                     ? "Hudless input dropped: Neural Rendering runs on the game's application picture"
-                     : "Hudless input used again: Neural Rendering no longer runs on the game's application picture");
+    {
+        // Two calls: the log macro needs a string literal
+        if (nrOnApplicationPicture)
+            LOG_INFO("Hudless input dropped: Neural Rendering runs on the game's application picture");
+        else
+            LOG_INFO("Hudless input used again: Neural Rendering no longer runs on the game's application picture");
+    }
 
     bool applyHudCutoff =
         !nrOnApplicationPicture && (Config::Instance()->FGHudCutoff.value_or_default() > 0.0f ||

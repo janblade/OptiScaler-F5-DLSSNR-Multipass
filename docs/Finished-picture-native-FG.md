@@ -13,7 +13,8 @@ its protection against circular render/present queue waits. No new setting is re
 - Native and local hook pointers are separate. The bundled local-runtime exception is limited
   to Kingdom Come: Deliverance II without replacement NGX FG. Unknown, SL1 and future native
   major ABIs, missing exports and declined creation hooks are not assumed compatible.
-  Replacement NGX FG does not opt into these native hooks.
+  Replacement NGX FG opts in only with FG Input `NvngxFG`: there only the model behind the game's DLSS-G is
+  replaced, and the game's Streamline plugin still owns the chain and its application buffers.
 - Registered chains exclude lower/generated Finished Picture composition. The native
   motion/NR producer, which reads lower display buffers, pauses while native FG may be active,
   including on registered chains, with an explicit status and a one-time flow-history reset.

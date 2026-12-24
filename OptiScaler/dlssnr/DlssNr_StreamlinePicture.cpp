@@ -112,11 +112,19 @@ bool GameFgMayBeRunning()
 bool Supported(bool local)
 {
     const auto& state = State::Instance();
+    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None;
+    if (local)
+        return !replaced && state.gameQuirks[GameQuirk::Kcd2NrBeforeFg];
+    // FG Input NvngxFG replaces only the model behind the game's DLSS-G. The game's Streamline plugin still owns the
+    // chain, its application buffers and its presents, so the handoff is the same as without a replacement (Forza
+    // Horizon 6 with MFGUnlocker). With another FG Input the replacement serves OptiScaler's own frame generation.
     // The bundled local plugin uses the SL2 before-hook ABI. For a game's runtime, reject
     // unknown/SL1/future major ABIs rather than calling an export with an assumed signature.
-    return state.activeFgNvngx == FGNvngxReplacement::None &&
-           (local ? state.gameQuirks[GameQuirk::Kcd2NrBeforeFg] : state.streamlineVersion.major == 2);
+    return (!replaced || state.activeFgInput == FGInput::NvngxFG) && state.streamlineVersion.major == 2;
 }
+
+// A live chain of the game's own runtime whose presents reach the handoff.
+bool GameHandoffRegistered() { return Supported(false) && registrations[0].load(std::memory_order_acquire); }
 
 // The game's and OptiScaler's plugins can coexist. Never call one runtime's hooks on the other's buffers.
 template <bool Local> struct Hooks
@@ -231,7 +239,9 @@ bool NativeFgRunning()
 {
     const auto& state = State::Instance();
     auto* fg = state.currentFG;
-    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None;
+    // A replacement counts as the game's own frame generation only where the handoff has taken over its chain: then the
+    // steps that read the display buffers must stand aside. Without the handoff they keep running, as before.
+    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None && !GameHandoffRegistered();
     return !replaced &&
            GameFrameGenerationOn(fg && fg->IsActive() && !fg->IsPaused(), state.activeFgInput == FGInput::DLSSG,
                                  state.activeFgOutput == FGOutput::DLSSG, GameFgMayBeRunning(), UINT64_MAX);
@@ -239,7 +249,7 @@ bool NativeFgRunning()
 
 bool PauseEvaluation()
 {
-    return NativeFgRunning() && !(Supported(false) && registrations[0].load(std::memory_order_acquire)) &&
+    return NativeFgRunning() && !GameHandoffRegistered() &&
            !(Supported(true) && registrations[1].load(std::memory_order_acquire));
 }
 

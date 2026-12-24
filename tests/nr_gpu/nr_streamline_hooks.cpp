@@ -61,7 +61,7 @@ enum class DLSSGMode
     eDynamic
 };
 }
-enum class FGInput { Other, DLSSG };
+enum class FGInput { Other, DLSSG, NvngxFG };
 enum class FGOutput { Other, DLSSG };
 struct FakeFg { bool active = true, paused = false; bool IsActive() { return active; } bool IsPaused() { return paused; } };
 struct State
@@ -241,6 +241,17 @@ try
     State::Instance().activeFgNvngx = FGNvngxReplacement::Other;
     Expect(FinishedPicturePluginFunction("slHookPresent", Plugin<0>::Get, false) == &Plugin<0>::Present,
            "Native handoff remained enabled for replacement FG");
+    // FG Input NvngxFG: only the model is replaced, the game's plugin still owns the chain.
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    Expect(FinishedPicturePluginFunction("slHookPresent", Plugin<0>::Get, false) != &Plugin<0>::Present,
+           "The game's plugin lost the handoff because its model is replaced");
+    State::Instance().streamlineVersion.major = 1;
+    Expect(!Wrap("slHookPresent", Plugin<0>::Get), "Assumed an unknown before-hook ABI with a replaced model");
+    State::Instance().streamlineVersion.major = 2;
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOn;
+    Expect(!NativeFgRunning() && !PauseEvaluation(), "A replaced model without a handoff changed the ordinary route");
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
+    State::Instance().activeFgInput = FGInput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::None;
     Expect(FinishedPicturePluginFunction("slHookPresent", MissingBuffer, false) == &Plugin<0>::Present,
            "Missing required buffer export did not fall back at the production lookup");
@@ -421,6 +432,18 @@ try
     State::Instance().activeFgOutput = FGOutput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::Other;
     Expect(!NativeFgRunning(), "Misidentified nvngx replacement as native DLSS-G");
+    Expect(!Owns(nativeChain.Get()), "Replacement FG with another FG Input took over the game's chain");
+    // The same registered chain with only the model replaced: owned, its display buffers are left alone, NR goes on.
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    Expect(Owns(nativeChain.Get()) && !Owns(localChain.Get()), "Replaced model lost the game's chain or took the local one");
+    Expect(NativeFgRunning() && !PauseEvaluation(), "Replaced model: display buffers stayed in use or NR paused");
+    Plugin<0>::handled = Plugin<0>::bufferHandled = true;
+    expectPq = false;
+    expectedPicture = Plugin<0>::picture.Get();
+    Plugin<0>::expectedEdits = edits + 1;
+    Check(nativePresent(nativeChain.Get(), 0, 0, skip));
+    Expect(passthroughEdits == 2 + toggleCycles, "Replaced model used the display buffer instead of the app picture");
+    State::Instance().activeFgInput = FGInput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::None;
     State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
     // Some plugins handle the index but decline GetBuffer after FG is disabled.

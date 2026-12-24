@@ -228,8 +228,9 @@ void UpscalerInputsDx11wDx12::UpscaleStart(NVSDK_NGX_Parameter* InParameters, IF
         setResource.type = FG_ResourceType::Velocity;
         setResource.cmdList = cmdList;
         setResource.resource = paramVelocity;
+        // The shared texture rests in COMMON; the hand-off's copy barrier goes from this state and back to it
         setResource.state = (D3D12_RESOURCE_STATES) Config::Instance()->MVResourceBarrier.value_or(
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            Dx11WithDx12::SharedGuideRestingState);
         setResource.validity = FG_ResourceValidity::ValidNow;
 
         if (feature->LowResMV())
@@ -288,7 +289,7 @@ void UpscalerInputsDx11wDx12::UpscaleStart(NVSDK_NGX_Parameter* InParameters, IF
             setResource.width = feature->RenderWidth();
             setResource.height = feature->RenderHeight();
             setResource.state = (D3D12_RESOURCE_STATES) Config::Instance()->DepthResourceBarrier.value_or(
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                Dx11WithDx12::SharedGuideRestingState);
             setResource.validity = FG_ResourceValidity::ValidNow;
 
             fg->SetResource(&setResource);

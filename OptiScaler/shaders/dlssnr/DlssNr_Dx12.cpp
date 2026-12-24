@@ -29,6 +29,7 @@
 #include <dlssnr/DlssNrEditCache.h>
 #include <dlssnr/DlssNrSceneCut.h>
 #include <motion/SceneCut_Dx12.h>
+#include <with_dx12/dx11_with_dx12.h>
 #include <DirectXMath.h>
 
 
@@ -8719,7 +8720,7 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             // The D3D12 side of a D3D11 game's shared guides rests in COMMON, not in a shader-readable state
             if (beforeUpscale)
                 Late::Capture(cmdList, params, rayReconstruction,
-                              captureForD3D12Present ? D3D12_RESOURCE_STATE_COMMON
+                              captureForD3D12Present ? Dx11WithDx12::SharedGuideRestingState
                                                      : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         return;

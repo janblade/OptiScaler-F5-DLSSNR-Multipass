@@ -47,6 +47,15 @@ class Dx11WithDx12
     static bool EnsureSyncResourcesLocked();
 
   public:
+    // The state a D3D11 game's shared depth and motion textures rest in on the D3D12 side: they are opened from a D3D11
+    // shared handle, and this bridge never barriers them, so read-only use decays back to COMMON. Anything that records
+    // a barrier "from" or "to" them (the frame generation hand-off, Finished Picture's capture) must use this, or its
+    // barrier names a state the texture is not in and leaves it in the wrong one for the next frame. A set
+    // MVResourceBarrier / DepthResourceBarrier value still wins where one is read: the user's [Hotfix] keys, and the
+    // values OptiScaler sets itself (motion as NON_PIXEL_SHADER_RESOURCE for Unreal D3D11 games,
+    // IFeature_Dx11wDx12::Init, and the DontUseUnrealMVBarriers quirk). Those games keep the state named there.
+    static constexpr D3D12_RESOURCE_STATES SharedGuideRestingState = D3D12_RESOURCE_STATE_COMMON;
+
     enum class ResourceMask : uint32_t
     {
         None = 0,

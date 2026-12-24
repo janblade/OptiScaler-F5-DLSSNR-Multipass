@@ -393,7 +393,11 @@ void Arm(Slot& slot, ID3D12GraphicsCommandList* cmd)
     slot.gated = false;
 }
 
-void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool rr)
+// `guideState`: the state the game's depth and motion rest in at this call. A D3D12 game leaves them readable by shaders;
+// a D3D11 game's DLSS w/Dx12 evaluate hands over the D3D12 side of the shared cache textures, which rest in COMMON
+// (DlssNr_FinishedDx11.inl), and nothing barriers them for the evaluate. A wrong "before" state is invalid.
+void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool rr,
+             D3D12_RESOURCE_STATES guideState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)
 {
     if (!params) return;
     auto* depth = GetResource(params, NVSDK_NGX_Parameter_Depth, "DLSSD.Depth");
@@ -482,9 +486,9 @@ void Capture(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, bool r
             b.Transition.StateAfter = to;
             cmd->ResourceBarrier(1, &b);
         };
-        move(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        move(guideState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         CopyFinishedGuide(cmd, destination, source, desc, region);
-        move(D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        move(D3D12_RESOURCE_STATE_COPY_SOURCE, guideState);
         // The copy returns to COPY_DEST after the late dispatch.
     };
     copy(depth, slot.depth.Get(), depthDesc, regions.depth);

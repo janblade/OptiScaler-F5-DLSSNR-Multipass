@@ -24,6 +24,11 @@
 
 static int scCount = 0;
 
+// Bridges alive now. The constructor sets the shared interop State values, so the last one to go takes them back: a
+// second window's bridge, or an old bridge whose final reference drops after its replacement exists, must not wipe them
+// for the one still running.
+static std::atomic<int> liveBridges { 0 };
+
 namespace
 {
 template <typename T> void SafeRelease(T*& value)
@@ -276,6 +281,9 @@ Dx11wDx12SC::Dx11wDx12SC(IDXGISwapChain* real, IDXGISwapChain4* fgSC, ID3D11Devi
         LOG_ERROR("failed to resolve D3D12 device/queue");
     }
 
+    // Counted before the State writes below, so a bridge released on another thread meanwhile is not the last one
+    liveBridges.fetch_add(1);
+
     State::Instance().swapchainInteropApi = SwapchainInteropApi::Dx11wDx12;
 
     // The DX12 swapchain presenting under this one isn't the current swapchain, its present doesn't set the api
@@ -403,7 +411,14 @@ ULONG STDMETHODCALLTYPE Dx11wDx12SC::Release()
         if (State::Instance().currentD3D11Device == _dx11Device)
             State::Instance().currentD3D11Device = nullptr;
 
-        State::Instance().swapchainInteropApi = SwapchainInteropApi::None;
+        // Only the last bridge resets the values the constructors set (see liveBridges)
+        if (liveBridges.fetch_sub(1) == 1)
+        {
+            State::Instance().swapchainInteropApi = SwapchainInteropApi::None;
+            // The bridge set swapchainApi to D3D12 (constructor). Left there, an ordinary D3D11 game would look like
+            // one that presents through a D3D12 swap chain of its own until its next D3D11 present writes it again.
+            State::Instance().swapchainApi = API::NotSelected;
+        }
 
         auto fg = State::Instance().currentFG;
         const bool releaseFg = fg != nullptr && fg->Mutex.getOwner() != 1 && fg->SwapchainContext() != nullptr;

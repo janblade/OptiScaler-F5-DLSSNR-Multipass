@@ -29,6 +29,7 @@
 #include <dlssnr/DlssNrEditCache.h>
 #include <dlssnr/DlssNrSceneCut.h>
 #include <motion/SceneCut_Dx12.h>
+#include <with_dx12/dx11_with_dx12.h>
 #include <DirectXMath.h>
 
 
@@ -64,6 +65,7 @@
 #include "DlssNr_ExposureMeter.h"
 #include "DlssNr_FinishedReady.h"
 #include <dlssnr/DlssNr_OpticalMotion.h>
+#include <dlssnr/DlssNr_FinishedDx11.h>
 #include <dlssnr/DlssNr_FinishedDx11Rules.h>
 #include <dlssnr/DlssNr_FinishedVkRules.h>
 #include <native/NativeLowLatencyRule.h>
@@ -8421,6 +8423,25 @@ std::atomic<double> g_seamUsedMs { 0.0 };
 // (NoteFinishedPresentRan)
 std::atomic<double> g_presentFpRanMs { 0.0 };
 
+// Once per session, for a tester's log: which queues and device a D3D11 game's DLSS w/Dx12 evaluate is captured on when
+// the game presents through a D3D12 swap chain of its own (FinishedDx11::CapturesForD3D12Present). Outside
+// EvaluateInternal's Finished Picture block, which tests/nr_gpu/nr_finished_evaluate.cpp compiles with stand-ins.
+static void LogCaptureForD3D12PresentOnce(ID3D12GraphicsCommandList* cmdList, ID3D12CommandQueue* timingQueue)
+{
+    static bool logged = false;
+    if (logged || cmdList == nullptr)
+        return;
+    logged = true;
+    ID3D12Device* listDevice = nullptr;
+    cmdList->GetDevice(IID_PPV_ARGS(&listDevice));
+    LOG_INFO("DLSS-NR finished picture: a D3D11 game's DLSS w/Dx12 evaluate is captured for the D3D12 present (w/Dx12 "
+             "queue {:X}, game present queue {:X}, same device as the present: {})",
+             (size_t) timingQueue, (size_t) State::Instance().currentCommandQueue,
+             listDevice == State::Instance().currentD3D12Device);
+    if (listDevice)
+        listDevice->Release();
+}
+
 void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, bool beforeUpscale,
                       ID3D12CommandQueue* timingQueue, bool rayReconstruction, unsigned long long submissionEpoch,
                       uint32_t gameFeature)
@@ -8645,7 +8666,11 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         // and NR runs at the game's present (native/NativeDriverDx11.cpp). Running before SR stays refused there.
         // With OptiScaler's frame generation too (Dx11wDx12SC): NR runs at its present, before frame generation takes
         // the picture (NativeMotionDx11::OnFGPresent), as native D3D12 Finished Picture runs before FG
-        if (timingQueue && State::Instance().api == API::DX11 &&
+        // Not when the game presents through a D3D12 swapchain of its own: that present takes only what is captured by
+        // Late::Capture below
+        const bool captureForD3D12Present =
+            FinishedDx11::CapturesForD3D12Present(timingQueue != nullptr, finishedMode == 2);
+        if (!captureForD3D12Present && timingQueue && State::Instance().api == API::DX11 &&
             (State::Instance().swapchainInteropApi == SwapchainInteropApi::None ||
              State::Instance().swapchainInteropApi == SwapchainInteropApi::Dx11wDx12))
         {
@@ -8664,7 +8689,8 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
             Late::Cancel();
             return;
         }
-        if (timingQueue || State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
+        if ((timingQueue && !captureForD3D12Present) ||
+            State::Instance().swapchainInteropApi != SwapchainInteropApi::None)
         {
             DeferredSr::Cancel();
             Late::Cancel();
@@ -8694,7 +8720,13 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         else
         {
             DeferredSr::Cancel();
-            if (beforeUpscale) Late::Capture(cmdList, params, rayReconstruction);
+            if (captureForD3D12Present && beforeUpscale)
+                LogCaptureForD3D12PresentOnce(cmdList, timingQueue);
+            // The D3D12 side of a D3D11 game's shared guides rests in COMMON, not in a shader-readable state
+            if (beforeUpscale)
+                Late::Capture(cmdList, params, rayReconstruction,
+                              captureForD3D12Present ? Dx11WithDx12::SharedGuideRestingState
+                                                     : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         return;
     }

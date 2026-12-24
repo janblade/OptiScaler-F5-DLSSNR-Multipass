@@ -64,6 +64,14 @@ struct ComputeStateBackup
 namespace DlssNr::FinishedDx11
 {
 
+bool CapturesForD3D12Present(bool withDx12, bool beforeSr)
+{
+    const auto& state = State::Instance();
+    return FinishedDx11Rules::CaptureForD3D12Present(state.api == API::DX11, withDx12,
+                                                     state.swapchainInteropApi != SwapchainInteropApi::None,
+                                                     state.swapchainApi == API::DX12, beforeSr);
+}
+
 void OnEvaluate(ID3D11Device* device, ID3D11DeviceContext* context, NVSDK_NGX_Parameter* params, IFeature_Dx11* feature,
                 bool ran)
 {
@@ -86,6 +94,20 @@ void OnEvaluate(ID3D11Device* device, ID3D11DeviceContext* context, NVSDK_NGX_Pa
     if (const char* refusal = FinishedDx11Rules::CaptureRefusal(otherBridge, beforeSr, VkPresentBridge::DxvkGame()))
     {
         FinishedPictureNote(refusal);
+        return;
+    }
+
+    // A game that presents through a D3D12 swap chain of its own: the D3D12 evaluate captures the w/Dx12 call for that
+    // present (Late::Capture), so the D3D11 ring has no taker and nothing is copied here. Late reports its own status
+    if (CapturesForD3D12Present(feature->IsWithDx12(), beforeSr))
+        return;
+
+    // A plain D3D11 upscaler there has no D3D12 evaluate to capture, so say what it needs
+    if (FinishedDx11Rules::NeedsWithDx12ForD3D12Present(state.api == API::DX11, feature->IsWithDx12(),
+                                                        state.swapchainInteropApi != SwapchainInteropApi::None,
+                                                        state.swapchainApi == API::DX12))
+    {
+        FinishedPictureNote("Finished Picture needs a \"w/Dx12\" upscaler when the game presents through DirectX 12.");
         return;
     }
 

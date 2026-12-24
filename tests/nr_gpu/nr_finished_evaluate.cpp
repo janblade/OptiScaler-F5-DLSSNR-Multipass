@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "../../OptiScaler/dlssnr/DlssNr_FinishedDx11Rules.h"
 // Execute the production Finished Picture evaluate branch and Acquire early guards. Only
 // the expensive model/copy operations are observers; a paused path must not reach any of them.
 static bool paused = false;
@@ -10,6 +11,7 @@ struct State
 {
     ::SwapchainInteropApi swapchainInteropApi = ::SwapchainInteropApi::None;
     ::API api = ::API::NotSelected;
+    ::API swapchainApi = ::API::NotSelected;
     uint64_t frameCount = 100;
     static State& Instance() { static State value; return value; }
 };
@@ -24,9 +26,28 @@ struct Slot {} testSlot;
 void Cancel() { ++cancels; }
 unsigned says = 0;
 void Say(const char*) { ++says; }
-void Capture(ID3D12GraphicsCommandList*, void*, bool) { ++captures; }
+D3D12_RESOURCE_STATES lastGuideState = D3D12_RESOURCE_STATE_COMMON;
+void Capture(ID3D12GraphicsCommandList*, void*, bool, D3D12_RESOURCE_STATES guideState)
+{
+    ++captures;
+    lastGuideState = guideState;
+}
 #include "FinishedAcquire.inl"
 }
+// The production function (dlssnr/DlssNr_FinishedDx11.cpp) with this file's State: the real rule decides
+namespace FinishedDx11
+{
+bool CapturesForD3D12Present(bool withDx12, bool beforeSr)
+{
+    auto& state = State::Instance();
+    return DlssNr::FinishedDx11Rules::CaptureForD3D12Present(state.api == API::DX11, withDx12,
+                                                             state.swapchainInteropApi != SwapchainInteropApi::None,
+                                                             state.swapchainApi == API::DX12, beforeSr);
+}
+} // namespace FinishedDx11
+namespace Dx11WithDx12 { constexpr D3D12_RESOURCE_STATES SharedGuideRestingState = D3D12_RESOURCE_STATE_COMMON; }
+static unsigned captureLogs = 0;
+static void LogCaptureForD3D12PresentOnce(ID3D12GraphicsCommandList*, ID3D12CommandQueue*) { ++captureLogs; }
 namespace DeferredSr
 {
 void Cancel() { ++cancels; }
@@ -56,6 +77,8 @@ int main() try
     Expect(Late::Acquire(cmdList) == &Late::testSlot, "Registered/FG-off capture remained paused");
     beforeUpscale = true; finishedMode = 1; Evaluate();
     Expect(captures == 1, "Registered/FG-off Finished Picture stopped capturing");
+    Expect(Late::lastGuideState == D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE && !captureLogs,
+           "A D3D12 game's guides are no longer captured from the shader-readable state");
     finishedMode = 2; Evaluate();
     Expect(preSrModels == 1 && privateDlss == 1, "Registered/FG-off deferred model path stopped running");
     beforeUpscale = false; Evaluate();
@@ -73,6 +96,26 @@ int main() try
         Expect(captures == c && preSrModels == m && Late::says == s && cancels == x + 2,
                "D3D11 w/Dx12 seam ran NR or refused Finished Picture");
     }
+    // The same game presenting through a D3D12 swap chain of its own (no bridge, the last present on D3D12): the w/Dx12
+    // evaluate is captured for that present, from the shared textures' resting state; before SR stays as it was
+    State::Instance().swapchainApi = API::DX12;
+    {
+        finishedMode = 1; beforeUpscale = true;
+        const auto c = captures, s = Late::says;
+        Evaluate();
+        Expect(captures == c + 1 && Late::says == s && captureLogs == 1 &&
+                   Late::lastGuideState == Dx11WithDx12::SharedGuideRestingState,
+               "D3D11 w/Dx12 on the game's own D3D12 swap chain was not captured from the resting state");
+        beforeUpscale = false;
+        Evaluate();
+        Expect(captures == c + 1 && Late::says == s, "D3D11 w/Dx12 on a D3D12 swap chain captured after the upscale");
+        finishedMode = 2; beforeUpscale = true;
+        const auto m = preSrModels, x = cancels;
+        Evaluate();
+        Expect(captures == c + 1 && preSrModels == m && Late::says == s && cancels == x + 2,
+               "D3D11 w/Dx12 on a D3D12 swap chain ran the model before SR");
+    }
+    // Still D3D12 under OptiScaler's own bridge (its constructor writes it): the bridge keeps its own path
     State::Instance().swapchainInteropApi = SwapchainInteropApi::Dx11wDx12;
     {
         const auto c = captures, m = preSrModels, s = Late::says;

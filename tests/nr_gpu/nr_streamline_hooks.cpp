@@ -542,9 +542,21 @@ try
     Check(replacedCreate(nullptr, queue.Get(), nullptr, nullptr, nullptr, nullptr, &replacedChain, skip));
     Expect(registrations[0].load() == 1 && Owns(replacedChain.Get()), "Create hook did not register a replaced model's chain");
     Expect(NativeFgRunning() && !PauseEvaluation(), "Registered replaced model still paused or used display buffers");
+    // Hudless is dropped only while NR and Finished Picture both run on the registered application picture.
+    Expect(NrOnGameApplicationPicture(), "Hudless kept for NR on a registered application picture");
+    Config::Instance()->DlssNrEnabled.value = false;
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped with NR off");
+    Config::Instance()->DlssNrEnabled.value = true;
+    Config::Instance()->DlssNrFinishedPicture.value = false;
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped with Finished Picture off");
+    Config::Instance()->DlssNrFinishedPicture.value = true;
+    State::Instance().activeFgInput = FGInput::Other;
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped for a replacement that serves OptiScaler's own FG");
+    State::Instance().activeFgInput = FGInput::NvngxFG;
     replacedChain.Reset();
     Plugin<0>::chain.Reset();
     Expect(registrations[0].load() == 0 && PauseEvaluation(), "Released replaced-model chain kept evaluate enabled");
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped without a registered chain");
     // Game FG off on a registered replaced-model chain: NR goes on through the pass-through edit, no pause.
     Check(factory->CreateSwapChainForComposition(queue.Get(), &desc, nullptr, &Plugin<0>::chain));
     skip = false;

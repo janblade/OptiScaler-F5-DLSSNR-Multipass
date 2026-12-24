@@ -119,7 +119,8 @@ bool Supported(bool local)
     // FG Input NvngxFG replaces only the model behind the game's DLSS-G: the game's Streamline plugin still owns the
     // chain, its application buffers and its presents, so the handoff is the same as without a replacement. With any
     // other FG Input the replacement serves OptiScaler's own frame generation and the handoff stays off.
-    // For a game's runtime, reject unknown/SL1/future major ABIs rather than calling an export with an assumed signature.
+    // For a game's runtime, reject unknown/SL1/future major ABIs rather than calling an export with an assumed
+    // signature.
     return (!replaced || state.activeFgInput == FGInput::NvngxFG) && state.streamlineVersion.major == 2;
 }
 
@@ -245,6 +246,13 @@ bool NativeFgRunning()
     return !replaced &&
            GameFrameGenerationOn(fg && fg->IsActive() && !fg->IsPaused(), state.activeFgInput == FGInput::DLSSG,
                                  state.activeFgOutput == FGOutput::DLSSG, GameFgMayBeRunning(), UINT64_MAX);
+}
+
+bool NrOnGameApplicationPicture()
+{
+    const auto& cfg = *Config::Instance();
+    return GameHandoffRegistered() && cfg.DlssNrEnabled.value_or_default() &&
+           cfg.DlssNrFinishedPicture.value_or_default();
 }
 
 bool PauseEvaluation()

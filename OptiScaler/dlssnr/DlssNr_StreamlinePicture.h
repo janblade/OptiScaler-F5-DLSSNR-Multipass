@@ -44,6 +44,10 @@ using GetFunction = void* (*) (const char*);
 // Only supported app-facing hooks own a chain. Native-input/lower presents must not edit it again.
 bool Owns(IDXGISwapChain* swapchain);
 bool NativeFgRunning();
+// Finished Picture writes NR into the game's registered Streamline application picture. A replacement DLSS-G model
+// that also reads the game's hudless buffer would then see a picture without NR, so the caller drops hudless.
+// Lock-free: reads the registration count and two settings, no swap-chain call, no NR mutex.
+bool NrOnGameApplicationPicture();
 // Lock-free registration availability for evaluate, which already holds the NR mutex.
 bool PauseEvaluation();
 void* Wrap(const char* name, GetFunction getFunction, bool local = false);

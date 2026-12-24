@@ -229,12 +229,14 @@ void LogDx11Queues(ID3D12CommandQueue* queue, ID3D12Device* presentDevice)
     static const void* lastUpscaler = nullptr; // compared only, never dereferenced
     static const void* lastPresent = nullptr;
     static uint32_t logged = 0;
+    if (logged >= 8)
+        return; // before the queue lookup below, which is not free
     const Slot* newest = nullptr;
     for (const auto& slot : slots)
         if (slot.pending && slot.submitted && (!newest || slot.serial > newest->serial))
             newest = &slot;
     const auto* present = RealQueue(queue);
-    if (!newest || logged >= 8 || (newest->producerQueue.Get() == lastUpscaler && present == lastPresent))
+    if (!newest || (newest->producerQueue.Get() == lastUpscaler && present == lastPresent))
         return;
     ++logged;
     lastUpscaler = newest->producerQueue.Get();

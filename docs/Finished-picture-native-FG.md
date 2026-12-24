@@ -24,6 +24,11 @@ its protection against circular render/present queue waits. No new setting is re
   chain (SL1, missing exports, a chain made by another route, or the registered chain destroyed)
   it pauses; with game FG off the ordinary route runs. A replacement with any other FG Input serves
   OptiScaler's own frame generation and is handled as without the game's DLSS-G.
+  While Neural Rendering and Finished Picture run on a registered handoff with a replaced model, the
+  game's hudless picture is not passed to that model (as with Disable HUDless) and the hudless fix-up is
+  skipped: NR is written only into the application picture, so a model reading hudless would generate
+  frames without it. The HUD is then interpolated with the picture. Turning NR or Finished Picture off
+  gives hudless back.
   Evaluate and guide acquisition check a lock-free live-registration count before recording
   copies, pre-SR NR or private DLSS. Swapchain-owned COM tokens decrement the count on
   destruction/re-registration; evaluate never queries DXGI while holding the NR mutex.
@@ -123,4 +128,5 @@ parallel-recording regression is covered by the isolated tests, not by a UE game
 
 The route with a replaced model behind the game's DLSS-G (FG Input `NvngxFG`) is covered by the isolated tests
 only (hook wrapping, registration through the create hook, release of the chain, FG Off pass-through, the pause
-without a handoff). It has not been run in a game.
+without a handoff, the hudless rule). The hudless drop in the replaced model's evaluate is checked as
+text by `tools/prepare_finished_tests.py`, not executed. The route has not been run in a game.

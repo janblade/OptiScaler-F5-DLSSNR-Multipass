@@ -128,6 +128,21 @@ end = compose.index("\n    Late::Cancel();", start)
 if end <= start or "StreamlinePicture::PauseEvaluation()" not in compose[start:end]:
     raise RuntimeError("Finished evaluate pause missing/moved")
 write("FinishedEvaluate.inl", "void Evaluate()\n{\n" + compose[start:end] + "\n}\n")
+# The D3D11 game's "capture for the D3D12 present" rule, the real function. Its D3D11 entry must stand aside by the
+# same predicate, or both places take the guides.
+dx11 = read("OptiScaler/dlssnr/DlssNr_FinishedDx11.cpp")
+write("FinishedDx11Present.inl", function(dx11, "bool CapturesForD3D12Present("))
+if "if (CapturesForD3D12Present(feature->IsWithDx12(), beforeSr))" not in function(dx11, "void OnEvaluate("):
+    raise RuntimeError("Finished D3D11 capture no longer stands aside for the D3D12 present")
+# Hudless on the handoff route: the replaced model must not get the game's hudless picture (it has no NR), and the
+# fix-up that compares hudless with the application picture must not run. Nvngx_FG.cpp is not compiled here, so its
+# two uses of the rule are checked as text.
+nvngx_fg = function(read("OptiScaler/framegen/nvngx/Nvngx_FG.cpp"), "NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(")
+for needed in ("const bool nrOnApplicationPicture = DlssNr::StreamlinePicture::NrOnGameApplicationPicture();",
+               "!nrOnApplicationPicture && (Config::Instance()->FGHudCutoff",
+               "if (nrOnApplicationPicture || Config::Instance()->FGDisableHudless.value_or_default())"):
+    if needed not in nvngx_fg:
+        raise RuntimeError(f"Nvngx FG evaluate no longer drops hudless on the Finished Picture handoff: {needed}")
 acquire = function(late, "Slot* Acquire(")
 end = acquire.index("    ComPtr<ID3D12Device> currentDevice;")
 if "StreamlinePicture::PauseEvaluation()" not in acquire[:end]:

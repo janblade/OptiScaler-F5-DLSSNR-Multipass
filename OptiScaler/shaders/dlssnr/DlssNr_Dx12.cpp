@@ -8423,25 +8423,6 @@ std::atomic<double> g_seamUsedMs { 0.0 };
 // (NoteFinishedPresentRan)
 std::atomic<double> g_presentFpRanMs { 0.0 };
 
-// Once per session, for a tester's log: which queues and device a D3D11 game's DLSS w/Dx12 evaluate is captured on when
-// the game presents through a D3D12 swap chain of its own (FinishedDx11::CapturesForD3D12Present). Outside
-// EvaluateInternal's Finished Picture block, which tests/nr_gpu/nr_finished_evaluate.cpp compiles with stand-ins.
-static void LogCaptureForD3D12PresentOnce(ID3D12GraphicsCommandList* cmdList, ID3D12CommandQueue* timingQueue)
-{
-    static bool logged = false;
-    if (logged || cmdList == nullptr)
-        return;
-    logged = true;
-    ID3D12Device* listDevice = nullptr;
-    cmdList->GetDevice(IID_PPV_ARGS(&listDevice));
-    LOG_INFO("DLSS-NR finished picture: a D3D11 game's DLSS w/Dx12 evaluate is captured for the D3D12 present (w/Dx12 "
-             "queue {:X}, game present queue {:X}, same device as the present: {})",
-             (size_t) timingQueue, (size_t) State::Instance().currentCommandQueue,
-             listDevice == State::Instance().currentD3D12Device);
-    if (listDevice)
-        listDevice->Release();
-}
-
 void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, bool beforeUpscale,
                       ID3D12CommandQueue* timingQueue, bool rayReconstruction, unsigned long long submissionEpoch,
                       uint32_t gameFeature)
@@ -8720,8 +8701,6 @@ void EvaluateInternal(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p
         else
         {
             DeferredSr::Cancel();
-            if (captureForD3D12Present && beforeUpscale)
-                LogCaptureForD3D12PresentOnce(cmdList, timingQueue);
             // The D3D12 side of a D3D11 game's shared guides rests in COMMON, not in a shader-readable state
             if (beforeUpscale)
                 Late::Capture(cmdList, params, rayReconstruction,

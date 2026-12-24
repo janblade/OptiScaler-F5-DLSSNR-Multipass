@@ -112,11 +112,20 @@ bool GameFgMayBeRunning()
 bool Supported(bool local)
 {
     const auto& state = State::Instance();
-    // The bundled local plugin uses the SL2 before-hook ABI. For a game's runtime, reject
-    // unknown/SL1/future major ABIs rather than calling an export with an assumed signature.
-    return state.activeFgNvngx == FGNvngxReplacement::None &&
-           (local ? state.gameQuirks[GameQuirk::Kcd2NrBeforeFg] : state.streamlineVersion.major == 2);
+    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None;
+    // The bundled local plugin uses the SL2 before-hook ABI and never runs with a replaced model.
+    if (local)
+        return !replaced && state.gameQuirks[GameQuirk::Kcd2NrBeforeFg];
+    // FG Input NvngxFG replaces only the model behind the game's DLSS-G: the game's Streamline plugin still owns the
+    // chain, its application buffers and its presents, so the handoff is the same as without a replacement. With any
+    // other FG Input the replacement serves OptiScaler's own frame generation and the handoff stays off.
+    // For a game's runtime, reject unknown/SL1/future major ABIs rather than calling an export with an assumed
+    // signature.
+    return (!replaced || state.activeFgInput == FGInput::NvngxFG) && state.streamlineVersion.major == 2;
 }
+
+// A live chain of the game's own runtime whose presents reach the handoff.
+bool GameHandoffRegistered() { return Supported(false) && registrations[0].load(std::memory_order_acquire); }
 
 // The game's and OptiScaler's plugins can coexist. Never call one runtime's hooks on the other's buffers.
 template <bool Local> struct Hooks
@@ -231,15 +240,24 @@ bool NativeFgRunning()
 {
     const auto& state = State::Instance();
     auto* fg = state.currentFG;
-    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None;
+    // A replaced model behind the game's DLSS-G on FG Input NvngxFG is still the game's own frame generation, handoff
+    // or not. A replacement with any other FG Input serves OptiScaler's own frame generation.
+    const bool replaced = state.activeFgNvngx != FGNvngxReplacement::None && state.activeFgInput != FGInput::NvngxFG;
     return !replaced &&
            GameFrameGenerationOn(fg && fg->IsActive() && !fg->IsPaused(), state.activeFgInput == FGInput::DLSSG,
                                  state.activeFgOutput == FGOutput::DLSSG, GameFgMayBeRunning(), UINT64_MAX);
 }
 
+bool NrOnGameApplicationPicture()
+{
+    const auto& cfg = *Config::Instance();
+    return GameHandoffRegistered() && cfg.DlssNrEnabled.value_or_default() &&
+           cfg.DlssNrFinishedPicture.value_or_default();
+}
+
 bool PauseEvaluation()
 {
-    return NativeFgRunning() && !(Supported(false) && registrations[0].load(std::memory_order_acquire)) &&
+    return NativeFgRunning() && !GameHandoffRegistered() &&
            !(Supported(true) && registrations[1].load(std::memory_order_acquire));
 }
 

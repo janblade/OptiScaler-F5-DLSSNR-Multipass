@@ -13,6 +13,8 @@
 #include "Nvngx_Combo.h"
 #include "Nvngx_Custom.h"
 #include "NvngxVkLayouts.h"
+#include <atomic>
+#include <dlssnr/DlssNr_StreamlinePicture.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <nvsdk_ngx_vk.h>
 
@@ -429,8 +431,23 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCm
 
     std::shared_lock lock(((Nvngx_FG_Handle*) InFeatureHandle)->handleMutex);
 
-    bool applyHudCutoff = Config::Instance()->FGHudCutoff.value_or_default() > 0.0f ||
-                          State::Instance().gameQuirks & GameQuirk::FSRFGHudlessMismatchFixup;
+    // NR goes into the game's application picture only, never into its hudless buffer. A model that interpolates from
+    // hudless would then give generated frames without NR next to real frames with it, so hudless is left out, and
+    // the fix-up that compares the two pictures has nothing valid to compare.
+    const bool nrOnApplicationPicture = DlssNr::StreamlinePicture::NrOnGameApplicationPicture();
+    static std::atomic<bool> loggedNrOnApplicationPicture { false };
+    if (loggedNrOnApplicationPicture.exchange(nrOnApplicationPicture) != nrOnApplicationPicture)
+    {
+        // Two calls: the log macro needs a string literal
+        if (nrOnApplicationPicture)
+            LOG_INFO("Hudless input dropped: Neural Rendering runs on the game's application picture");
+        else
+            LOG_INFO("Hudless input used again: Neural Rendering no longer runs on the game's application picture");
+    }
+
+    bool applyHudCutoff =
+        !nrOnApplicationPicture && (Config::Instance()->FGHudCutoff.value_or_default() > 0.0f ||
+                                    State::Instance().gameQuirks & GameQuirk::FSRFGHudlessMismatchFixup);
 
     uint32_t frameIndex = 1;
     InParameters->Get("DLSSG.MultiFrameIndex", &frameIndex);
@@ -482,7 +499,7 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCm
         }
     }
 
-    if (Config::Instance()->FGDisableHudless.value_or_default())
+    if (nrOnApplicationPicture || Config::Instance()->FGDisableHudless.value_or_default())
         InParameters->Set("DLSSG.HUDLess", (void*) nullptr);
 
     // LOG_TRACE("Handle received from the game: {:X}", (uint64_t) InFeatureHandle);

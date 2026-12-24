@@ -61,7 +61,7 @@ enum class DLSSGMode
     eDynamic
 };
 }
-enum class FGInput { Other, DLSSG };
+enum class FGInput { Other, DLSSG, NvngxFG };
 enum class FGOutput { Other, DLSSG };
 struct FakeFg { bool active = true, paused = false; bool IsActive() { return active; } bool IsPaused() { return paused; } };
 struct State
@@ -241,6 +241,20 @@ try
     State::Instance().activeFgNvngx = FGNvngxReplacement::Other;
     Expect(FinishedPicturePluginFunction("slHookPresent", Plugin<0>::Get, false) == &Plugin<0>::Present,
            "Native handoff remained enabled for replacement FG");
+    // FG Input NvngxFG: only the model is replaced, the game's plugin still owns the chain.
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    Expect(FinishedPicturePluginFunction("slHookPresent", Plugin<0>::Get, false) != &Plugin<0>::Present,
+           "The game's plugin lost the handoff because its model is replaced");
+    State::Instance().streamlineVersion.major = 1;
+    Expect(!Wrap("slHookPresent", Plugin<0>::Get), "Assumed an unknown before-hook ABI with a replaced model");
+    State::Instance().streamlineVersion.major = 2;
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOn;
+    // The game's own frame generation is on and nothing is registered (SL1, missing exports, a chain made some other
+    // way): the conservative pause, same as without a replacement.
+    Expect(NativeFgRunning() && PauseEvaluation(), "A replaced model without a handoff kept the display buffers in use");
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
+    Expect(!NativeFgRunning() && !PauseEvaluation(), "A replaced model with game FG off left the ordinary route");
+    State::Instance().activeFgInput = FGInput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::None;
     Expect(FinishedPicturePluginFunction("slHookPresent", MissingBuffer, false) == &Plugin<0>::Present,
            "Missing required buffer export did not fall back at the production lookup");
@@ -421,6 +435,18 @@ try
     State::Instance().activeFgOutput = FGOutput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::Other;
     Expect(!NativeFgRunning(), "Misidentified nvngx replacement as native DLSS-G");
+    Expect(!Owns(nativeChain.Get()), "Replacement FG with another FG Input took over the game's chain");
+    // The same registered chain with only the model replaced: owned, its display buffers are left alone, NR goes on.
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    Expect(Owns(nativeChain.Get()) && !Owns(localChain.Get()), "Replaced model lost the game's chain or took the local one");
+    Expect(NativeFgRunning() && !PauseEvaluation(), "Replaced model: display buffers stayed in use or NR paused");
+    Plugin<0>::handled = Plugin<0>::bufferHandled = true;
+    expectPq = false;
+    expectedPicture = Plugin<0>::picture.Get();
+    Plugin<0>::expectedEdits = edits + 1;
+    Check(nativePresent(nativeChain.Get(), 0, 0, skip));
+    Expect(passthroughEdits == 2 + toggleCycles, "Replaced model used the display buffer instead of the app picture");
+    State::Instance().activeFgInput = FGInput::Other;
     State::Instance().activeFgNvngx = FGNvngxReplacement::None;
     State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
     // Some plugins handle the index but decline GetBuffer after FG is disabled.
@@ -499,6 +525,60 @@ try
     State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
     DlssgTelemetry::RecordSetOptions(1, 1, false, 0);
     Expect(!PauseEvaluation(), "FG Off did not resume evaluate without registration");
+    // Replaced model behind the game's DLSS-G (FG Input NvngxFG): registration through the create hook while the
+    // replacement is already active, release of that chain, and FG Off pass-through.
+    State::Instance().activeFgNvngx = FGNvngxReplacement::Other;
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    auto replacedCreate = reinterpret_cast<decltype(&Plugin<0>::CreateHwnd)>(
+        Wrap("slHookCreateSwapChainForHwnd", Plugin<0>::Get));
+    auto replacedPresent = reinterpret_cast<decltype(&Plugin<0>::Present)>(Wrap("slHookPresent", Plugin<0>::Get));
+    Expect(replacedCreate && replacedPresent, "No wrappers for a replaced model");
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOn;
+    Expect(PauseEvaluation(), "Replaced model, game FG on, nothing registered did not pause");
+    Check(factory->CreateSwapChainForComposition(queue.Get(), &desc, nullptr, &Plugin<0>::chain));
+    Plugin<0>::handled = true;
+    skip = false;
+    ComPtr<IDXGISwapChain1> replacedChain;
+    Check(replacedCreate(nullptr, queue.Get(), nullptr, nullptr, nullptr, nullptr, &replacedChain, skip));
+    Expect(registrations[0].load() == 1 && Owns(replacedChain.Get()), "Create hook did not register a replaced model's chain");
+    Expect(NativeFgRunning() && !PauseEvaluation(), "Registered replaced model still paused or used display buffers");
+    // Hudless is dropped only while NR and Finished Picture both run on the registered application picture.
+    Expect(NrOnGameApplicationPicture(), "Hudless kept for NR on a registered application picture");
+    Config::Instance()->DlssNrEnabled.value = false;
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped with NR off");
+    Config::Instance()->DlssNrEnabled.value = true;
+    Config::Instance()->DlssNrFinishedPicture.value = false;
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped with Finished Picture off");
+    Config::Instance()->DlssNrFinishedPicture.value = true;
+    State::Instance().activeFgInput = FGInput::Other;
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped for a replacement that serves OptiScaler's own FG");
+    State::Instance().activeFgInput = FGInput::NvngxFG;
+    replacedChain.Reset();
+    Plugin<0>::chain.Reset();
+    Expect(registrations[0].load() == 0 && PauseEvaluation(), "Released replaced-model chain kept evaluate enabled");
+    Expect(!NrOnGameApplicationPicture(), "Hudless dropped without a registered chain");
+    // Game FG off on a registered replaced-model chain: NR goes on through the pass-through edit, no pause.
+    Check(factory->CreateSwapChainForComposition(queue.Get(), &desc, nullptr, &Plugin<0>::chain));
+    skip = false;
+    Check(replacedCreate(nullptr, queue.Get(), nullptr, nullptr, nullptr, nullptr, &replacedChain, skip));
+    Check(replacedChain->GetBuffer(0, IID_PPV_ARGS(&Plugin<0>::picture)));
+    State::Instance().dlssgLastSetMode = sl::DLSSGMode::eOff;
+    Expect(registrations[0].load() == 1 && !NativeFgRunning() && !PauseEvaluation(),
+           "FG Off on a replaced model left the ordinary route");
+    const auto passBefore = passthroughEdits;
+    Plugin<0>::handled = true;
+    Plugin<0>::bufferHandled = false;
+    expectedQueue = queue.Get();
+    Plugin<0>::expectedEdits = edits + 1;
+    skip = false;
+    Check(replacedPresent(replacedChain.Get(), 0, 0, skip));
+    Expect(passthroughEdits == passBefore + 1, "FG Off on a replaced model did not pass NR through");
+    replacedChain.Reset();
+    Plugin<0>::picture.Reset();
+    Plugin<0>::chain.Reset();
+    State::Instance().activeFgInput = FGInput::Other;
+    State::Instance().activeFgNvngx = FGNvngxReplacement::None;
+    puts("PASS: replaced model on FG Input NvngxFG: registration, release and FG Off pass-through");
     puts("PASS: actual DXGI resize/reacquire, queue registration retained, no stale app buffers");
     puts("PASS: FG Off recovery, no-FG startup, 64 FG and NR Off/On cycles, native/local separation, no duplicate "
          "edits");

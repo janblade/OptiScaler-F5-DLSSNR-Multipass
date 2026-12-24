@@ -13,12 +13,22 @@ its protection against circular render/present queue waits. No new setting is re
 - Native and local hook pointers are separate. The bundled local-runtime exception is limited
   to Kingdom Come: Deliverance II without replacement NGX FG. Unknown, SL1 and future native
   major ABIs, missing exports and declined creation hooks are not assumed compatible.
-  Replacement NGX FG does not opt into these native hooks.
+  Replacement NGX FG opts in only with FG Input `NvngxFG`: there only the model behind the game's DLSS-G is
+  replaced, and the game's Streamline plugin still owns the chain and its application buffers.
 - Registered chains exclude lower/generated Finished Picture composition. The native
   motion/NR producer, which reads lower display buffers, pauses while native FG may be active,
   including on registered chains, with an explicit status and a one-time flow-history reset.
   With FG Off its ordinary path resumes. Native FG without
   a usable handoff keeps the conservative pause; generated frames must never enter NR history.
+  This holds for a replaced model on FG Input `NvngxFG` too: with game FG on and no registered
+  chain (SL1, missing exports, a chain made by another route, or the registered chain destroyed)
+  it pauses; with game FG off the ordinary route runs. A replacement with any other FG Input serves
+  OptiScaler's own frame generation and is handled as without the game's DLSS-G.
+  While Neural Rendering and Finished Picture are on, on a registered handoff with a replaced model, the
+  game's hudless picture is not passed to that model (as with Disable HUDless) and the hudless fix-up is
+  skipped: NR is written only into the application picture, so a model reading hudless would generate
+  frames without it. The HUD is then interpolated with the picture. Turning NR or Finished Picture off
+  gives hudless back.
   Evaluate and guide acquisition check a lock-free live-registration count before recording
   copies, pre-SR NR or private DLSS. Swapchain-owned COM tokens decrement the count on
   destruction/re-registration; evaluate never queries DXGI while holding the NR mutex.
@@ -115,3 +125,8 @@ rule out the wider integration. Those detailed transition observations precede t
 corrections. On 2026-10-29 the author additionally tested the corrected DLL (`d0e138ac`)
 and reported that it works. The author has not tested it in any Unreal Engine title; the
 parallel-recording regression is covered by the isolated tests, not by a UE game run.
+
+The route with a replaced model behind the game's DLSS-G (FG Input `NvngxFG`) is covered by the isolated tests
+only (hook wrapping, registration through the create hook, release of the chain, FG Off pass-through, the pause
+without a handoff, the hudless rule). The hudless drop in the replaced model's evaluate is checked as
+text by `tools/prepare_finished_tests.py`, not executed. The route has not been run in a game.

@@ -221,6 +221,30 @@ ID3D12CommandQueue* RealQueue(ID3D12CommandQueue* queue)
     return Util::CheckForRealObject(__FUNCTION__, queue, (IUnknown**) &real) ? real : queue;
 }
 
+// A D3D11 game's w/Dx12 capture, and the D3D12 present that takes it: both devices and queues, logged when one of them
+// changes (first few times only). On one queue the GPU keeps the order, on two the cross-queue gate does. The caller
+// holds g_nrMutex (every path into ApplyFinishedColor does), which also guards these statics and the slots.
+void LogDx11Queues(ID3D12CommandQueue* queue, ID3D12Device* presentDevice)
+{
+    static const void* lastUpscaler = nullptr; // compared only, never dereferenced
+    static const void* lastPresent = nullptr;
+    static uint32_t logged = 0;
+    const Slot* newest = nullptr;
+    for (const auto& slot : slots)
+        if (slot.pending && slot.submitted && (!newest || slot.serial > newest->serial))
+            newest = &slot;
+    const auto* present = RealQueue(queue);
+    if (!newest || logged >= 8 || (newest->producerQueue.Get() == lastUpscaler && present == lastPresent))
+        return;
+    ++logged;
+    lastUpscaler = newest->producerQueue.Get();
+    lastPresent = present;
+    LOG_INFO("DLSS-NR finished picture (D3D11 game, present on D3D12): upscaler device {:X}, queue {:X}; present device "
+             "{:X}, queue {:X} ({} queue)",
+             (size_t) device.Get(), (size_t) lastUpscaler, (size_t) presentDevice, (size_t) lastPresent,
+             lastUpscaler == lastPresent ? "same" : "other");
+}
+
 void Cancel()
 {
     // Submitted copies may still be in flight; their fences still protect reuse.
@@ -759,7 +783,11 @@ static void ApplyFinishedColor(ID3D12Resource* picture, ID3D12CommandQueue* queu
         return;
     Late::ComPtr<ID3D12Resource> color = picture;
     Late::ComPtr<ID3D12Device> currentDevice;
-    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&currentDevice))) || currentDevice != Late::device)
+    if (FAILED(queue->GetDevice(IID_PPV_ARGS(&currentDevice))))
+        return;
+    if (State::Instance().api == API::DX11)
+        Late::LogDx11Queues(queue, currentDevice.Get());
+    if (currentDevice != Late::device)
         return;
     const bool screenPq = colorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
     const bool screenScrgb = colorSpace == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709;

@@ -1368,6 +1368,7 @@
  "Finished Picture does not run with FSR FG or DLSS-G output on a Vulkan game yet (F5Low works). Switch the FG output to F5Low or off, or pick After Super Resolution.": "在 Vulkan 游戏中，输出为 FSR FG 或 DLSS-G 时，完成画面还不会运行（F5Low 可以）。请把 FG 输出改为 F5Low 或关闭，或选择「超分之后」。",
  "Finished Picture is not available on dxvk.": "完成画面在 dxvk 上不可用。",
  "Finished Picture needs a native DirectX 12, DirectX 11 or Vulkan game.": "完成画面需要原生 DirectX 12、DirectX 11 或 Vulkan 游戏。",
+ "Finished Picture needs a \"w/Dx12\" upscaler when the game presents through DirectX 12.": "游戏通过 DirectX 12 呈现时，完成画面需要「w/Dx12」超分器。",
  "Finished Picture on Vulkan cannot read the game's motion vectors (": "完成画面在 Vulkan 上无法读取游戏的运动矢量 (",
  "Finished Picture on Vulkan could not allocate its capture images.": "完成画面在 Vulkan 上无法分配它的捕获图像。",
  "Finished Picture on Vulkan could not set up its capture pass (": "完成画面在 Vulkan 上无法建立它的捕获通道 (",

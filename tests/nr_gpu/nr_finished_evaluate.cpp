@@ -34,20 +34,14 @@ void Capture(ID3D12GraphicsCommandList*, void*, bool, D3D12_RESOURCE_STATES guid
 }
 #include "FinishedAcquire.inl"
 }
-// The production function (dlssnr/DlssNr_FinishedDx11.cpp) with this file's State: the real rule decides
+// The production function (dlssnr/DlssNr_FinishedDx11.cpp, cut out by tools/prepare_finished_tests.py) with this
+// file's State: the real rule decides
+namespace FinishedDx11Rules = DlssNr::FinishedDx11Rules;
 namespace FinishedDx11
 {
-bool CapturesForD3D12Present(bool withDx12, bool beforeSr)
-{
-    auto& state = State::Instance();
-    return DlssNr::FinishedDx11Rules::CaptureForD3D12Present(state.api == API::DX11, withDx12,
-                                                             state.swapchainInteropApi != SwapchainInteropApi::None,
-                                                             state.swapchainApi == API::DX12, beforeSr);
-}
+#include "FinishedDx11Present.inl"
 } // namespace FinishedDx11
 namespace Dx11WithDx12 { constexpr D3D12_RESOURCE_STATES SharedGuideRestingState = D3D12_RESOURCE_STATE_COMMON; }
-static unsigned captureLogs = 0;
-static void LogCaptureForD3D12PresentOnce(ID3D12GraphicsCommandList*, ID3D12CommandQueue*) { ++captureLogs; }
 namespace DeferredSr
 {
 void Cancel() { ++cancels; }
@@ -77,7 +71,7 @@ int main() try
     Expect(Late::Acquire(cmdList) == &Late::testSlot, "Registered/FG-off capture remained paused");
     beforeUpscale = true; finishedMode = 1; Evaluate();
     Expect(captures == 1, "Registered/FG-off Finished Picture stopped capturing");
-    Expect(Late::lastGuideState == D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE && !captureLogs,
+    Expect(Late::lastGuideState == D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
            "A D3D12 game's guides are no longer captured from the shader-readable state");
     finishedMode = 2; Evaluate();
     Expect(preSrModels == 1 && privateDlss == 1, "Registered/FG-off deferred model path stopped running");
@@ -103,7 +97,7 @@ int main() try
         finishedMode = 1; beforeUpscale = true;
         const auto c = captures, s = Late::says;
         Evaluate();
-        Expect(captures == c + 1 && Late::says == s && captureLogs == 1 &&
+        Expect(captures == c + 1 && Late::says == s &&
                    Late::lastGuideState == Dx11WithDx12::SharedGuideRestingState,
                "D3D11 w/Dx12 on the game's own D3D12 swap chain was not captured from the resting state");
         beforeUpscale = false;

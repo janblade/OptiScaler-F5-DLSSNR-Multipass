@@ -281,11 +281,13 @@ Dx11wDx12SC::Dx11wDx12SC(IDXGISwapChain* real, IDXGISwapChain4* fgSC, ID3D11Devi
         LOG_ERROR("failed to resolve D3D12 device/queue");
     }
 
+    // Counted before the State writes below, so a bridge released on another thread meanwhile is not the last one
+    liveBridges.fetch_add(1);
+
     State::Instance().swapchainInteropApi = SwapchainInteropApi::Dx11wDx12;
 
     // The DX12 swapchain presenting under this one isn't the current swapchain, its present doesn't set the api
     State::Instance().swapchainApi = DX12;
-    liveBridges.fetch_add(1);
 
     _RefreshCachedSwapchainDesc();
 

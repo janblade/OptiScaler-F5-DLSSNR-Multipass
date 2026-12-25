@@ -70,7 +70,7 @@ struct Result
     int tries = 0;        // the whole run: tries of one step less, each a visible dip when it doesn't hold
     int most = 0;         // the whole run: most and fewest interpolated frames asked for
     int fewest = 8;
-    double quickestTry = 1e12; // the whole run: shortest time from a change to the next try
+    double quickestRetry = 1e12; // the whole run: shortest time from a change to a try, the first try apart
     double presented = 0.0;
     double lateMs[9] = {}; // time at each count in the second half
 };
@@ -127,8 +127,8 @@ static Result SimCount(const Game& g, double targetFps, int maxCount, int startC
 
         if (next != count)
         {
-            if (dc.LastReason() == XeFG_DynamicCount::Reason::Probe)
-                r.quickestTry = std::min(r.quickestTry, now - changedMs);
+            if (dc.LastReason() == XeFG_DynamicCount::Reason::Probe && r.tries > 1)
+                r.quickestRetry = std::min(r.quickestRetry, now - changedMs);
 
             changedMs = now;
         }
@@ -300,7 +300,6 @@ int main()
         Check(r.most == 2, "the dip takes it to 3X");
         Check(r.count == 1 && r.lateMs[1] >= 89000.0, "back to 2X after the dip, and stays");
         Check(r.changesLate == 0, "holds still once back");
-        Check(r.tries > 0 && r.quickestTry >= 15000.0, "the try comes 15 s after the last change at the earliest");
 
         // With 1X allowed, on a lighter game: over 15% of the frame shows as waiting at 2X too (below that the older
         // rule for waits the game doesn't show already tries 1X)
@@ -324,6 +323,9 @@ int main()
         const auto r = SimCount(g, 116.0, 5, 2, 2, 1, true, 0.0, 600.0);
         std::printf("    GPU bound, needs 3X: %dX, %d tries in 10 minutes\n", r.count + 1, r.tries);
         Check(r.count == 2, "stays at 3X");
+        // The first try is the older rules' (before the frame cost is learned). Without the 15 s the second comes 15 s
+        // after it was undone (12 s of waiting and the 3 s hold), with them 18 s.
+        Check(r.tries > 1 && r.quickestRetry >= 17000.0, "15 s and the hold pass before a step down is tried again");
         Check(r.tries <= 5, "a try that clearly misses is made rarely: 5 at most in these 10 minutes");
     }
     {

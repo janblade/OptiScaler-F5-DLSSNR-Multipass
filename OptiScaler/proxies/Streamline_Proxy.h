@@ -7,6 +7,7 @@
 
 #include <proxies/Ntdll_Proxy.h>
 #include <proxies/KernelBase_Proxy.h>
+#include <proxies/StreamlineStartGate.h>
 #include <hooks/Streamline_Hooks.h>
 
 #include <sl.h>
@@ -68,13 +69,67 @@ class StreamlineProxy
     typedef decltype(&slPCLSetMarker) PFN_slPCLSetMarker;
     typedef decltype(&slPCLSetOptions) PFN_slPCLSetOptions;
 
-    static HMODULE Module() { return _dll; }
+    // Null until the functions are filled: another thread may be loading it
+    static HMODULE Module() { return _loaded.load(std::memory_order_acquire) ? _dll : nullptr; }
 
-    static bool LoadStreamline()
+    // busy: the false only means another call is loading or starting Streamline right now
+    static bool LoadStreamline(std::chrono::milliseconds wait = StreamlineStartGate::kNoWait, bool* busy = nullptr)
     {
-        if (_dll != nullptr)
+        return Start(_loaded, wait, "load", [] { return LoadUnderGate(); }, busy);
+    }
+
+    // For a caller that gets no second try: waits out a start another thread has running, but only before the module
+    // is loaded
+    static void WaitForOtherLoad()
+    {
+        if (!_loaded.load(std::memory_order_acquire) && !_startGate.WaitIdle(StreamlineStartGate::kBoundedWait))
+            LOG_ERROR("Streamline is still being loaded by another thread after {} ms, not waiting any longer",
+                      StreamlineStartGate::kBoundedWait.count());
+    }
+
+  private:
+    // The starts share one gate, what runs under it must not come back through the public entries
+    template <typename StartFn>
+    static bool Start(std::atomic_bool& ready, std::chrono::milliseconds wait, const char* what, StartFn&& start,
+                      bool* busy = nullptr)
+    {
+        const auto outcome = _startGate.StartOnce(ready, wait, std::forward<StartFn>(start));
+        const bool sameThread = outcome == StreamlineStartGate::Outcome::BusySameThread;
+        const bool otherThread = outcome == StreamlineStartGate::Outcome::BusyOtherThread;
+
+        if (busy != nullptr)
+            *busy = sameThread || otherThread;
+
+        // One instance per kind of start, each is logged once
+        static std::atomic_bool logged { false };
+
+        if (otherThread && wait > StreamlineStartGate::kNoWait)
+            LOG_ERROR("Streamline {}: another thread's start did not end within {} ms, giving up", what, wait.count());
+        else if ((sameThread || otherThread) && !logged.exchange(true))
+            LOG_INFO("Streamline {}: skipped, {} is starting Streamline", what,
+                     sameThread ? "this thread" : "another thread");
+
+        return outcome == StreamlineStartGate::Outcome::Ready;
+    }
+
+    static bool LoadUnderGate()
+    {
+        if (_loaded.load(std::memory_order_acquire))
             return true;
 
+        // Kept when its functions were not found: a retry looks again without taking another reference
+        if (_dll == nullptr)
+            LoadModules();
+
+        if (_dll == nullptr || !HookStreamline(_dll))
+            return false;
+
+        _loaded.store(true, std::memory_order_release);
+        return true;
+    }
+
+    static void LoadModules()
+    {
         auto owner = State::GetOwner();
         if (State::Instance().activeFgOutput == FGOutput::DLSSG &&
             State::Instance().activeFgNvngx != FGNvngxReplacement::None)
@@ -102,19 +157,11 @@ class StreamlineProxy
             State::Instance().optiSlCommon = NtdllProxy::LoadLibraryExW_Ldr(slCommonPath.c_str(), NULL, NULL);
             auto dlssgPath = localSlPath / L"nvngx_dlssg.dll"; // TODO: maybe some search?
             State::Instance().optiDLSSG = NtdllProxy::LoadLibraryExW_Ldr(dlssgPath.c_str(), NULL, NULL);
-
-            return HookStreamline(_dll);
         }
-
-        return false;
     }
 
     static bool HookStreamline(HMODULE slModule)
     {
-        // if already hooked
-        if (_dll != nullptr && _slInit != nullptr)
-            return true;
-
         spdlog::info("");
 
         if (slModule == nullptr)
@@ -174,6 +221,7 @@ class StreamlineProxy
         return result;
     }
 
+  public:
     static HMODULE HookStreamlineDLSSG()
     {
         spdlog::info("");
@@ -368,10 +416,11 @@ class StreamlineProxy
         return _slReflexSetOptions(options) == sl::Result::eOk;
     }
 
+  private:
     // The part shared by D3D12 and Vulkan, before setting the device
     static bool InitStreamline(sl::RenderAPI renderApi)
     {
-        if (!StreamlineProxy::LoadStreamline())
+        if (!LoadUnderGate())
             return false;
 
         sl::Preferences pref;
@@ -457,11 +506,31 @@ class StreamlineProxy
         return initResult == sl::Result::eOk;
     }
 
-    static bool InitWithD3D12(ID3D12Device* device)
+  public:
+    static bool InitWithD3D12(ID3D12Device* device, std::chrono::milliseconds wait = StreamlineStartGate::kNoWait)
     {
-        if (_isD3D12Inited)
-            return true;
+        return Start(_isD3D12Inited, wait, "D3D12 init", [device] { return StartD3D12(device); });
+    }
 
+    // Streamline adds its queues, extensions and features to the device, so this goes before vkCreateDevice
+    static bool InitWithVulkan(std::chrono::milliseconds wait = StreamlineStartGate::kNoWait)
+    {
+        return Start(_isVulkanRequested, wait, "Vulkan init", [] { return StartVulkan(); });
+    }
+
+    static bool SetVulkanInfo(const sl::VulkanInfo& info, std::chrono::milliseconds wait = StreamlineStartGate::kNoWait)
+    {
+        return Start(_isVulkanInited, wait, "Vulkan device", [&info] { return GiveVulkanInfo(info); });
+    }
+
+    static bool InitWithD3D11(ID3D11Device* device, std::chrono::milliseconds wait = StreamlineStartGate::kNoWait)
+    {
+        return Start(_isD3D11Inited, wait, "D3D11 init", [device] { return StartD3D11(device); });
+    }
+
+  private:
+    static bool StartD3D12(ID3D12Device* device)
+    {
         // A Vulkan game's D3D12 devices, like the ones for interop, don't get it back
         if (_isVulkanRequested)
             return false;
@@ -473,19 +542,13 @@ class StreamlineProxy
 
         // slSetD3DDevice moved to hkD3D12CreateDevice
         if (State::Instance().gameQuirks & GameQuirk::CreateSLOnThe2ndDevice)
-            _isD3D12Inited = true;
-        else
-            _isD3D12Inited = SetD3D12Device(device, true) == sl::Result::eOk && DisableReflex();
-
-        return _isD3D12Inited;
-    }
-
-    // Streamline adds its queues, extensions and features to the device, so this goes before vkCreateDevice
-    static bool InitWithVulkan()
-    {
-        if (_isVulkanRequested)
             return true;
 
+        return SetD3D12Device(device, true) == sl::Result::eOk && DisableReflex();
+    }
+
+    static bool StartVulkan()
+    {
         // Streamline can only be initialized once per process, reinitializing crashes in its plugins
         if (_isD3D12Requested)
         {
@@ -493,31 +556,23 @@ class StreamlineProxy
             return false;
         }
 
-        _isVulkanRequested = InitStreamline(sl::RenderAPI::eVulkan);
-        return _isVulkanRequested;
+        return InitStreamline(sl::RenderAPI::eVulkan);
     }
 
-    static bool SetVulkanInfo(const sl::VulkanInfo& info)
+    static bool GiveVulkanInfo(const sl::VulkanInfo& info)
     {
-        if (_isVulkanInited)
-            return true;
-
         if (!_isVulkanRequested || _slSetVulkanInfo == nullptr)
             return false;
 
         auto result = _slSetVulkanInfo(info);
         LOG_INFO("slSetVulkanInfo result: {}", (int) result);
 
-        _isVulkanInited = result == sl::Result::eOk && BindActiveFeatures() && DisableReflex();
-        return _isVulkanInited;
+        return result == sl::Result::eOk && BindActiveFeatures() && DisableReflex();
     }
 
-    static bool InitWithD3D11(ID3D11Device* device)
+    static bool StartD3D11(ID3D11Device* device)
     {
-        if (_isD3D11Inited)
-            return true;
-
-        if (!StreamlineProxy::LoadStreamline())
+        if (!LoadUnderGate())
             return false;
 
         sl::Preferences pref;
@@ -545,12 +600,13 @@ class StreamlineProxy
         {
             StreamlineProxy::HookStreamlineDLSSG();
             StreamlineProxy::SetD3DDevice()(device);
-            _isD3D11Inited = true;
+            return true;
         }
 
-        return _isD3D11Inited;
+        return false;
     }
 
+  public:
     static bool IsD3D11Inited() { return _isD3D11Inited; }
 
     static bool IsD3D12Inited() { return _isD3D12Inited; }
@@ -597,14 +653,16 @@ class StreamlineProxy
 
   private:
     inline static HMODULE _dll = nullptr;
+    inline static StreamlineStartGate _startGate;
+    inline static std::atomic_bool _loaded { false };
     inline static feature_version _slVersion {};
     inline static bool _isInited = false;
-    inline static bool _isD3D11Inited = false;
-    inline static bool _isD3D12Inited = false;
-    inline static bool _isD3D12Requested = false;
-    inline static bool _isVulkanInited = false;
-    inline static bool _isVulkanRequested = false;
-    inline static bool _isInitializing = false;
+    inline static std::atomic_bool _isD3D11Inited { false };
+    inline static std::atomic_bool _isD3D12Inited { false };
+    inline static std::atomic_bool _isD3D12Requested { false };
+    inline static std::atomic_bool _isVulkanInited { false };
+    inline static std::atomic_bool _isVulkanRequested { false };
+    inline static std::atomic_bool _isInitializing { false };
 
     // Interposer
     inline static PFN_slInit _slInit = nullptr;

@@ -81,6 +81,9 @@ bool DLSSG_Dx12::CreateSwapchain(IDXGIFactory* factory, ID3D12CommandQueue* cmdQ
         }
     }
 
+    // Another thread may be loading Streamline right now, and the swapchain gets no second try
+    StreamlineProxy::WaitForOtherLoad();
+
     if (StreamlineProxy::Module() == nullptr)
     {
         LOG_ERROR("Streamline proxy can't find sl.interposer.dll!");
@@ -90,7 +93,7 @@ bool DLSSG_Dx12::CreateSwapchain(IDXGIFactory* factory, ID3D12CommandQueue* cmdQ
     if (!StreamlineProxy::IsD3D12Inited())
     {
         if (State::Instance().currentD3D12Device != nullptr &&
-            !StreamlineProxy::InitWithD3D12(State::Instance().currentD3D12Device))
+            !StreamlineProxy::InitWithD3D12(State::Instance().currentD3D12Device, StreamlineStartGate::kBoundedWait))
         {
             return false;
         }
@@ -199,6 +202,9 @@ bool DLSSG_Dx12::CreateSwapchain1(IDXGIFactory* factory, ID3D12CommandQueue* cmd
         }
     }
 
+    // Another thread may be loading Streamline right now, and the swapchain gets no second try
+    StreamlineProxy::WaitForOtherLoad();
+
     if (StreamlineProxy::Module() == nullptr)
     {
         LOG_ERROR("Streamline proxy can't find sl.interposer.dll!");
@@ -208,7 +214,7 @@ bool DLSSG_Dx12::CreateSwapchain1(IDXGIFactory* factory, ID3D12CommandQueue* cmd
     if (!StreamlineProxy::IsD3D12Inited())
     {
         if (State::Instance().currentD3D12Device != nullptr &&
-            !StreamlineProxy::InitWithD3D12(State::Instance().currentD3D12Device))
+            !StreamlineProxy::InitWithD3D12(State::Instance().currentD3D12Device, StreamlineStartGate::kBoundedWait))
         {
             return false;
         }

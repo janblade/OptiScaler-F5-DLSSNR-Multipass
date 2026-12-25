@@ -661,7 +661,17 @@ static IFGFeature_Vk* CreateFGFeature()
     }
     else if (state.activeFgOutput == FGOutput::DLSSG)
     {
-        if (!StreamlineProxy::LoadStreamline())
+        // No wait here, we are under the driver init lock (hkvkCreateDevice waits before taking it)
+        bool starting = false;
+
+        const bool loaded = StreamlineProxy::LoadStreamline(StreamlineStartGate::kNoWait, &starting);
+
+        if (!loaded && starting)
+        {
+            // Not a missing folder: the output stays chosen
+            LOG_WARN("Streamline is being loaded on another thread, no DLSSG for this device");
+        }
+        else if (!loaded)
         {
             ImGui::InsertNotification(
                 { ImGuiToastType::Error, 20000, "Can't init DLSSG Output\nAre you missing the streamline folder?" });
@@ -807,6 +817,12 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
                                  const VkAllocationCallbacks* pAllocator, VkDevice* pDevice)
 {
     LOG_FUNC();
+
+    // Another thread may be loading our Streamline, and frame generation is set up for this device only now. Waited
+    // for before the driver init lock, never under it.
+    if (State::Instance().activeFgOutput == FGOutput::DLSSG && !ScopedSkipVulkanHooks::Active() &&
+        !D3DOnVulkanModule(Util::GetCallerModule(_ReturnAddress())) && !VkPresentBridge::DxvkGame())
+        StreamlineProxy::WaitForOtherLoad();
 
     // Not at the same moment as DLSS-NR's feature create: the driver can freeze the two against each other
     native::DriverInitScope driverInit;

@@ -529,7 +529,9 @@ static bool CheckForFGStatus()
         Config::Instance()->FGOutput.set_volatile_value(FGOutput::NoFG);
         State::Instance().activeFgOutput = Config::Instance()->FGOutput.value_or_default();
     }
-    else if (State::Instance().activeFgOutput == FGOutput::DLSSG && !StreamlineProxy::LoadStreamline())
+    // A false here switches the output off for good, so another thread's load is waited for
+    else if (State::Instance().activeFgOutput == FGOutput::DLSSG &&
+             !StreamlineProxy::LoadStreamline(StreamlineStartGate::kBoundedWait))
     {
         ImGui::InsertNotification(
             { ImGuiToastType::Error, 20000, "Can't init DLSSG Output\nAre you missing the streamline folder?" });

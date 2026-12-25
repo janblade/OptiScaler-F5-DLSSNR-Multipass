@@ -4,6 +4,7 @@
 #include <State.h>
 #include <upscalers/BridgeParked.h>
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -111,9 +112,9 @@ static void ReleaseReady(bool present)
                   BridgeWait::ParkCapMs, parked.leaked);
 
     // A feature released after its VkDevice: nothing can be destroyed on that device any more
-    static bool droppedLogged = false;
+    static std::atomic<bool> droppedLogged = false;
 
-    if (parked.dropped > 0 && !std::exchange(droppedLogged, true))
+    if (parked.dropped > 0 && !droppedLogged.exchange(true))
         LOG_WARN("{} sets of a stuck bridge's GPU objects were for a destroyed device, leaking them", parked.dropped);
 
     std::vector<std::function<void()>> ready;

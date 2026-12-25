@@ -309,6 +309,8 @@ bool IFeature_Dx11wDx12::Init(ID3D11Device* InDevice, ID3D11DeviceContext* InCon
 
         if (IsInited())
             LOG_INFO("Init: feature creation work submitted (fence {})", signalled);
+        else if (!_workStuck)
+            LOG_WARN("Init: feature creation failed, its recorded work was submitted (fence {})", signalled);
     }
     else
     {

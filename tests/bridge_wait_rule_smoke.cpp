@@ -79,6 +79,12 @@ static void TestRule()
           "nothing aborted: the second wait is bounded");
 }
 
+static ULONG References(IUnknown* object)
+{
+    object->AddRef();
+    return object->Release();
+}
+
 // Objects of a bridge that did not drain. Takes a fence that stands at 3.
 static void TestParked(ID3D12Fence* fence)
 {
@@ -94,9 +100,13 @@ static void TestParked(ID3D12Fence* fence)
     Check(parked.Poll(2000).leaked == 0 && freed == 1, "parked: freed once the fence passed");
     Check(parked.Poll(3000).leaked == 0 && freed == 1, "parked: freed once only");
 
+    // The references the test itself holds
+    const auto references = References(fence);
+
     freed = 0;
     parked.Park(fence, 20, 0, free, 1000);
     Check(parked.Poll(1000 + BridgeWait::ParkCapMs).leaked == 1 && freed == 0, "cap hit: given up, not freed");
+    Check(References(fence) == references, "cap hit: the parked fence reference is given back");
     fence->Signal(20);
     Check(parked.Poll(2000 + BridgeWait::ParkCapMs).leaked == 0 && freed == 0, "cap hit: never freed afterwards");
 
@@ -127,8 +137,6 @@ static void TestParked(ID3D12Fence* fence)
           "handle reused: freed once the fence passed, with the D3D12 entry still waiting from before");
 
     // A device destroyed unseen, its handle later reused: the old entry is gone and never runs
-    fence->AddRef();
-    const auto references = fence->Release();
     freed = 0;
     parked.Park(fence, 32, 9, free, 1000);
     parked.Park(fence, 32, 0, free, 1000);
@@ -142,12 +150,6 @@ static void TestParked(ID3D12Fence* fence)
           "unseen destroyed device: dropped and not run after a revive, the D3D12 entry still freed");
     fence->AddRef();
     Check(fence->Release() == references, "all parked fence references given back");
-}
-
-static ULONG References(IUnknown* object)
-{
-    object->AddRef();
-    return object->Release();
 }
 
 // The D3D11 bridge's release: a context change keeps the fence and its values, the final one takes them, an undrained

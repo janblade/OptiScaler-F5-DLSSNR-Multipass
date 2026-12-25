@@ -48,6 +48,7 @@ class Parked
     PollResult Poll(uint64_t now)
     {
         std::vector<Entry> ready;
+        std::vector<ID3D12Fence*> givenUp;
         PollResult result;
 
         {
@@ -67,10 +68,15 @@ class Parked
                               if (now < entry.deadline)
                                   return false;
 
+                              // The closure leaks what it holds, the fence is ours
+                              givenUp.push_back(entry.fence);
                               result.leaked++;
                               return true;
                           });
         }
+
+        for (auto* fence : givenUp)
+            fence->Release();
 
         Run(ready);
         result.freed = ready.size();

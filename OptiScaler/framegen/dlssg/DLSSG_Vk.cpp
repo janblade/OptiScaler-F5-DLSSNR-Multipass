@@ -248,7 +248,8 @@ bool DLSSG_Vk::SetupStreamline(VkDevice device)
     LOG_INFO("Streamline's graphics queue: {}/{}, compute queue: {}/{}", info.graphicsQueueFamily,
              info.graphicsQueueIndex, info.computeQueueFamily, info.computeQueueIndex);
 
-    if (!StreamlineProxy::SetVulkanInfo(info))
+    // Part of the game's swapchain creation: a refusal here would leave it without frame generation
+    if (!StreamlineProxy::SetVulkanInfo(info, StreamlineStartGate::kBoundedWait))
         return false;
 
     _sl.createSwapchain = (PFN_vkCreateSwapchainKHR) getProc(_device, "vkCreateSwapchainKHR");

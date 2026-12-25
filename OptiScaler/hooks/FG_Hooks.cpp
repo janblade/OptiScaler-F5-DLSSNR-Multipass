@@ -497,7 +497,23 @@ struct ResizeScope
     }
 };
 
-static bool CheckForFGStatus()
+static std::atomic<HWND> g_fgRefusedWindow { nullptr };
+static thread_local uint32_t t_fgPresents = 0;
+
+static void NoteFgRefused(HWND hwnd, bool refused)
+{
+    if (refused)
+        g_fgRefusedWindow = hwnd;
+    else
+        g_fgRefusedWindow.compare_exchange_strong(hwnd, nullptr);
+}
+
+bool FGHooks::IsFgRefusedWindow(HWND hwnd) { return hwnd != nullptr && g_fgRefusedWindow == hwnd; }
+
+uint32_t FGHooks::FgPresentsOnThread() { return t_fgPresents; }
+
+// streamlineBusy: false for that reason only, nothing was switched off and there is nothing more to log
+static bool CheckForFGStatus(bool& streamlineBusy)
 {
     // Need to check overlay menu parameter, goes to places it shouldn't go
     // if (!Config::Instance()->OverlayMenu.value_or_default())
@@ -529,8 +545,17 @@ static bool CheckForFGStatus()
         Config::Instance()->FGOutput.set_volatile_value(FGOutput::NoFG);
         State::Instance().activeFgOutput = Config::Instance()->FGOutput.value_or_default();
     }
-    else if (State::Instance().activeFgOutput == FGOutput::DLSSG && !StreamlineProxy::LoadStreamline())
+    // Missing files switch the output off for good, so another thread's load is waited for
+    else if (State::Instance().activeFgOutput == FGOutput::DLSSG &&
+             !StreamlineProxy::LoadStreamline(StreamlineStartGate::kBoundedWait, &streamlineBusy))
     {
+        // Not a missing folder: only this swapchain goes without, the output stays chosen
+        if (streamlineBusy)
+        {
+            LOG_WARN("Streamline can't be used right now, no DLSSG for this swapchain");
+            return false;
+        }
+
         ImGui::InsertNotification(
             { ImGuiToastType::Error, 20000, "Can't init DLSSG Output\nAre you missing the streamline folder?" });
 
@@ -564,9 +589,17 @@ static bool CheckForFGStatus()
 HRESULT FGHooks::CreateSwapChain(IDXGIFactory* pFactory, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc,
                                  IDXGISwapChain** ppSwapChain)
 {
-    if (!CheckForFGStatus())
+    NoteFgRefused(pDesc->OutputWindow, false);
+
+    bool streamlineBusy = false;
+
+    if (!CheckForFGStatus(streamlineBusy))
     {
-        LOG_WARN("Can't init FG Feature or invalid FGOutput setting!");
+        if (streamlineBusy)
+            NoteFgRefused(pDesc->OutputWindow, true);
+        else
+            LOG_WARN("Can't init FG Feature or invalid FGOutput setting!");
+
         return E_NOINTERFACE;
     }
 
@@ -692,6 +725,8 @@ HRESULT FGHooks::CreateSwapChain(IDXGIFactory* pFactory, IUnknown* pDevice, DXGI
         return S_OK;
     }
 
+    // The caller makes a plain swapchain now
+    NoteFgRefused(pDesc->OutputWindow, true);
     ClearLibraryPresentQueues();
     cq->Release();
     return E_INVALIDARG;
@@ -701,9 +736,17 @@ HRESULT FGHooks::CreateSwapChainForHwnd(IDXGIFactory* pFactory, IUnknown* pDevic
                                         DXGI_SWAP_CHAIN_DESC1* pDesc, DXGI_SWAP_CHAIN_FULLSCREEN_DESC* pFullscreenDesc,
                                         IDXGIOutput* pRestrictToOutput, IDXGISwapChain1** ppSwapChain)
 {
-    if (!CheckForFGStatus())
+    NoteFgRefused(hWnd, false);
+
+    bool streamlineBusy = false;
+
+    if (!CheckForFGStatus(streamlineBusy))
     {
-        LOG_WARN("Can't init FG Feature or invalid FGOutput setting!");
+        if (streamlineBusy)
+            NoteFgRefused(hWnd, true);
+        else
+            LOG_WARN("Can't init FG Feature or invalid FGOutput setting!");
+
         return E_NOINTERFACE;
     }
 
@@ -828,6 +871,8 @@ HRESULT FGHooks::CreateSwapChainForHwnd(IDXGIFactory* pFactory, IUnknown* pDevic
         return S_OK;
     }
 
+    // The caller makes a plain swapchain now
+    NoteFgRefused(hWnd, true);
     ClearLibraryPresentQueues();
     cq->Release();
     return E_INVALIDARG;
@@ -877,6 +922,9 @@ void FGHooks::SetDx12InteropPresentSC(IDXGISwapChain* pSwapChain, HWND hWnd)
 
     _dx12InteropPresentSC = pSwapChain;
     _dx12InteropPresentHwnd = hWnd;
+
+    // The D3D11 bridge's plain chain stays as it is, refused or not
+    NoteFgRefused(hWnd, false);
 
     LOG_INFO("Set DX12 presenting swapchain: {:X}, hWnd: {:X}", (size_t) pSwapChain, (size_t) hWnd);
 }
@@ -1992,6 +2040,8 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
     }
 
     auto willPresent = (Flags & DXGI_PRESENT_TEST) == 0;
+
+    t_fgPresents++;
 
     if (willPresent)
     {

@@ -26,6 +26,7 @@
 #include <low_latency/input/input_common.h>
 
 #include <misc/FrameLimit.h>
+#include <framegen/PlainChainLimitRule.h>
 #include <misc/DeferredRelease.h>
 
 #include <d3d11.h>
@@ -813,6 +814,8 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     if (xefgPresent)
         InputCommon::fg_output_present(cq, false);
 
+    const auto fgPresentsBefore = FGHooks::FgPresentsOnThread();
+
     // swapchain present
     if (pPresentParameters == nullptr)
         presentResult = pSwapChain->Present(SyncInterval, Flags);
@@ -834,9 +837,12 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     if (lowLatencyDevice != nullptr)
         native::lowlatency::OnPresentFinished(lowLatencyDevice);
 
-    if (isCurrent && !State::Instance().reflexLimitsFps && !native::lowlatency::OwnsFrameCap() &&
-        State::Instance().activeFgOutput == FGOutput::NoFG && !IdentifyGpu::getPrimaryGpu().usesDxvk &&
-        !XellHooks::canLimit())
+    const bool limitsHere =
+        LimitsPlainPresent(State::Instance().activeFgOutput == FGOutput::NoFG, FGHooks::IsFgRefusedWindow(hWnd),
+                           FGHooks::FgPresentsOnThread() != fgPresentsBefore);
+
+    if (isCurrent && limitsHere && !State::Instance().reflexLimitsFps && !native::lowlatency::OwnsFrameCap() &&
+        !IdentifyGpu::getPrimaryGpu().usesDxvk && !XellHooks::canLimit())
         FrameLimit::sleep();
 
     if (lowLatencyDevice != nullptr)

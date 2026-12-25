@@ -499,6 +499,8 @@ struct ResizeScope
 
 static bool CheckForFGStatus()
 {
+    bool streamlineBusy = false;
+
     // Need to check overlay menu parameter, goes to places it shouldn't go
     // if (!Config::Instance()->OverlayMenu.value_or_default())
     //    return false;
@@ -531,8 +533,15 @@ static bool CheckForFGStatus()
     }
     // A false here switches the output off for good, so another thread's load is waited for
     else if (State::Instance().activeFgOutput == FGOutput::DLSSG &&
-             !StreamlineProxy::LoadStreamline(StreamlineStartGate::kBoundedWait))
+             !StreamlineProxy::LoadStreamline(StreamlineStartGate::kBoundedWait, &streamlineBusy))
     {
+        // Not a missing folder: only this swapchain goes without, the output stays chosen
+        if (streamlineBusy)
+        {
+            LOG_WARN("Streamline can't be used right now, no DLSSG for this swapchain");
+            return false;
+        }
+
         ImGui::InsertNotification(
             { ImGuiToastType::Error, 20000, "Can't init DLSSG Output\nAre you missing the streamline folder?" });
 

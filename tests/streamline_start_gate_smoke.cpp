@@ -3,6 +3,8 @@
 // cl /std:c++20 /EHsc /W4 tests/streamline_start_gate_smoke.cpp
 #include "../OptiScaler/proxies/StreamlineStartGate.h"
 
+#include <windows.h>
+
 #include <cstdio>
 #include <future>
 #include <stdexcept>
@@ -112,7 +114,7 @@ static void NestedCallReturnsAtOnce()
                                                                       ++starts;
                                                                       return true;
                                                                   });
-                                          nestedIdle = gate.WaitIdle(60000ms);
+                                          nestedIdle = gate.WaitIdle(ready, 60000ms);
                                           CHECK(std::chrono::steady_clock::now() - before < 5s);
                                           // The refused call did not let go of the gate
                                           CHECK(gate.Enter().result() == Gate::Result::BusySameThread);
@@ -133,6 +135,7 @@ static void NoWaitCallerReturns()
     HeldStart held(gate, ready, true);
 
     bool ran = false;
+    const auto before = std::chrono::steady_clock::now();
     const auto result = gate.StartOnce(ready, Gate::kNoWait,
                                        [&]
                                        {
@@ -140,6 +143,8 @@ static void NoWaitCallerReturns()
                                            return true;
                                        });
 
+    // "At once": well under the bounded wait
+    CHECK(std::chrono::steady_clock::now() - before < 2s);
     CHECK(result == Outcome::BusyOtherThread);
     CHECK(!ran);
     CHECK(!ready);
@@ -180,9 +185,10 @@ static void WaitTimesOut()
     const auto before = std::chrono::steady_clock::now();
     CHECK(gate.StartOnce(ready, 50ms, [] { return true; }) == Outcome::BusyOtherThread);
     CHECK(std::chrono::steady_clock::now() - before >= 45ms);
-    CHECK(!gate.WaitIdle(50ms));
+    CHECK(!gate.WaitIdle(ready, 50ms));
     held.Finish();
-    CHECK(gate.WaitIdle(Gate::kNoWait));
+    std::atomic_bool other { false };
+    CHECK(gate.WaitIdle(other, Gate::kNoWait));
 }
 
 static void FailureThenRetry()
@@ -264,6 +270,148 @@ static void StartWaitsForAHelperThatCallsIn()
     CHECK(fromHelper == Outcome::BusyOtherThread);
 }
 
+// The load and the init share the gate: whoever set "loaded" may hold the gate again before the waiter wakes
+static void WaiterNotCaughtByTheNextStart()
+{
+    Gate gate;
+    std::atomic_bool loaded { false };
+    std::atomic_bool inited { false };
+    HeldStart load(gate, loaded, true);
+
+    auto waiter = std::async(std::launch::async,
+                             [&] { return gate.StartOnce(loaded, 2000ms, [] { return true; }); });
+    auto idle = std::async(std::launch::async, [&] { return gate.WaitIdle(loaded, 2000ms); });
+    CHECK(waiter.wait_for(50ms) == std::future_status::timeout);
+
+    // The flag as a start sets it in its middle, then the thread stays in: what a waiter for the load meets when the
+    // same thread takes the gate for slInit before it wakes
+    gate.Publish(loaded);
+    CHECK(waiter.wait_for(1s) == std::future_status::ready);
+    CHECK(idle.wait_for(1s) == std::future_status::ready);
+    CHECK(waiter.get() == Outcome::Ready);
+    CHECK(idle.get());
+    load.Finish();
+
+    HeldStart init(gate, inited, true);
+    CHECK(gate.StartOnce(loaded, Gate::kNoWait, [] { return true; }) == Outcome::Ready);
+    CHECK(gate.WaitIdle(loaded, Gate::kNoWait));
+    init.Finish();
+}
+
+// Loaded inside a running start of "inited": asking for it is Ready, from that thread and from another
+static void FlagSetInsideARunningStart()
+{
+    Gate gate;
+    std::atomic_bool loaded { false };
+    std::atomic_bool inited { false };
+    Outcome same {};
+    Outcome other {};
+
+    gate.StartOnce(inited, Gate::kNoWait,
+                   [&]
+                   {
+                       gate.Publish(loaded);
+                       same = gate.StartOnce(loaded, Gate::kNoWait, [] { return true; });
+                       std::thread helper(
+                           [&] { other = gate.StartOnce(loaded, Gate::kNoWait, [] { return true; }); });
+                       helper.join();
+                       return true;
+                   });
+
+    CHECK(same == Outcome::Ready);
+    CHECK(other == Outcome::Ready);
+}
+
+// slInit succeeded and the device step failed: the retry must not run slInit again
+static void InitRunsOnce()
+{
+    Gate gate;
+    std::atomic_bool ready { false };
+    int inits = 0;
+    int devices = 0;
+    bool deviceWorks = false;
+
+    const auto start = [&]
+    {
+        if (!gate.InitOnce(Gate::Api::D3D12,
+                           [&]
+                           {
+                               ++inits;
+                               return true;
+                           }))
+            return false;
+
+        ++devices;
+        return deviceWorks;
+    };
+
+    CHECK(gate.StartOnce(ready, Gate::kNoWait, start) == Outcome::Failed);
+    deviceWorks = true;
+    CHECK(gate.StartOnce(ready, Gate::kNoWait, start) == Outcome::Ready);
+    CHECK(inits == 1);
+    CHECK(devices == 2);
+
+    // Another API is refused without an init of its own
+    CHECK(!gate.InitOnce(Gate::Api::Vulkan,
+                         [&]
+                         {
+                             ++inits;
+                             return true;
+                         }));
+    CHECK(inits == 1);
+
+    // A failed init is not remembered
+    Gate fresh;
+    CHECK(!fresh.InitOnce(Gate::Api::D3D12, [] { return false; }));
+    CHECK(fresh.InitedFor() == Gate::Api::None);
+    CHECK(fresh.InitOnce(Gate::Api::Vulkan, [] { return true; }));
+}
+
+// No objects to unwind in here, for __try
+static bool StartThatFaults(Gate& gate, std::atomic_bool& ready)
+{
+    __try
+    {
+        gate.StartOnce(ready, Gate::kNoWait,
+                       []() -> bool
+                       {
+                           RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
+                           return true;
+                       });
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return true;
+    }
+
+    return false;
+}
+
+static void SwallowedFaultEndsTheGate()
+{
+    Gate gate;
+    std::atomic_bool ready { false };
+    std::atomic_bool other { false };
+    CHECK(StartThatFaults(gate, ready));
+    CHECK(gate.IsDead());
+
+    bool ran = false;
+    const auto start = [&]
+    {
+        ran = true;
+        return true;
+    };
+
+    const auto before = std::chrono::steady_clock::now();
+    CHECK(gate.StartOnce(ready, 60000ms, start) == Outcome::Dead);
+    CHECK(gate.Enter(60000ms).result() == Gate::Result::Dead);
+    CHECK(gate.WaitIdle(ready, 60000ms));
+    auto elsewhere = std::async(std::launch::async, [&] { return gate.StartOnce(other, 60000ms, start); });
+    CHECK(elsewhere.get() == Outcome::Dead);
+    CHECK(std::chrono::steady_clock::now() - before < 2s);
+    CHECK(!ran);
+}
+
 int main()
 {
     TwoCallersOneStart();
@@ -274,6 +422,10 @@ int main()
     FailureThenRetry();
     ReleasedAfterException();
     StartWaitsForAHelperThatCallsIn();
+    WaiterNotCaughtByTheNextStart();
+    FlagSetInsideARunningStart();
+    InitRunsOnce();
+    SwallowedFaultEndsTheGate();
 
     printf(fails ? "streamline_start_gate_smoke: %d FAILED\n" : "streamline_start_gate_smoke: PASS\n", fails);
     return fails ? 1 : 0;

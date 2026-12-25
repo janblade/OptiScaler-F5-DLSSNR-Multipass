@@ -72,7 +72,7 @@ class StreamlineProxy
     // Null until the functions are filled: another thread may be loading it
     static HMODULE Module() { return _loaded.load(std::memory_order_acquire) ? _dll : nullptr; }
 
-    // busy: the false only means another call is loading or starting Streamline right now
+    // busy: the false says nothing about the files, another call is starting Streamline (or a fault ended a start)
     static bool LoadStreamline(std::chrono::milliseconds wait = StreamlineStartGate::kNoWait, bool* busy = nullptr)
     {
         return Start(_loaded, wait, "load", [] { return LoadUnderGate(); }, busy);
@@ -82,7 +82,8 @@ class StreamlineProxy
     // is loaded
     static void WaitForOtherLoad()
     {
-        if (!_loaded.load(std::memory_order_acquire) && !_startGate.WaitIdle(StreamlineStartGate::kBoundedWait))
+        if (!_loaded.load(std::memory_order_acquire) &&
+            !_startGate.WaitIdle(_loaded, StreamlineStartGate::kBoundedWait))
             LOG_ERROR("Streamline is still being loaded by another thread after {} ms, not waiting any longer",
                       StreamlineStartGate::kBoundedWait.count());
     }
@@ -97,13 +98,18 @@ class StreamlineProxy
         const bool sameThread = outcome == StreamlineStartGate::Outcome::BusySameThread;
         const bool otherThread = outcome == StreamlineStartGate::Outcome::BusyOtherThread;
 
+        const bool dead = outcome == StreamlineStartGate::Outcome::Dead;
+
         if (busy != nullptr)
-            *busy = sameThread || otherThread;
+            *busy = sameThread || otherThread || dead;
 
         // One instance per kind of start, each is logged once
         static std::atomic_bool logged { false };
+        static std::atomic_bool loggedDead { false };
 
-        if (otherThread && wait > StreamlineStartGate::kNoWait)
+        if (dead && !loggedDead.exchange(true))
+            LOG_ERROR("Streamline {}: refused, a fault ended an earlier start of Streamline. Restart the game", what);
+        else if (otherThread && wait > StreamlineStartGate::kNoWait)
             LOG_ERROR("Streamline {}: another thread's start did not end within {} ms, giving up", what, wait.count());
         else if ((sameThread || otherThread) && !logged.exchange(true))
             LOG_INFO("Streamline {}: skipped, {} is starting Streamline", what,
@@ -124,7 +130,8 @@ class StreamlineProxy
         if (_dll == nullptr || !HookStreamline(_dll))
             return false;
 
-        _loaded.store(true, std::memory_order_release);
+        // Wakes a waiter for the load now, slInit may follow under the same hold of the gate
+        _startGate.Publish(_loaded);
         return true;
     }
 
@@ -513,9 +520,9 @@ class StreamlineProxy
     }
 
     // Streamline adds its queues, extensions and features to the device, so this goes before vkCreateDevice
-    static bool InitWithVulkan(std::chrono::milliseconds wait = StreamlineStartGate::kNoWait)
+    static bool InitWithVulkan(std::chrono::milliseconds wait = StreamlineStartGate::kNoWait, bool* busy = nullptr)
     {
-        return Start(_isVulkanRequested, wait, "Vulkan init", [] { return StartVulkan(); });
+        return Start(_isVulkanRequested, wait, "Vulkan init", [] { return StartVulkan(); }, busy);
     }
 
     static bool SetVulkanInfo(const sl::VulkanInfo& info, std::chrono::milliseconds wait = StreamlineStartGate::kNoWait)
@@ -529,6 +536,20 @@ class StreamlineProxy
     }
 
   private:
+    // slInit, only if it has not succeeded yet. Under the gate only.
+    template <typename InitFn> static bool InitOnce(StreamlineStartGate::Api api, InitFn&& init)
+    {
+        const auto initedFor = _startGate.InitedFor();
+
+        if (initedFor != StreamlineStartGate::Api::None && initedFor != api)
+        {
+            LOG_ERROR("Streamline is already initialized for another API");
+            return false;
+        }
+
+        return _startGate.InitOnce(api, std::forward<InitFn>(init));
+    }
+
     static bool StartD3D12(ID3D12Device* device)
     {
         // A Vulkan game's D3D12 devices, like the ones for interop, don't get it back
@@ -537,7 +558,8 @@ class StreamlineProxy
 
         _isD3D12Requested = true;
 
-        if (!InitStreamline(sl::RenderAPI::eD3D12))
+        // A device step that failed below is retried without another slInit
+        if (!InitOnce(StreamlineStartGate::Api::D3D12, [] { return InitStreamline(sl::RenderAPI::eD3D12); }))
             return false;
 
         // slSetD3DDevice moved to hkD3D12CreateDevice
@@ -556,7 +578,7 @@ class StreamlineProxy
             return false;
         }
 
-        return InitStreamline(sl::RenderAPI::eVulkan);
+        return InitOnce(StreamlineStartGate::Api::Vulkan, [] { return InitStreamline(sl::RenderAPI::eVulkan); });
     }
 
     static bool GiveVulkanInfo(const sl::VulkanInfo& info)
@@ -594,16 +616,14 @@ class StreamlineProxy
         pref.flags |= sl::PreferenceFlags::eUseManualHooking;
         pref.flags |= sl::PreferenceFlags::eUseFrameBasedResourceTagging;
 
-        auto initResult = StreamlineProxy::Init()(pref, sl::kSDKVersion);
+        const auto init = [&pref] { return StreamlineProxy::Init()(pref, sl::kSDKVersion) == sl::Result::eOk; };
 
-        if (initResult == sl::Result::eOk)
-        {
-            StreamlineProxy::HookStreamlineDLSSG();
-            StreamlineProxy::SetD3DDevice()(device);
-            return true;
-        }
+        if (!InitOnce(StreamlineStartGate::Api::D3D11, init))
+            return false;
 
-        return false;
+        StreamlineProxy::HookStreamlineDLSSG();
+        StreamlineProxy::SetD3DDevice()(device);
+        return true;
     }
 
   public:
@@ -612,7 +632,7 @@ class StreamlineProxy
     static bool IsD3D12Inited() { return _isD3D12Inited; }
 
     // Its plugins create temporary Vulkan instances while loading
-    static bool IsInitializing() { return _isInitializing; }
+    static bool IsInitializing() { return _isInitializing && !_startGate.IsDead(); }
 
     static PFN_slInit Init() { return _slInit; }
     static PFN_slShutdown Shutdown() { return _slShutdown; }

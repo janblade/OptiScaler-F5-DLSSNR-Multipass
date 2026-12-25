@@ -81,12 +81,9 @@ bool DLSSG_Dx12::CreateSwapchain(IDXGIFactory* factory, ID3D12CommandQueue* cmdQ
         }
     }
 
-    // Another thread may be loading Streamline right now, and the swapchain gets no second try
-    StreamlineProxy::WaitForOtherLoad();
-
     if (StreamlineProxy::Module() == nullptr)
     {
-        LOG_ERROR("Streamline proxy can't find sl.interposer.dll!");
+        LOG_ERROR("Streamline isn't loaded, no DLSSG swapchain");
         return false;
     }
 
@@ -202,12 +199,9 @@ bool DLSSG_Dx12::CreateSwapchain1(IDXGIFactory* factory, ID3D12CommandQueue* cmd
         }
     }
 
-    // Another thread may be loading Streamline right now, and the swapchain gets no second try
-    StreamlineProxy::WaitForOtherLoad();
-
     if (StreamlineProxy::Module() == nullptr)
     {
-        LOG_ERROR("Streamline proxy can't find sl.interposer.dll!");
+        LOG_ERROR("Streamline isn't loaded, no DLSSG swapchain");
         return false;
     }
 

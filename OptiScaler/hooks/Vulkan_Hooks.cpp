@@ -635,6 +635,21 @@ static void HookDevice(VkDevice InDevice)
     }
 }
 
+// A device the native FG output is set up for. Not for the D3D layers' own devices (dxvk, vkd3d-proton): their games
+// present through DXGI. No live D3D12 device in the process: since 2db37a74 a device only becomes currentD3D12Device
+// with the game's swapchain, so the list (added at device creation, removed when the device's last reference goes)
+// keeps this decision as it was before that change.
+static bool DeviceTakesNativeFg(void* returnAddress)
+{
+    // IsInitializing before ModeWantsBridge: that one takes the bridge's lock, and a device slInit makes must not wait
+    // for it while its holder waits for Streamline
+    return !ScopedSkipVulkanHooks::Active() && !D3DOnVulkanModule(Util::GetCallerModule(returnAddress)) &&
+           !VkPresentBridge::DxvkGame() && !StreamlineProxy::IsInitializing() && !VkPresentBridge::ModeWantsBridge() &&
+           !State::Instance().HasD3D12Devices();
+}
+
+static bool NativeFgTakesInput(FGInput input) { return input == FGInput::DLSSG || input == FGInput::Upscaler; }
+
 // Created with the device as the output's queues have to be added to it. This is the native Vulkan FG output, FFX's
 // swapchain in place of the game's; a game that takes the present bridge (native/VkPresentBridge.h) keeps its own swapchain
 // on a hidden window and its frame generation is the D3D12 outputs'.
@@ -642,9 +657,7 @@ static IFGFeature_Vk* CreateFGFeature()
 {
     auto& state = State::Instance();
 
-    const bool supportedInput = state.activeFgInput == FGInput::DLSSG || state.activeFgInput == FGInput::Upscaler;
-
-    if (state.currentVkFG != nullptr || !supportedInput)
+    if (state.currentVkFG != nullptr || !NativeFgTakesInput(state.activeFgInput))
         return state.currentVkFG;
 
     if (state.activeFgOutput == FGOutput::FSRFG)
@@ -669,7 +682,7 @@ static IFGFeature_Vk* CreateFGFeature()
         if (!loaded && starting)
         {
             // Not a missing folder: the output stays chosen
-            LOG_WARN("Streamline is being loaded on another thread, no DLSSG for this device");
+            LOG_WARN("Streamline can't be used right now, no DLSSG for this device");
         }
         else if (!loaded)
         {
@@ -683,8 +696,10 @@ static IFGFeature_Vk* CreateFGFeature()
             Config::Instance()->FGNvngxReplacement.set_volatile_value(FGNvngxReplacement::None);
             state.activeFgNvngx = Config::Instance()->FGNvngxReplacement.value_or_default();
         }
-        else if (StreamlineProxy::InitWithVulkan())
+        else if (StreamlineProxy::InitWithVulkan(StreamlineStartGate::kNoWait, &starting))
             state.currentVkFG = new DLSSG_Vk();
+        else if (starting)
+            LOG_WARN("Streamline can't be used right now, no DLSSG for this device");
         else
             LOG_ERROR("Can't init Streamline, DLSSG won't be available");
     }
@@ -819,9 +834,10 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     LOG_FUNC();
 
     // Another thread may be loading our Streamline, and frame generation is set up for this device only now. Waited
-    // for before the driver init lock, never under it.
-    if (State::Instance().activeFgOutput == FGOutput::DLSSG && !ScopedSkipVulkanHooks::Active() &&
-        !D3DOnVulkanModule(Util::GetCallerModule(_ReturnAddress())) && !VkPresentBridge::DxvkGame())
+    // for before this hook takes the driver init lock. That lock is recursive: a thread that holds it already (the
+    // model's feature create, DlssNr_Dx12.cpp) waits under it, for 5 s at most.
+    if (State::Instance().activeFgOutput == FGOutput::DLSSG && State::Instance().currentVkFG == nullptr &&
+        NativeFgTakesInput(State::Instance().activeFgInput) && DeviceTakesNativeFg(_ReturnAddress()))
         StreamlineProxy::WaitForOtherLoad();
 
     // Not at the same moment as DLSS-NR's feature create: the driver can freeze the two against each other
@@ -845,17 +861,11 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         State::Instance().vkAntiLagSupported = antiLagFeatures.antiLag != 0;
     }
 
-    // Not for the D3D layers' own devices (dxvk, vkd3d-proton): their games present through DXGI. Before spoofing,
-    // which drops the extensions it only pretends to have.
+    // Before spoofing, which drops the extensions it only pretends to have.
     IFGFeature_Vk* nativeFg = nullptr;
     VkPhysicalDeviceTimelineSemaphoreFeatures nativeFgTimeline {};
 
-    if (!ScopedSkipVulkanHooks::Active() && !D3DOnVulkanModule(Util::GetCallerModule(_ReturnAddress())) &&
-        !VkPresentBridge::DxvkGame() && !VkPresentBridge::ModeWantsBridge() && !StreamlineProxy::IsInitializing() &&
-        // No live D3D12 device in the process: since 2db37a74 a device only becomes currentD3D12Device with the game's
-        // swapchain, so the list (added at device creation, removed when the device's last reference goes) keeps this
-        // decision as it was before that change
-        !State::Instance().HasD3D12Devices() && (nativeFg = CreateFGFeature()) != nullptr)
+    if (DeviceTakesNativeFg(_ReturnAddress()) && (nativeFg = CreateFGFeature()) != nullptr)
     {
         if (EnableTimelineSemaphores(physicalDevice, localCreteInfo, nativeFgTimeline))
         {

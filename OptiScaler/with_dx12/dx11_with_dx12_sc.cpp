@@ -63,9 +63,12 @@ bool WaitForQueueIdle(ID3D12CommandQueue* queue, ID3D12Fence* fence, HANDLE fenc
         return false;
     }
 
-    if (!BridgeWait::Reach(fence, fenceEvent, waitValue, BridgeWait::StuckMs))
+    HRESULT setEvent;
+
+    if (!BridgeWait::Reach(fence, fenceEvent, waitValue, BridgeWait::StuckMs, &setEvent))
     {
-        LOG_ERROR("FG/present queue idle wait failed. fence {}, completed {}", waitValue, fence->GetCompletedValue());
+        LOG_ERROR("FG/present queue idle wait failed. fence {}, completed {}, event registration {:X} (0 = timed out)",
+                  waitValue, fence->GetCompletedValue(), (UINT) setEvent);
         return false;
     }
 
@@ -1502,10 +1505,13 @@ bool Dx11wDx12SC::_WaitForCopyAllocator(UINT slot, std::vector<UINT64>& fenceVal
     if (fenceValue == 0)
         return true;
 
-    if (!BridgeWait::Reach(_copyFence, _copyFenceEvent, fenceValue, BridgeWait::StuckMs))
+    HRESULT setEvent;
+
+    if (!BridgeWait::Reach(_copyFence, _copyFenceEvent, fenceValue, BridgeWait::StuckMs, &setEvent))
     {
-        LOG_ERROR("copy allocator fence wait failed. slot {}, fence {}, completed {}", slot, fenceValue,
-                  _copyFence->GetCompletedValue());
+        LOG_ERROR("copy allocator fence wait failed. slot {}, fence {}, completed {}, event registration {:X} (0 = "
+                  "timed out)",
+                  slot, fenceValue, _copyFence->GetCompletedValue(), (UINT) setEvent);
         return false;
     }
 
@@ -1743,9 +1749,12 @@ bool Dx11wDx12SC::_WaitForCopyQueueIdle()
     if (completedValue >= waitValue)
         return true;
 
-    if (!BridgeWait::Reach(_copyFence, _copyFenceEvent, waitValue, BridgeWait::StuckMs))
+    HRESULT setEvent;
+
+    if (!BridgeWait::Reach(_copyFence, _copyFenceEvent, waitValue, BridgeWait::StuckMs, &setEvent))
     {
-        LOG_ERROR("copy queue idle wait failed. fence {}, completed {}", waitValue, _copyFence->GetCompletedValue());
+        LOG_ERROR("copy queue idle wait failed. fence {}, completed {}, event registration {:X} (0 = timed out)",
+                  waitValue, _copyFence->GetCompletedValue(), (UINT) setEvent);
         return false;
     }
 

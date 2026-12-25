@@ -12,20 +12,30 @@ constexpr uint32_t LateMs = 1000;
 constexpr uint32_t StuckMs = 5000;
 constexpr uint32_t MaxAbortedWaits = 3;
 
-// True when the fence reached value within timeoutMs.
+// True when the fence reached value within timeoutMs. setEventResult: when given, what SetEventOnCompletion returned
+// (S_OK when it was not the cause), for the caller's log.
 //
 // Invariant: the event is auto-reset and reused, and being signalled proves nothing; only the fence's value does.
 // A registration stays pending after a wait that timed out, and also after a successful one when the value was seen
 // before the event fired. It fires later, in someone else's wait. So every wait on an event used here goes through
 // Reach, which looks at the value again after every wake. Draining the event would not do: a pending registration
 // can fire after the drain.
-inline bool Reach(ID3D12Fence* fence, HANDLE event, uint64_t value, uint32_t timeoutMs)
+inline bool Reach(ID3D12Fence* fence, HANDLE event, uint64_t value, uint32_t timeoutMs,
+                  HRESULT* setEventResult = nullptr)
 {
+    if (setEventResult != nullptr)
+        *setEventResult = S_OK;
+
     if (fence->GetCompletedValue() >= value)
         return true;
 
-    if (fence->SetEventOnCompletion(value, event) != S_OK)
+    if (const auto result = fence->SetEventOnCompletion(value, event); result != S_OK)
+    {
+        if (setEventResult != nullptr)
+            *setEventResult = result;
+
         return false;
+    }
 
     const auto start = GetTickCount64();
 

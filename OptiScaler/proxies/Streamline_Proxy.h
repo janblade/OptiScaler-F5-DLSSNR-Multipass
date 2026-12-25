@@ -510,7 +510,7 @@ class StreamlineProxy
 
         State::EnableChecks(owner);
 
-        return initResult == sl::Result::eOk;
+        return NoteInitResult(initResult);
     }
 
   public:
@@ -548,6 +548,18 @@ class StreamlineProxy
         }
 
         return _startGate.InitOnce(api, std::forward<InitFn>(init));
+    }
+
+    // eErrorExceptionHandler: Streamline caught a fault of its own inside slInit, running it again is not safe
+    static bool NoteInitResult(sl::Result result)
+    {
+        if (result == sl::Result::eErrorExceptionHandler)
+        {
+            LOG_ERROR("slInit ended in a fault Streamline caught. Restart the game");
+            _startGate.MarkDead();
+        }
+
+        return result == sl::Result::eOk;
     }
 
     static bool StartD3D12(ID3D12Device* device)
@@ -616,7 +628,7 @@ class StreamlineProxy
         pref.flags |= sl::PreferenceFlags::eUseManualHooking;
         pref.flags |= sl::PreferenceFlags::eUseFrameBasedResourceTagging;
 
-        const auto init = [&pref] { return StreamlineProxy::Init()(pref, sl::kSDKVersion) == sl::Result::eOk; };
+        const auto init = [&pref] { return NoteInitResult(StreamlineProxy::Init()(pref, sl::kSDKVersion)); };
 
         if (!InitOnce(StreamlineStartGate::Api::D3D11, init))
             return false;

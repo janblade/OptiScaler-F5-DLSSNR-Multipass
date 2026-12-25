@@ -15,7 +15,8 @@
 // after one flag ("loaded", "D3D12 inited"): once that is set it is Ready, whatever else runs under the gate.
 //
 // A start ended by a hardware fault (access violation and the like) that somebody further up swallows never returns:
-// the gate is then dead, every later start fails at once, and slInit is not run again.
+// the gate is then dead, every later start fails at once, and slInit is not run again. A start that does return after
+// all (somebody continued the fault) lifts that; a caller that asked in between was still told Dead.
 //
 // Standard library and MSVC's __try only: tests/streamline_start_gate_smoke.cpp drives it.
 class StreamlineStartGate
@@ -76,7 +77,7 @@ class StreamlineStartGate
     {
         std::unique_lock lock(_mutex);
 
-        if (_dead)
+        if (IsDead())
             return Entry(nullptr, Result::Dead);
 
         const auto self = std::this_thread::get_id();
@@ -87,7 +88,7 @@ class StreamlineStartGate
         if (!WaitFor(lock, wait, [this] { return IsFree(); }))
             return Entry(nullptr, Result::BusyOtherThread);
 
-        if (_dead)
+        if (IsDead())
             return Entry(nullptr, Result::Dead);
 
         _owner = self;
@@ -133,7 +134,7 @@ class StreamlineStartGate
         if (ready.load(std::memory_order_acquire))
             return Outcome::Ready;
 
-        if (_dead)
+        if (IsDead())
             return Outcome::Dead;
 
         if (nested)
@@ -171,10 +172,21 @@ class StreamlineStartGate
     // Under the gate only
     Api InitedFor() const { return _initedFor; }
 
-    bool IsDead() const { return _dead; }
+    // For good: the start caught a fault itself and said so
+    void MarkDead()
+    {
+        {
+            std::lock_guard lock(_mutex);
+            _dead = true;
+        }
+
+        _changed.notify_all();
+    }
+
+    bool IsDead() const { return _dead || _faulted; }
 
   private:
-    bool IsFree() const { return _dead || _owner == std::thread::id {}; }
+    bool IsFree() const { return IsDead() || _owner == std::thread::id {}; }
 
     template <typename Pred> bool WaitFor(std::unique_lock<std::mutex>& lock, std::chrono::milliseconds wait, Pred done)
     {
@@ -191,7 +203,13 @@ class StreamlineStartGate
     {
         __try
         {
-            return start();
+            const bool started = start();
+
+            // It came back after all
+            if (_faulted)
+                LiftFault();
+
+            return started;
         }
         __except (NoteFault(_exception_code()))
         {
@@ -203,16 +221,22 @@ class StreamlineStartGate
     {
         if ((code & 0xF0000000) == 0xC0000000)
         {
+            // The owner stays: nobody takes a dead gate, and if the start returns after all it is still ours
             {
                 std::lock_guard lock(_mutex);
-                _dead = true;
-                _owner = std::thread::id {};
+                _faulted = true;
             }
 
             _changed.notify_all();
         }
 
         return 0; // EXCEPTION_CONTINUE_SEARCH
+    }
+
+    void LiftFault()
+    {
+        std::lock_guard lock(_mutex);
+        _faulted = false;
     }
 
     void Leave()
@@ -229,5 +253,6 @@ class StreamlineStartGate
     std::condition_variable _changed;
     std::thread::id _owner;
     std::atomic_bool _dead { false };
+    std::atomic_bool _faulted { false };
     Api _initedFor = Api::None;
 };

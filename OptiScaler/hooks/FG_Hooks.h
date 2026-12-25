@@ -24,6 +24,11 @@ class FGHooks
     static void SetDx12InteropPresentSC(IDXGISwapChain* pSwapChain, HWND hWnd);
     static void ClearDx12InteropPresentSC(IUnknown* pSwapChain);
 
+    // The window whose swapchain frame generation last refused while an output stays chosen (the game got a plain one)
+    static bool IsFgRefusedWindow(HWND hwnd);
+    // Frame generation present hooks run on this thread so far
+    static uint32_t FgPresentsOnThread();
+
     // Removes the window-thread hook the borderless restyle is applied through (when OptiScaler is unloaded).
     static void ReleaseRestyleHook();
 

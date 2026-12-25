@@ -412,6 +412,101 @@ static void SwallowedFaultEndsTheGate()
     CHECK(!ran);
 }
 
+// No objects to unwind in here, for __try: somebody further out continues the fault and the start goes on
+static void StartWithContinuedFault(Gate& gate, std::atomic_bool& ready, Outcome& result)
+{
+    __try
+    {
+        result = gate.StartOnce(ready, Gate::kNoWait,
+                                []() -> bool
+                                {
+                                    RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
+                                    return true;
+                                });
+    }
+    __except (EXCEPTION_CONTINUE_EXECUTION)
+    {
+    }
+}
+
+static void ContinuedFaultKeepsTheGate()
+{
+    Gate gate;
+    std::atomic_bool ready { false };
+    std::atomic_bool other { false };
+    Outcome result {};
+    StartWithContinuedFault(gate, ready, result);
+
+    CHECK(result == Outcome::Ready);
+    CHECK(!gate.IsDead());
+    CHECK(gate.StartOnce(other, Gate::kNoWait, [] { return true; }) == Outcome::Ready);
+}
+
+// No objects to unwind in here, for __try
+static void StartThatFaultsOnRelease(Gate& gate, std::atomic_bool& ready, HANDLE inside, HANDLE release)
+{
+    __try
+    {
+        gate.StartOnce(ready, Gate::kNoWait,
+                       [inside, release]() -> bool
+                       {
+                           SetEvent(inside);
+                           WaitForSingleObject(release, INFINITE);
+                           RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
+                           return true;
+                       });
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+}
+
+static void FaultWakesAWaiter()
+{
+    Gate gate;
+    std::atomic_bool ready { false };
+    const HANDLE inside = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const HANDLE release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+    std::thread faulting([&] { StartThatFaultsOnRelease(gate, ready, inside, release); });
+    WaitForSingleObject(inside, INFINITE);
+
+    auto waiter = std::async(std::launch::async, [&] { return gate.StartOnce(ready, 20000ms, [] { return true; }); });
+    CHECK(waiter.wait_for(100ms) == std::future_status::timeout);
+
+    SetEvent(release);
+    CHECK(waiter.wait_for(5s) == std::future_status::ready);
+    CHECK(waiter.get() == Outcome::Dead);
+
+    faulting.join();
+    CloseHandle(inside);
+    CloseHandle(release);
+}
+
+// A start that says itself the gate is done for: returning does not lift that
+static void MarkedDeadStaysDead()
+{
+    Gate gate;
+    std::atomic_bool ready { false };
+    int runs = 0;
+
+    CHECK(gate.StartOnce(ready, Gate::kNoWait,
+                         [&]
+                         {
+                             ++runs;
+                             gate.MarkDead();
+                             return false;
+                         }) == Outcome::Failed);
+    CHECK(gate.IsDead());
+    CHECK(gate.StartOnce(ready, Gate::kNoWait,
+                         [&]
+                         {
+                             ++runs;
+                             return true;
+                         }) == Outcome::Dead);
+    CHECK(runs == 1);
+}
+
 int main()
 {
     TwoCallersOneStart();
@@ -426,6 +521,9 @@ int main()
     FlagSetInsideARunningStart();
     InitRunsOnce();
     SwallowedFaultEndsTheGate();
+    ContinuedFaultKeepsTheGate();
+    FaultWakesAWaiter();
+    MarkedDeadStaysDead();
 
     printf(fails ? "streamline_start_gate_smoke: %d FAILED\n" : "streamline_start_gate_smoke: PASS\n", fails);
     return fails ? 1 : 0;

@@ -835,8 +835,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     LOG_FUNC();
 
     // Another thread may be loading our Streamline, and frame generation is set up for this device only now. Waited
-    // for before this hook takes the driver init lock. That lock is recursive: a thread that holds it already (the
-    // model's feature create, DlssNr_Dx12.cpp) waits under it, for 5 s at most.
+    // for before this hook takes the driver init lock.
     if (State::Instance().activeFgOutput == FGOutput::DLSSG && State::Instance().currentVkFG == nullptr &&
         NativeFgTakesInput(State::Instance().activeFgInput) && DeviceTakesNativeFg(_ReturnAddress()))
         StreamlineProxy::WaitForOtherLoad();

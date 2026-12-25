@@ -1211,6 +1211,9 @@
     <ClInclude Include="proxies\StreamlineStartGate.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="framegen\PlainChainLimitRule.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="framegen\dlssg\DLSSG_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>

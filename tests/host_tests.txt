@@ -37,6 +37,7 @@ gpu_mem_tally_smoke
 ll_output_rule_smoke
 menu_header_banner_smoke
 streamline_start_gate_smoke
+plain_chain_limit_smoke
 menu_lifetime_smoke
 menu_pages_smoke
 notification_history_smoke

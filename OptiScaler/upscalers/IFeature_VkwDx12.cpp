@@ -2417,6 +2417,10 @@ bool IFeature_VkwDx12::Init(VkInstance InInstance, VkPhysicalDevice InPD, VkDevi
     if (IsInited())
         return true;
 
+    // Given up: its queued work never finished, a second Init would reset allocator 0 under it
+    if (_workStuck)
+        return false;
+
     // Shared resources are already in NPSR, the backends' UE barriers would declare wrong states
     if (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
         State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine)

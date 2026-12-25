@@ -90,7 +90,8 @@ bool IFeature_Dx11wDx12::CreateD3D12Objects()
 
 void IFeature_Dx11wDx12::ReleaseSharedResources(bool withFeature)
 {
-    // The last upscale can still be running on the GPU, only successful signals update the allocator values
+    // The last upscale can still be running on the GPU, only successful signals update the allocator values. After a
+    // context change the fence and the values stay, so this keeps seeing work queued before it.
     const auto lastFenceValue =
         *std::max_element(std::begin(Dx12CommandAllocatorFenceValue), std::end(Dx12CommandAllocatorFenceValue));
 
@@ -100,18 +101,25 @@ void IFeature_Dx11wDx12::ReleaseSharedResources(bool withFeature)
     auto* fence = Dx12Fence;
 
     std::array<IUnknown*, DX11WDX12_COMMAND_BUFFER_COUNT * 2 + 1> objects {};
+    HANDLE event = nullptr;
 
     for (size_t i = 0; i < DX11WDX12_COMMAND_BUFFER_COUNT; i++)
     {
         objects[i * 2] = std::exchange(Dx12CommandList[i], nullptr);
         objects[i * 2 + 1] = std::exchange(Dx12CommandAllocator[i], nullptr);
-        Dx12CommandAllocatorFenceValue[i] = 0;
     }
 
-    objects[DX11WDX12_COMMAND_BUFFER_COUNT * 2] = std::exchange(Dx12Fence, nullptr);
-    Dx12FenceValue = 0;
+    // A context change keeps them: the new lists' waits and the final release must still see the old work, else a
+    // fence starting again at 0 reads as drained and the upscaler goes while parked lists that use it are queued
+    if (withFeature)
+    {
+        std::fill(std::begin(Dx12CommandAllocatorFenceValue), std::end(Dx12CommandAllocatorFenceValue), 0);
+        objects[DX11WDX12_COMMAND_BUFFER_COUNT * 2] = std::exchange(Dx12Fence, nullptr);
+        event = std::exchange(Dx12FenceEvent, nullptr);
+        Dx12FenceValue = 0;
+    }
 
-    auto release = [objects, event = std::exchange(Dx12FenceEvent, nullptr)]() mutable
+    auto release = [objects, event]() mutable
     {
         for (auto& object : objects)
             DeferredRelease::Release(object);
@@ -211,8 +219,14 @@ bool IFeature_Dx11wDx12::ProcessDx11Textures(const NVSDK_NGX_Parameter* InParame
 
         if (!reached)
         {
-            LOG_ERROR("Dx11wDx12 allocator wait failed after {:.3f} ms, slot: {}, required fence: {}, completed: {}",
+            // The GPU is not going to finish: without this every frame would wait again, and the upscaler is never
+            // replaced. The release parks what the queued work uses.
+            LOG_ERROR("Dx11wDx12 allocator wait failed after {:.3f} ms, slot: {}, required fence: {}, completed: {}, "
+                      "replacing the upscaler",
                       waitMs, commandFrame, allocatorFenceValue, completedAfter);
+            _workStuck = true;
+            State::Instance().newBackend = Upscaler::FSR22;
+            State::Instance().changeBackend[Handle()->Id] = true;
             return false;
         }
     }
@@ -248,6 +262,10 @@ bool IFeature_Dx11wDx12::Init(ID3D11Device* InDevice, ID3D11DeviceContext* InCon
 
     if (IsInited())
         return true;
+
+    // Given up: its queued work never finished, a second Init would reset allocator 0 under it
+    if (_workStuck)
+        return false;
 
     if (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
         State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine)
@@ -326,7 +344,8 @@ bool IFeature_Dx11wDx12::Init(ID3D11Device* InDevice, ID3D11DeviceContext* InCon
             }
         }
 
-        LOG_INFO("Init: feature creation work submitted (fence {})", signalled);
+        if (IsInited())
+            LOG_INFO("Init: feature creation work submitted (fence {})", signalled);
     }
     else
     {

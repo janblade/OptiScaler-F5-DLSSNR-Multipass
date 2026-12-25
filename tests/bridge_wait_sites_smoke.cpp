@@ -61,6 +61,12 @@ int main()
     Check(Count(Lines("upscalers/IFeature_VkwDx12.cpp"), "_workStuck = true;") == 1,
           "the stuck exit of the Vulkan bridge marks the upscaler");
 
+    // The D3D11 swap chain's waits share one reused event too
+    const auto swapChain = Lines("with_dx12/dx11_with_dx12_sc.cpp");
+
+    for (const char* banned : { "INFINITE", "WaitForSingleObject", "SetEventOnCompletion" })
+        Check(Count(swapChain, banned) == 0, std::string("dx11_with_dx12_sc.cpp waits by itself: ") + banned);
+
     // An unbounded wait for the device is skipped for a stuck upscaler
     for (const std::string path : { "upscalers/FeatureProvider_Vk.cpp", "inputs/NVNGX_DLSS_Vk.cpp" })
     {

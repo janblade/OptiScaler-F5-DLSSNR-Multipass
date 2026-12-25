@@ -14,6 +14,7 @@
 
 #include <Util.h>
 #include <Config.h>
+#include <upscalers/BridgeWaitRule.h>
 
 #include <d3d11.h>
 #include <d3d11_4.h>
@@ -62,22 +63,9 @@ bool WaitForQueueIdle(ID3D12CommandQueue* queue, ID3D12Fence* fence, HANDLE fenc
         return false;
     }
 
-    if (fence->GetCompletedValue() >= waitValue)
-        return true;
-
-    result = fence->SetEventOnCompletion(waitValue, fenceEvent);
-    if (FAILED(result))
+    if (!BridgeWait::Reach(fence, fenceEvent, waitValue, BridgeWait::StuckMs))
     {
-        LOG_ERROR("FG/present queue idle SetEventOnCompletion failed. fence {}, completed {}, result {:X}", waitValue,
-                  fence->GetCompletedValue(), (UINT) result);
-        return false;
-    }
-
-    const auto waitResult = WaitForSingleObject(fenceEvent, 5000);
-    if (waitResult != WAIT_OBJECT_0)
-    {
-        LOG_ERROR("FG/present queue idle wait failed. fence {}, completed {}, waitResult {:X}", waitValue,
-                  fence->GetCompletedValue(), waitResult);
+        LOG_ERROR("FG/present queue idle wait failed. fence {}, completed {}", waitValue, fence->GetCompletedValue());
         return false;
     }
 
@@ -1514,23 +1502,10 @@ bool Dx11wDx12SC::_WaitForCopyAllocator(UINT slot, std::vector<UINT64>& fenceVal
     if (fenceValue == 0)
         return true;
 
-    const auto completedValue = _copyFence->GetCompletedValue();
-    if (completedValue >= fenceValue)
-        return true;
-
-    auto result = _copyFence->SetEventOnCompletion(fenceValue, _copyFenceEvent);
-    if (FAILED(result))
+    if (!BridgeWait::Reach(_copyFence, _copyFenceEvent, fenceValue, BridgeWait::StuckMs))
     {
-        LOG_ERROR("copy allocator fence SetEventOnCompletion failed. slot {}, fence {}, completed {}, result {:X}",
-                  slot, fenceValue, completedValue, (UINT) result);
-        return false;
-    }
-
-    const auto waitResult = WaitForSingleObject(_copyFenceEvent, 5000);
-    if (waitResult != WAIT_OBJECT_0)
-    {
-        LOG_ERROR("copy allocator fence wait failed. slot {}, fence {}, completed {}, waitResult {:X}", slot,
-                  fenceValue, _copyFence->GetCompletedValue(), waitResult);
+        LOG_ERROR("copy allocator fence wait failed. slot {}, fence {}, completed {}", slot, fenceValue,
+                  _copyFence->GetCompletedValue());
         return false;
     }
 
@@ -1768,19 +1743,9 @@ bool Dx11wDx12SC::_WaitForCopyQueueIdle()
     if (completedValue >= waitValue)
         return true;
 
-    auto result = _copyFence->SetEventOnCompletion(waitValue, _copyFenceEvent);
-    if (FAILED(result))
+    if (!BridgeWait::Reach(_copyFence, _copyFenceEvent, waitValue, BridgeWait::StuckMs))
     {
-        LOG_ERROR("copy queue idle SetEventOnCompletion failed. fence {}, completed {}, result {:X}", waitValue,
-                  completedValue, (UINT) result);
-        return false;
-    }
-
-    const auto waitResult = WaitForSingleObject(_copyFenceEvent, 5000);
-    if (waitResult != WAIT_OBJECT_0)
-    {
-        LOG_ERROR("copy queue idle wait failed. fence {}, completed {}, waitResult {:X}", waitValue,
-                  _copyFence->GetCompletedValue(), waitResult);
+        LOG_ERROR("copy queue idle wait failed. fence {}, completed {}", waitValue, _copyFence->GetCompletedValue());
         return false;
     }
 

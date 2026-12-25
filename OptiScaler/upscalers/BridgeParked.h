@@ -1,0 +1,146 @@
+#pragma once
+#include <d3d12.h>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <vector>
+
+// Objects of a Vulkan / D3D11 bridge whose D3D12 work did not finish in time. They are released when their fence gets
+// there after all, polled by DeferredRelease (presents and upscaler calls, no thread of its own). A free closure that
+// is dropped instead leaks what it holds, so it must own nothing through smart pointers.
+namespace BridgeWait
+{
+// Past this the work is not going to finish, the objects stay for the process's life
+constexpr uint32_t ParkCapMs = 60000;
+
+class Parked
+{
+  public:
+    // owner: the API device the closure needs (a VkDevice), 0 for none. The fence is kept alive here.
+    void Park(ID3D12Fence* fence, uint64_t value, uint64_t owner, std::function<void()> free, uint64_t now)
+    {
+        std::lock_guard lock(_mutex);
+
+        // Its device is already gone, nothing can be released on it any more
+        if (fence == nullptr || (owner != 0 && _destroyed.contains(owner)))
+            return;
+
+        fence->AddRef();
+        _entries.push_back({ fence, value, owner, now + ParkCapMs, std::move(free) });
+    }
+
+    // Releases what its fence allows, returns how many entries were given up on
+    size_t Poll(uint64_t now)
+    {
+        std::vector<Entry> ready;
+        size_t leaked = 0;
+
+        {
+            std::lock_guard lock(_mutex);
+
+            std::erase_if(_entries,
+                          [&](Entry& entry)
+                          {
+                              // A removed device reads as completed
+                              if (entry.fence->GetCompletedValue() >= entry.value)
+                              {
+                                  ready.push_back(std::move(entry));
+                                  return true;
+                              }
+
+                              if (now < entry.deadline)
+                                  return false;
+
+                              leaked++;
+                              return true;
+                          });
+        }
+
+        Run(ready);
+        return leaked;
+    }
+
+    // The owner's device is being destroyed and so is idle: its closures run now, whatever their fence says
+    void ReleaseOwner(uint64_t owner)
+    {
+        std::vector<Entry> ready;
+
+        {
+            std::lock_guard lock(_mutex);
+            _destroyed.insert(owner);
+
+            std::erase_if(_entries,
+                          [&](Entry& entry)
+                          {
+                              if (entry.owner != owner)
+                                  return false;
+
+                              ready.push_back(std::move(entry));
+                              return true;
+                          });
+        }
+
+        Run(ready);
+    }
+
+    // Devices destroyed without the hook seeing it: nothing of theirs may be released any more
+    void DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
+    {
+        std::lock_guard lock(_mutex);
+
+        // A live device can have the handle of one destroyed before
+        std::erase_if(_destroyed, [&](uint64_t owner) { return keep.contains(owner); });
+        std::erase_if(_entries,
+                      [&](const Entry& entry) { return entry.owner != 0 && !keep.contains(entry.owner); });
+    }
+
+  private:
+    struct Entry
+    {
+        ID3D12Fence* fence;
+        uint64_t value;
+        uint64_t owner;
+        uint64_t deadline;
+        std::function<void()> free;
+    };
+
+    static void Run(std::vector<Entry>& entries)
+    {
+        for (auto& entry : entries)
+        {
+            entry.free();
+            entry.fence->Release();
+        }
+    }
+
+    std::mutex _mutex;
+    std::vector<Entry> _entries;
+    std::unordered_set<uint64_t> _destroyed;
+};
+
+inline Parked& ParkedObjects()
+{
+    static Parked parked;
+    return parked;
+}
+
+// For a parked upscaler feature: its destructor is heavy, and Poll runs inside a present or an upscaler call. device:
+// a reference to drop after it.
+template <typename Feature> std::function<void()> DeleteOnOwnThread(Feature* feature, ID3D12Device* device)
+{
+    return [feature, device]()
+    {
+        std::thread(
+            [feature, device]()
+            {
+                delete feature;
+
+                if (device != nullptr)
+                    device->Release();
+            })
+            .detach();
+    };
+}
+} // namespace BridgeWait

@@ -223,9 +223,12 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
             contextData->createParams->Set(NVSDK_NGX_Parameter_OutHeight, dc->DisplayHeight());
             contextData->createParams->Set(NVSDK_NGX_Parameter_PerfQualityValue, dc->PerfQualityValue());
 
-            dc = nullptr;
+            // A stuck upscaler's queue may never drain (a wait across the two queues), the wait would hang the game
+            // thread. Nothing is freed here: its objects are parked until their fence is reached.
+            if (!dc->WorkStuck())
+                vkDeviceWaitIdle(device);
 
-            vkDeviceWaitIdle(device);
+            dc = nullptr;
 
             State::Instance().currentFeature = nullptr;
 

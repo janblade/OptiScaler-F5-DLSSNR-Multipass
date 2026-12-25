@@ -12,8 +12,13 @@ constexpr uint32_t LateMs = 1000;
 constexpr uint32_t StuckMs = 5000;
 constexpr uint32_t MaxAbortedWaits = 3;
 
-// True when the fence reached value within timeoutMs. The event is auto-reset and reused: a wait that timed out before
-// leaves its registration behind, so a signalled event alone does not mean this value was reached.
+// True when the fence reached value within timeoutMs.
+//
+// Invariant: the event is auto-reset and reused, and being signalled proves nothing; only the fence's value does.
+// A registration stays pending after a wait that timed out, and also after a successful one when the value was seen
+// before the event fired. It fires later, in someone else's wait. So every wait on an event used here goes through
+// Reach, which looks at the value again after every wake. Draining the event would not do: a pending registration
+// can fire after the drain.
 inline bool Reach(ID3D12Fence* fence, HANDLE event, uint64_t value, uint32_t timeoutMs)
 {
     if (fence->GetCompletedValue() >= value)
@@ -34,6 +39,18 @@ inline bool Reach(ID3D12Fence* fence, HANDLE event, uint64_t value, uint32_t tim
 
     return true;
 }
+
+// The wait for the work a feature recorded while it was created. stuck: the bridge must give the feature up, its
+// first Evaluate would reset the allocator under the running work.
+inline bool InitWork(ID3D12Fence* fence, HANDLE event, uint64_t value, uint32_t timeoutMs, bool& stuck)
+{
+    const bool reached = Reach(fence, event, value, timeoutMs);
+    stuck = stuck || !reached;
+    return reached;
+}
+
+// What the bridge answers to IsInited(): the upscaler behind it does not know that the bridge gave up
+inline bool Inited(bool stuck, bool featureInited) { return !stuck && featureInited; }
 
 struct Late
 {

@@ -55,6 +55,9 @@ class IFeature_Vk : public virtual IFeature
     virtual bool EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter* InParameters) = 0;
 
   public:
+    // True when this feature's GPU work stopped finishing: waiting for the device to idle may then never return
+    virtual bool WorkStuck() const { return false; }
+
     virtual bool Init(VkInstance InInstance, VkPhysicalDevice InPD, VkDevice InDevice, VkCommandBuffer InCmdBuffer,
                       PFN_vkGetInstanceProcAddr InGIPA, PFN_vkGetDeviceProcAddr InGDPA,
                       NVSDK_NGX_Parameter* InParameters);

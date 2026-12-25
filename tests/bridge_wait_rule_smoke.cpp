@@ -1,10 +1,12 @@
 // Bounded waits of the Vulkan / D3D11 bridges (upscalers/BridgeWaitRule.h).
 // cl /std:c++20 /EHsc /W4 /O2 /IOptiScaler tests\bridge_wait_rule_smoke.cpp
 #include <upscalers/BridgeWaitRule.h>
+#include <upscalers/BridgeParked.h>
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <cstdio>
+#include <thread>
 #include <vector>
 
 #pragma comment(lib, "d3d12.lib")
@@ -76,6 +78,44 @@ static void TestRule()
           "nothing aborted: the second wait is bounded");
 }
 
+// Objects of a bridge that did not drain. Takes a fence that stands at 3.
+static void TestParked(ID3D12Fence* fence)
+{
+    BridgeWait::Parked parked;
+    int freed = 0;
+    const auto free = [&freed]() { freed++; };
+
+    parked.Park(fence, 10, 0, free, 1000);
+    Check(parked.Poll(1000) == 0 && freed == 0, "parked: not freed before the fence");
+    Check(parked.Poll(999 + BridgeWait::ParkCapMs) == 0 && freed == 0, "parked: still there before the cap");
+
+    fence->Signal(10);
+    Check(parked.Poll(2000) == 0 && freed == 1, "parked: freed once the fence passed");
+    Check(parked.Poll(3000) == 0 && freed == 1, "parked: freed once only");
+
+    freed = 0;
+    parked.Park(fence, 20, 0, free, 1000);
+    Check(parked.Poll(1000 + BridgeWait::ParkCapMs) == 1 && freed == 0, "cap hit: given up, not freed");
+    fence->Signal(20);
+    Check(parked.Poll(2000 + BridgeWait::ParkCapMs) == 0 && freed == 0, "cap hit: never freed afterwards");
+
+    // The game destroys the VkDevice: what needs it goes now, the rest keeps waiting
+    parked.Park(fence, 30, 7, free, 1000);
+    parked.Park(fence, 30, 0, free, 1000);
+    parked.ReleaseOwner(7);
+    Check(freed == 1, "device destroyed: its objects go at once, others stay");
+
+    parked.Park(fence, 20, 7, free, 1000);
+    Check(parked.Poll(1000) == 0 && freed == 1, "parked for a destroyed device: never run");
+
+    // A device destroyed unseen
+    parked.DropOwnersExcept({ 8 });
+    parked.Park(fence, 30, 9, free, 1000);
+    parked.DropOwnersExcept({ 8 });
+    fence->Signal(30);
+    Check(parked.Poll(1000) == 0 && freed == 2, "unseen destroyed device: dropped, the D3D12 entry still freed");
+}
+
 // The wait itself, against a real fence (WARP)
 static void TestReach()
 {
@@ -107,6 +147,31 @@ static void TestReach()
 
     fence->Signal(2);
     Check(BridgeWait::Reach(fence, event, 2, 50), "the later value once signalled");
+
+    // A registration still pending when a later waiter starts fires inside that waiter's wait
+    ResetEvent(event);
+    Check(!BridgeWait::Reach(fence, event, 3, 0), "3 is left pending");
+
+    std::thread signal(
+        [fence]()
+        {
+            Sleep(30);
+            fence->Signal(3);
+        });
+    Check(!BridgeWait::Reach(fence, event, 4, 150), "a pending registration firing mid-wait does not count");
+    signal.join();
+
+    // The wait of the bridges' Init: a fence nobody signals gives the upscaler up
+    bool stuck = false;
+    Check(BridgeWait::InitWork(fence, event, 3, 50, stuck) && !stuck, "init work done: not stuck");
+    Check(BridgeWait::Inited(stuck, true), "init work done: inited");
+    Check(!BridgeWait::InitWork(fence, event, 4, 50, stuck) && stuck, "init work never finishes: stuck");
+    Check(!BridgeWait::Inited(stuck, true), "init timed out: not inited, whatever the upscaler behind says");
+
+    // Once stuck it stays so
+    Check(BridgeWait::InitWork(fence, event, 3, 50, stuck) && stuck, "stays stuck");
+
+    TestParked(fence);
 
     CloseHandle(event);
     fence->Release();

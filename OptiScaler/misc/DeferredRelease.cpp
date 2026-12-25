@@ -2,6 +2,7 @@
 #include "DeferredRelease.h"
 
 #include <State.h>
+#include <upscalers/BridgeParked.h>
 
 #include <mutex>
 #include <vector>
@@ -42,6 +43,8 @@ void DeferredRelease::Enqueue(std::function<void()> destroy, uint64_t owner)
 
 void DeferredRelease::DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
 {
+    BridgeWait::ParkedObjects().DropOwnersExcept(keep);
+
     std::lock_guard lock(mutex);
 
     const auto dropped =
@@ -54,6 +57,9 @@ void DeferredRelease::DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
 void DeferredRelease::ReleaseOwner(uint64_t owner)
 {
     size_t released = 0;
+
+    // The device is idle: what waits for a stuck bridge's fence goes now, into the entries below
+    BridgeWait::ParkedObjects().ReleaseOwner(owner);
 
     // Destroying an entry can enqueue new ones for the same owner
     while (true)
@@ -91,6 +97,11 @@ static void ReleaseReady(bool present)
 {
     if (State::Instance().isShuttingDown)
         return;
+
+    // A stuck bridge's objects, once its fence is reached. Outside the lock: releasing them enqueues here.
+    if (const auto leaked = BridgeWait::ParkedObjects().Poll(GetTickCount64()); leaked > 0)
+        LOG_ERROR("A bridge's D3D12 work did not finish within {} ms, keeping {} sets of its GPU objects",
+                  BridgeWait::ParkCapMs, leaked);
 
     std::vector<std::function<void()>> ready;
 

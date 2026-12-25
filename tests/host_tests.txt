@@ -6,6 +6,7 @@
 
 baba_sharpen_gpu
 bridge_wait_rule_smoke
+bridge_wait_sites_smoke
 compact_rules_smoke
 i18n_lookup_smoke
 i18n_table_conversions

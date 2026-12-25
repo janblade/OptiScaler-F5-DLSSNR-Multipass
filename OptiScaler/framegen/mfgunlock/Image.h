@@ -206,9 +206,11 @@ class ImageView
         return true;
     }
 
-    // Named for its first use; it means "committed, executable, never writable at the section level, and not
-    // writable now". The page itself may be PAGE_EXECUTE_READ or PAGE_EXECUTE_WRITECOPY (a mapped image's code pages
-    // are copy-on-write); PAGE_EXECUTE_READWRITE and everything else is refused.
+    // Named for its first use; it means "committed, executable, and in a section the image says is code that is not
+    // writable". The section header is what keeps data out. The page itself may be PAGE_EXECUTE_READ,
+    // PAGE_EXECUTE_WRITECOPY or PAGE_EXECUTE_READWRITE; everything else is refused. The last two are meant for Wine /
+    // Proton, where a code page that was written to (by our own detour, or by a patch and its restore) can keep
+    // reading back as writable. Untested there. A patch still only goes in when the bytes are the ones located.
     bool IsExecutableReadOnly(uint32_t rva, size_t size) const
     {
         if (!_valid || size == 0 || !RvaContains(rva, size))
@@ -245,7 +247,8 @@ class ImageView
             MEMORY_BASIC_INFORMATION info {};
             if (VirtualQuery(reinterpret_cast<const void*>(current), &info, sizeof(info)) != sizeof(info) ||
                 info.State != MEM_COMMIT ||
-                ((info.Protect & 0xff) != PAGE_EXECUTE_READ && (info.Protect & 0xff) != PAGE_EXECUTE_WRITECOPY) ||
+                ((info.Protect & 0xff) != PAGE_EXECUTE_READ && (info.Protect & 0xff) != PAGE_EXECUTE_WRITECOPY &&
+                 (info.Protect & 0xff) != PAGE_EXECUTE_READWRITE) ||
                 (info.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)) != 0)
                 return false;
 

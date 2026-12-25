@@ -58,6 +58,8 @@ inline bool IsStreamlineDlssgFileName(std::wstring_view path)
 // nothing. The folder is only a hint: callers confirm it with HasStreamlineDlssgMarker.
 // Idea from mavismmg/MFGAdaUnlock-RenoDx@fd738a9 src/addons/mfgunlock/addon_streamline.inl and loadhook.hpp (the
 // override folder) (MIT); see Licenses/MFGUnlock_LICENSE.txt.
+// Narrower on purpose than the load hook (LibraryLoad_Hooks), which hooks any sl_dlss_g_* under \versions\: only
+// these two folders are patched.
 inline bool IsStreamlineDlssgFolder(std::wstring_view path)
 {
     const std::wstring normalised = NormalisePath(path);

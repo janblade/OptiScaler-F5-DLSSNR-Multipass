@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <format>
 #include <mutex>
@@ -42,8 +43,8 @@ struct FamilyStatus
     std::string sha256;
     std::vector<PatchStatus> patches;
     std::string failure;
-    // How the Streamline DLSS-G plugin is paced: "software pacing" (pinned) or "plugin's own pacing"; empty for every
-    // other provider. Shown after the patch count.
+    // How the Streamline DLSS-G plugin is paced: "software pacing" (pinned) or "plugin's own pacing"; empty while no
+    // plugin of the family is patched. Shown after the patch count. StatusRegistry::Get fills it.
     std::string flipPin;
 };
 
@@ -62,10 +63,40 @@ class StatusRegistry
     static FamilyStatus Get(Family family)
     {
         std::lock_guard lock(Mutex());
-        return Statuses()[static_cast<size_t>(family)];
+        FamilyStatus status = Statuses()[static_cast<size_t>(family)];
+        const auto& plugins = Plugins()[static_cast<size_t>(family)];
+        status.flipPin = plugins.empty() ? std::string() : plugins.back().second;
+        return status;
+    }
+
+    // A family has one status slot but several providers, and the nvngx_dlssg status must not lose what the
+    // Streamline plugin said about its pacing. So the pacing is kept per patched plugin copy, outside the slot, until
+    // that copy goes.
+    static void PluginPatched(Family family, const void* plugin, std::string pacing)
+    {
+        std::lock_guard lock(Mutex());
+        auto& plugins = Plugins()[static_cast<size_t>(family)];
+        std::erase_if(plugins, [plugin](const auto& entry) { return entry.first == plugin; });
+        plugins.emplace_back(plugin, std::move(pacing));
+    }
+
+    // Any module may be passed: one that is no patched plugin changes nothing.
+    static void PluginGone(const void* plugin)
+    {
+        std::lock_guard lock(Mutex());
+        for (auto& plugins : Plugins())
+            std::erase_if(plugins, [plugin](const auto& entry) { return entry.first == plugin; });
     }
 
   private:
+    using PluginList = std::vector<std::pair<const void*, std::string>>;
+
+    static std::array<PluginList, static_cast<size_t>(Family::Count)>& Plugins()
+    {
+        static std::array<PluginList, static_cast<size_t>(Family::Count)> plugins;
+        return plugins;
+    }
+
     static std::array<FamilyStatus, static_cast<size_t>(Family::Count)>& Statuses()
     {
         static std::array<FamilyStatus, static_cast<size_t>(Family::Count)> statuses;
@@ -77,6 +108,24 @@ class StatusRegistry
         static std::mutex mutex;
         return mutex;
     }
+};
+
+// A job that is asked for many times and done at most once per process.
+class RunOnce
+{
+  public:
+    void Request() { _requested.store(true, std::memory_order_release); }
+
+    // True exactly once, for the first call after a request.
+    bool Take()
+    {
+        return _requested.load(std::memory_order_relaxed) && !_taken.load(std::memory_order_relaxed) &&
+               !_taken.exchange(true);
+    }
+
+  private:
+    std::atomic<bool> _requested { false };
+    std::atomic<bool> _taken { false };
 };
 
 inline std::string FormatStatus(const FamilyStatus& status)

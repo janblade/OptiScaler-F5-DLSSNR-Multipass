@@ -732,8 +732,8 @@ bool EnableTuringCudaRewrite()
 // thread. NVIDIA's own nvapi64.dll from System32 is loaded for it, as the overlay telemetry does: our fakenvapi
 // answers this query with "supported" whatever the driver says, and the hooked query may not exist yet.
 // Idea (report the driver's support next to the pin): dashdogy/MFG-Unlocker@7539537
-// source/native/xess/standalone_policy.h (MIT); the code is ours.
-std::atomic<bool> driverFlipLogWanted { false };
+// source/native/xess/standalone_policy.h and xess_mod.cpp (MIT); the code is ours.
+MfgUnlock::RunOnce driverFlipLog;
 
 DWORD WINAPI DriverFlipLogThread(LPVOID)
 {
@@ -885,6 +885,7 @@ bool DropRtx40Locked(HMODULE module)
     rtx40Families.erase(module);
     rtx40Decided.erase(module);
     turingModules.erase(module);
+    MfgUnlock::StatusRegistry::PluginGone(module);
     // The rewrite only runs while a Turing provider is patched; a reapply turns it back on.
     if (turingModules.empty())
         turingRewriteWanted.store(false, std::memory_order_release);
@@ -1065,15 +1066,16 @@ bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, boo
         if (tier == Rtx40Tier::Turing)
             turingModules.insert(module);
         rtx40Families[module] = family;
+        if (streamlinePlugin)
+            MfgUnlock::StatusRegistry::PluginPatched(family, module, flipPin); // the report that decided the patch
     }
 
     // The DLL is hashed and its version read outside rtx40Mutex: that touches the file system and must not block
     // another provider load.
     auto status = MakeRtx40Status(MfgUnlock::FamilyState::Active, module, &report);
     status.failure = layouts;
-    status.flipPin = flipPin; // from the same report that decided what was patched
     if (streamlinePlugin)
-        driverFlipLogWanted.store(true, std::memory_order_release);
+        driverFlipLog.Request();
     AddModuleMetadata(status);
     PublishRtx40(std::move(status), false, family);
     return true;
@@ -1445,7 +1447,7 @@ void MfgUnlock::OnModuleUnloaded(HMODULE module)
 
 void MfgUnlock::OnPresent()
 {
-    if (!driverFlipLogWanted.load(std::memory_order_relaxed) || !driverFlipLogWanted.exchange(false))
+    if (!driverFlipLog.Take())
         return;
 
     // Wine / Proton: dxvk-nvapi creates a DXGI factory inside NvAPI_Initialize, which can soft-lock.

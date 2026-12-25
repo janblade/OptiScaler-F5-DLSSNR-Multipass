@@ -883,40 +883,6 @@ int main()
         Check(plainText == "active: 1 of 1 patches" && pinOff == "active: 1 of 1 patches, plugin's own pacing" &&
                   MfgUnlock::FormatStatus(status) == "active: 1 of 1 patches, software pacing",
               "status text: the pacing is named only for the Streamline plugin");
-
-        // Every status string the Chinese table carries for these lines must be one FormatStatus really produces, so a
-        // changed count or wording cannot leave a dead translation behind.
-        {
-            const auto text = [&](std::initializer_list<const char*> prefixes, const std::string& line)
-            {
-                for (const char* prefix : prefixes)
-                {
-                    FILE* file = std::fopen("translations/zh-strings.json", "rb");
-                    if (file == nullptr)
-                        return false;
-                    std::string all;
-                    char buffer[65536];
-                    size_t read = 0;
-                    while ((read = std::fread(buffer, 1, sizeof(buffer), file)) != 0)
-                        all.append(buffer, read);
-                    std::fclose(file);
-                    if (all.find(std::string("\"") + prefix + line + "\":") == std::string::npos)
-                        return false;
-                }
-                return true;
-            };
-            MfgUnlock::FamilyStatus software;
-            software.state = MfgUnlock::FamilyState::Active;
-            software.patches = { { "a", "found" }, { "b", "found" } };
-            software.flipPin = "software pacing";
-            MfgUnlock::FamilyStatus own;
-            own.state = MfgUnlock::FamilyState::Active;
-            own.patches = { { "a", "found" } };
-            own.flipPin = "plugin's own pacing";
-            Check(text({ "", "RTX 40: ", "RTX 20/30: " }, MfgUnlock::FormatStatus(software)) &&
-                      text({ "", "RTX 40: ", "RTX 20/30: " }, MfgUnlock::FormatStatus(own)),
-                  "zh-strings.json carries exactly the status strings FormatStatus produces");
-        }
     }
 
     {
@@ -1427,8 +1393,8 @@ int main()
               "module rule: an nvngx_dlssg path is never the plugin");
     }
 
-    // Story 1c: a Wine / Proton .text page reports execute-writecopy; the locators must still read it, while an
-    // execute-readwrite page stays refused for anchors.
+    // Story 1c: a Wine / Proton .text page reports execute-writecopy, and execute-readwrite once written; the locators
+    // must still read it, as long as the image says the section is not writable.
     {
         SyntheticImage built;
         const auto put = [&](size_t offset, std::initializer_list<uint8_t> code)
@@ -1473,11 +1439,100 @@ int main()
         if (mapping != nullptr)
             CloseHandle(mapping);
 
+        const MfgUnlock::ImageView view(built.bytes, SyntheticImage::kSize);
+        const auto clean = MfgUnlock::FamilyRtx40::Streamline::Locate(view);
+        const auto sameSites = [&](const MfgUnlock::FamilyRtx40::Streamline::Report& report)
+        {
+            return report.Complete() && report.patches.size() == clean.patches.size() &&
+                   std::equal(report.patches.begin(), report.patches.end(), clean.patches.begin(),
+                              [](const auto& a, const auto& b) { return a.rva == b.rva; });
+        };
+
+        // A code page Wine / Proton reports as written: apply, restore and locate again, all on execute-readwrite.
         DWORD previous = 0;
         VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &previous);
-        const MfgUnlock::ImageView rwxView(built.bytes, SyntheticImage::kSize);
-        Check(!MfgUnlock::FamilyRtx40::Streamline::Locate(rwxView).Complete(),
-              "an execute-readwrite .text page is still refused for anchors");
+        {
+            const auto first = MfgUnlock::FamilyRtx40::Streamline::Locate(view);
+            MfgUnlock::AppliedPatchSet set;
+            const auto operations = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(first, view);
+            Check(!operations.empty() && set.Apply(operations).applied && set.Restore().applied,
+                  "the located patches apply and restore on an execute-readwrite .text page");
+            Check(sameSites(MfgUnlock::FamilyRtx40::Streamline::Locate(view)),
+                  "apply, restore, locate again: the same sites on the written page");
+        }
+        VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READ, &previous);
+
+        // Our own export detour, written before the scan: a jmp over the start of another function, padded with int3.
+        // Its displacement holds the flip state's offset, which must not read as a store to it.
+        const IMAGE_RUNTIME_FUNCTION_ENTRY functions[] = { { 0x1000, 0x1020, 0x2100 }, { 0x1100, 0x1120, 0x2100 } };
+        std::memcpy(built.bytes + 0x2000, functions, sizeof(functions));
+        const DWORD pdataSize = sizeof(functions);
+        std::memcpy(built.bytes + 0x98 + offsetof(IMAGE_OPTIONAL_HEADER64, DataDirectory) +
+                        IMAGE_DIRECTORY_ENTRY_EXCEPTION * sizeof(IMAGE_DATA_DIRECTORY) +
+                        offsetof(IMAGE_DATA_DIRECTORY, Size),
+                    &pdataSize, sizeof(pdataSize));
+        put(0x1100, { 0xe9, 0xf8, 0x44, 0x00, 0x00, 0xcc, 0xcc, 0xcc, 0xc3 });
+        VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &previous);
+        Check(sameSites(MfgUnlock::FamilyRtx40::Streamline::Locate(view)),
+              "written page, locate again: the same sites beside a detour on an execute-readwrite .text page");
+
+        // The same pages are refused when the image says the section is writable.
+        auto* characteristics = built.bytes + 0x98 + sizeof(IMAGE_OPTIONAL_HEADER64) +
+                                offsetof(IMAGE_SECTION_HEADER, Characteristics);
+        DWORD flags = 0;
+        std::memcpy(&flags, characteristics, sizeof(flags));
+        flags |= IMAGE_SCN_MEM_WRITE;
+        std::memcpy(characteristics, &flags, sizeof(flags));
+        Check(!view.IsExecutableReadOnly(0x1000, 0x1000) &&
+                  !MfgUnlock::FamilyRtx40::Streamline::Locate(view).Complete(),
+              "a section the header marks writable is refused");
+    }
+
+    // The family has one status slot: the plugin's pacing stays on it while that plugin copy is patched.
+    {
+        using Registry = MfgUnlock::StatusRegistry;
+        const auto family = MfgUnlock::Family::RTX2030;
+        const int pluginA = 0, pluginB = 0, provider = 0;
+        const void* a = &pluginA;
+        const void* b = &pluginB;
+        MfgUnlock::FamilyStatus plugin;
+        plugin.state = MfgUnlock::FamilyState::Active;
+        plugin.patches = { { "C1", "found" }, { "F", "found" } };
+        MfgUnlock::FamilyStatus nvngx;
+        nvngx.state = MfgUnlock::FamilyState::Active;
+        nvngx.patches = { { "G1", "found" } };
+        const auto text = [&] { return MfgUnlock::FormatStatus(Registry::Get(family)); };
+
+        Registry::PluginPatched(family, a, "software pacing");
+        Registry::Set(family, plugin);
+        Registry::Set(family, nvngx);
+        Check(text() == "active: 1 of 1 patches, software pacing", "pacing: plugin then provider keeps it");
+
+        Registry::PluginGone(a);
+        Registry::Set(family, nvngx);
+        Registry::PluginPatched(family, a, "software pacing");
+        Registry::Set(family, plugin);
+        Check(text() == "active: 2 of 2 patches, software pacing", "pacing: provider then plugin names it");
+
+        Registry::PluginGone(&provider);
+        Check(text() == "active: 2 of 2 patches, software pacing", "pacing: another module unloading keeps it");
+        Registry::PluginPatched(family, b, "software pacing");
+        Registry::PluginGone(a);
+        Registry::Set(family, nvngx);
+        Check(text() == "active: 1 of 1 patches, software pacing", "pacing: a second plugin copy keeps it");
+        Registry::PluginGone(b);
+        Check(text() == "active: 1 of 1 patches", "pacing: cleared when the last plugin copy unloads");
+        Registry::Set(family, {});
+    }
+
+    {
+        MfgUnlock::RunOnce once;
+        const bool before = once.Take();
+        once.Request();
+        once.Request();
+        const bool first = once.Take();
+        once.Request(); // a second plugin copy patched later
+        Check(!before && first && !once.Take(), "a job requested again after it ran is not run a second time");
     }
 
     // Story 1c: execute-writecopy (Wine / Proton image pages) and execute-readwrite pages are patchable; the original

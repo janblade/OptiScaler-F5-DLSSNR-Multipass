@@ -172,6 +172,7 @@ nr_skin_scatter_smoke
 nr_skin_scatter_gpu
 nr_skin_mask_shader_smoke -- OptiScaler\shaders\dlssnr\precompile\dlssnr.hlsl --host
 mfgunlock_core_smoke OptiScaler\framegen\mfgunlock\hde\hde64.c
+mfgunlock_status_i18n_smoke
 
 # Not run yet (follow-ups):
 # - nr_interpass_clamp_smoke, nr_multipass_feedback_smoke, nr_skin_shader_smoke crash (0xC0000005) on

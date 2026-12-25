@@ -29,6 +29,10 @@ struct Game
     double limitFps = 0.0;
     double dropsOverFps = 0.0; // V-Sync that drops generated frames over this rate instead of holding the game
     double floorMs = 0.0; // a GPU bound game: no real frame is shorter, the CPU waits out the rest (seen as waits)
+    double waitSeen = 1.0; // share of the time waited that shows in OptiScaler (V-Sync can block the game elsewhere)
+    double dipWorkMs = 0.0; // a short dip: the work per real frame while dipFromMs <= now < dipToMs (0: none)
+    double dipFromMs = 0.0;
+    double dipToMs = 0.0;
 };
 
 struct Frame
@@ -49,7 +53,7 @@ static Frame Run(const Game& g, int count)
     if (g.limitFps > 0.0)
         frame = std::max(frame, (count + 1) * 1000.0 / g.limitFps);
 
-    return { frame, frame - work };
+    return { frame, (frame - work) * g.waitSeen };
 }
 
 struct Result
@@ -58,6 +62,9 @@ struct Result
     int changesLate = 0; // count changes in the second half, a probe (one step less now and then) and its undo apart
     int probeChanges = 0; // the probes of the second half and their undo
     int undos = 0;        // steps down of the second half that did not hold and were taken back
+    int tries = 0;        // the whole run: tries of one step less, each a visible dip when it doesn't hold
+    int most = 0;         // the whole run: most and fewest interpolated frames asked for
+    int fewest = 8;
     double presented = 0.0;
     double lateMs[9] = {}; // time at each count in the second half
 };
@@ -83,6 +90,9 @@ static Result SimCount(const Game& g, double targetFps, int maxCount, int startC
             frameGame.workMs *= 1.0 + jitter * (((seed >> 16) & 0x7fff) / 16383.5 - 1.0);
         }
 
+        if (g.dipWorkMs > 0.0 && now >= g.dipFromMs && now < g.dipToMs)
+            frameGame.workMs = g.dipWorkMs;
+
         const auto f = Run(frameGame, count);
         now += f.frameMs;
 
@@ -98,6 +108,9 @@ static Result SimCount(const Game& g, double targetFps, int maxCount, int startC
             r.undos += dc.LastReason() == XeFG_DynamicCount::Reason::Undo;
         }
 
+        r.tries += next != count && dc.LastReason() == XeFG_DynamicCount::Reason::Probe;
+        r.most = std::max(r.most, next);
+        r.fewest = std::min(r.fewest, next);
         count = next;
     }
 
@@ -248,6 +261,47 @@ int main()
                     r.changesLate);
         Check(r.count >= 1 && r.count <= 2 && r.presented >= 116.0 * 0.83, "steps down under V-Sync");
         Check(r.changesLate <= 1, "settles under V-Sync");
+    }
+
+    std::printf("Dynamic MFG under V-Sync whose wait shows only in part (120 Hz, \"at least\" 116):\n");
+    {
+        // 2X holds the refresh rate (15 ms of work in 16.7 ms). A dip of 2 s takes it to 3X, where half the wait is
+        // seen: over 15% of the frame, yet one step less is expected under the bar.
+        Game g { 13.0, 0.5, 1.0, 120.0 };
+        g.waitSeen = 0.5;
+        g.dipWorkMs = 20.0;
+        g.dipFromMs = 10000.0;
+        g.dipToMs = 12000.0;
+        const auto r = SimCount(g, 116.0, 5, 1, 2, 1, true, 0.0, 180.0);
+        std::printf("    %dX after the dip (most %dX), %d tries, %d late changes\n", r.count + 1, r.most + 1, r.tries,
+                    r.changesLate);
+        Check(r.most == 2, "the dip takes it to 3X");
+        Check(r.count == 1 && r.lateMs[1] >= 89000.0, "back to 2X after the dip, and stays");
+        Check(r.changesLate == 0, "holds still once back");
+
+        // With 1X allowed, on a lighter game: over 15% of the frame shows as waiting at 2X too (below that the older
+        // rule for waits the game doesn't show already tries 1X)
+        Game lighter = g;
+        lighter.workMs = 10.0;
+        const auto off = SimCount(lighter, 116.0, 5, 1, 2, 0, true, 0.0, 180.0);
+        std::printf("    1X allowed: %dX (most %dX, fewest %dX)\n", off.count + 1, off.most + 1, off.fewest + 1);
+        Check(off.most == 2 && off.count == 1 && off.fewest == 1, "1X allowed: back to 2X, never down to 1X");
+
+        // 2X with more than 15% of the frame seen waiting, for 10 minutes: this rule doesn't try 1X
+        Game light { 9.0, 0.5, 1.0, 120.0 };
+        light.waitSeen = 0.5;
+        const auto still = SimCount(light, 116.0, 5, 1, 2, 0, true, 0.0, 600.0);
+        std::printf("    light game, 1X allowed: %dX, %d tries\n", still.count + 1, still.tries);
+        Check(still.count == 1 && still.fewest == 1 && still.tries == 0, "no try of 1X at the refresh rate");
+    }
+    {
+        // A GPU bound game that needs 3X (2X gives 91 fps): the tries of 2X this rule adds back off
+        Game g { 17.0, 0.5, 1.0, 120.0 };
+        g.floorMs = 22.0;
+        const auto r = SimCount(g, 116.0, 5, 2, 2, 1, true, 0.0, 600.0);
+        std::printf("    GPU bound, needs 3X: %dX, %d tries in 10 minutes\n", r.count + 1, r.tries);
+        Check(r.count == 2, "stays at 3X");
+        Check(r.tries <= 5, "a try that fails is made rarely: 5 at most in 10 minutes");
     }
 
     std::printf("Dynamic MFG with noisy frame times:\n");

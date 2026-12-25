@@ -45,8 +45,10 @@
 //    target, the refresh rate or the FPS limit) while the game didn't wait in OptiScaler: then it waits for V-Sync
 //    or a limiter elsewhere and its headroom can't be seen. A GPU bound game's waits also hold the CPU while the GPU
 //    works, so they promise more than the GPU gives; only the wait between tries limits those.
+//  - V-Sync's wait can show only in part, so at the refresh rate a step down is tried whatever the waits show, 15 s
+//    after the last change at the earliest, but not down to 1X. A failed one backs off like any other step down.
 //  - Tries wait 3 s. Each step down keeps its own wait and the presented rate it failed at: after a failure the wait
-//    doubles (quadruples after falling more than 15% short or failing early, up to 60 s), and the step stays
+//    doubles (quadruples after falling more than 15% short or failing early, up to 10 minutes), and the step stays
 //    blocked while the game is no lighter (presents at most 8% more at that count). A step that holds at a lighter
 //    load doesn't clear it, and an up step that helped blocks the step back down at the same load for 20 s.
 //  - Each change is judged on the frames after the 3 still in flight for the old count, for 1.5 s. A step down is
@@ -398,9 +400,12 @@ class XeFG_DynamicCount
         const bool tryDown = canDown && (capTest || hidden || worthTry || lower >= needed * tryShare);
 
         // Held at a cap the game's waits don't show (its own XeLL or AntiLag 2 sleep, a driver cap): try a step less
-        // now and then, as the cap controller does
+        // now and then, as the cap controller does. V-Sync's wait can show only in part, which keeps the expected rate
+        // under the bar for good (most of all when rounding up): at the refresh rate try whatever the waits show, but
+        // not down to 1X, which drops far below it. A try that fails waits longer each time, up to kMaxDownBackoffMs.
         const bool heldAtCap = atCap(target) || atCap(s.limitFps) || atCap(s.refreshFps);
-        const bool capProbe = canDown && heldAtCap && waitShare < kUnseenWaitShare && sinceChange >= kCapProbeMs;
+        const bool waitsUnsure = waitShare < kUnseenWaitShare || (!toOff && atCap(s.refreshFps));
+        const bool capProbe = canDown && heldAtCap && waitsUnsure && sinceChange >= kCapProbeMs;
 
         if (Held(_tryHold, (tryDown || capProbe) && !knownBad, nowMs) >= std::min(down.backoffMs, kTryHoldMs) &&
             sinceChange >= down.backoffMs)

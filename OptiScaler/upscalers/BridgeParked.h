@@ -33,7 +33,7 @@ class Parked
         std::lock_guard lock(_mutex);
 
         // Its device is already gone, nothing can be released on it any more. Counted for Poll's caller to log, a
-        // device created again with the same handle must have been taken off _destroyed first.
+        // device created again with the same handle is taken off _destroyed by Revive.
         if (fence == nullptr || (owner != 0 && _destroyed.contains(owner)))
         {
             _dropped++;
@@ -100,8 +100,16 @@ class Parked
         Run(ready);
     }
 
+    // A device was just created with this handle: what is parked for it from now on is its own. Only the create hook
+    // knows that, a handle in a live list can still be the destroyed device's.
+    void Revive(uint64_t owner)
+    {
+        std::lock_guard lock(_mutex);
+        _destroyed.erase(owner);
+    }
+
     // Devices destroyed without the hook seeing it: nothing of theirs may be released any more. keep: the live
-    // devices, including one just created.
+    // devices.
     void DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
     {
         std::vector<ID3D12Fence*> fences;
@@ -109,8 +117,6 @@ class Parked
         {
             std::lock_guard lock(_mutex);
 
-            // A live device can have the handle of one destroyed before
-            std::erase_if(_destroyed, [&](uint64_t owner) { return keep.contains(owner); });
             std::erase_if(_entries,
                           [&](const Entry& entry)
                           {

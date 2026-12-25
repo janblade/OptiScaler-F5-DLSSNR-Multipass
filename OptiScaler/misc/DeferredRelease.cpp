@@ -93,6 +93,8 @@ void DeferredRelease::ReleaseOwner(uint64_t owner)
         LOG_DEBUG("Released {} deferred objects of a destroyed device", released);
 }
 
+void DeferredRelease::ReviveOwner(uint64_t owner) { BridgeWait::ParkedObjects().Revive(owner); }
+
 static void ReleaseReady(bool present)
 {
     if (State::Instance().isShuttingDown)

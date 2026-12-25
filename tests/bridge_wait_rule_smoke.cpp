@@ -110,8 +110,14 @@ static void TestParked(ID3D12Fence* fence)
     Check(refused.leaked == 0 && refused.freed == 0 && freed == 1, "parked for a destroyed device: never run");
     Check(refused.dropped == 1 && parked.Poll(1000).dropped == 0, "parked for a destroyed device: counted once");
 
-    // The game creates a device that gets the destroyed one's handle: the hook inserts it, then drops the others
+    // A live device list that holds the destroyed handle does not make it parkable again: only the create hook knows
+    // that a new device got the handle
     parked.DropOwnersExcept({ 7 });
+    parked.Park(fence, 31, 7, free, 1000);
+    Check(parked.Poll(1000).dropped == 1 && freed == 1, "destroyed handle kept by the live list: still refused");
+
+    // The game creates a device that gets the destroyed one's handle: the create hook revives it
+    parked.Revive(7);
     parked.Park(fence, 31, 7, free, 1000);
     Check(parked.Poll(1000).freed == 0 && freed == 1, "handle reused: parked again, waits for its fence");
     fence->Signal(31);
@@ -119,8 +125,7 @@ static void TestParked(ID3D12Fence* fence)
     Check(reused.freed == 2 && reused.dropped == 0 && freed == 3,
           "handle reused: freed once the fence passed, with the D3D12 entry still waiting from before");
 
-    // A device destroyed unseen
-    parked.DropOwnersExcept({ 8 });
+    // A device destroyed unseen, its handle later reused: the old entry is gone and never runs
     fence->AddRef();
     const auto references = fence->Release();
     freed = 0;
@@ -129,10 +134,11 @@ static void TestParked(ID3D12Fence* fence)
     parked.DropOwnersExcept({ 8 });
     fence->AddRef();
     Check(fence->Release() == references + 1, "unseen destroyed device: its fence reference is given back");
+    parked.Revive(9);
     fence->Signal(32);
     const auto unseen = parked.Poll(1000);
     Check(unseen.freed == 1 && unseen.leaked == 0 && freed == 1,
-          "unseen destroyed device: dropped, the D3D12 entry still freed");
+          "unseen destroyed device: dropped and not run after a revive, the D3D12 entry still freed");
     fence->AddRef();
     Check(fence->Release() == references, "all parked fence references given back");
 }

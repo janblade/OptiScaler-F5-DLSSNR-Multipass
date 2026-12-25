@@ -3,6 +3,7 @@
 // cl /std:c++20 /EHsc /W4 /O2 tests\bridge_wait_sites_smoke.cpp
 #include <cstdio>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,36 @@ static std::vector<std::string> Body(const std::vector<std::string>& lines, cons
 
     Check(!body.empty(), "cannot find " + signature);
     return body;
+}
+
+// The index of the first line holding text, lines.size() when none does
+static size_t Find(const std::vector<std::string>& lines, const char* text)
+{
+    for (size_t i = 0; i < lines.size(); i++)
+        if (lines[i].find(text) != std::string::npos)
+            return i;
+
+    return lines.size();
+}
+
+// Every text is there, each on a later line than the one before
+static bool InOrder(const std::vector<std::string>& lines, std::initializer_list<const char*> texts)
+{
+    size_t previous = 0;
+    bool first = true;
+
+    for (const char* text : texts)
+    {
+        const auto at = Find(lines, text);
+
+        if (at == lines.size() || (!first && at <= previous))
+            return false;
+
+        previous = at;
+        first = false;
+    }
+
+    return true;
 }
 
 int main()
@@ -113,17 +144,15 @@ int main()
         Check(Count(Body(dx11Input, "NVSDK_NGX_D3D11_EvaluateFeature("), upscaler) == 1,
               std::string("NVNGX_DLSS_Dx11.cpp does not fall back from ") + upscaler);
 
-    // A device created with a destroyed one's handle is live before the others are dropped
+    // A device created with a destroyed one's handle: its stale entries are dropped, then parking for it works again
     const auto hooks = Lines("hooks/Vulkan_Hooks.cpp");
-    size_t insert = 0, drop = 0;
-    for (size_t i = 0; i < hooks.size(); i++)
-    {
-        if (hooks[i].find("_hookedDevices.insert(") != std::string::npos)
-            insert = i;
-        if (hooks[i].find("DeferredRelease::DropOwnersExcept(_hookedDevices)") != std::string::npos)
-            drop = i;
-    }
-    Check(insert > 0 && drop == insert + 1, "Vulkan_Hooks.cpp: insert the new device, then drop the others");
+    Check(InOrder(Body(hooks, "static VkResult hkvkCreateDevice("),
+                  { "DeferredRelease::DropOwnersExcept(_hookedDevices)", "DeferredRelease::ReviveOwner(",
+                    "_hookedDevices.insert(" }),
+          "Vulkan_Hooks.cpp: drop the stale entries, revive the handle, then insert the new device");
+    Check(InOrder(Body(hooks, "static void hkvkDestroyDevice("),
+                  { "_hookedDevices.erase(", "DeferredRelease::ReleaseOwner(" }),
+          "Vulkan_Hooks.cpp: the destroyed device leaves the live list before its closures run, outside the lock");
 
     // The D3D11 swap chain's waits share one reused event too
     const auto swapChain = Lines("with_dx12/dx11_with_dx12_sc.cpp");
@@ -154,7 +183,7 @@ int main()
     const auto retire = Lines("misc/DeferredRelease.cpp");
 
     for (const char* call : { "ParkedObjects().Poll(", "ParkedObjects().ReleaseOwner(",
-                              "ParkedObjects().DropOwnersExcept(" })
+                              "ParkedObjects().DropOwnersExcept(", "ParkedObjects().Revive(" })
         Check(Count(retire, call) == 1, std::string("DeferredRelease.cpp does not call ") + call);
 
     if (failures == 0)

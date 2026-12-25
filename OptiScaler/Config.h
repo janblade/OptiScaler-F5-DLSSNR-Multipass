@@ -1430,6 +1430,9 @@ class Config
     CustomOptional<MfgUnlockMode> MfgUnlockXeFG { MfgUnlock::kDefaultMode };
     CustomOptional<MfgUnlockMode> MfgUnlockRTX40 { MfgUnlock::kDefaultMode };
     CustomOptional<MfgUnlockMode> MfgUnlockRTX2030 { MfgUnlock::kDefaultMode };
+    // [MFGUnlock] SlFlipPin=auto|true|false (auto = true): the Streamline DLSS-G family also pins the plugin's flip
+    // metering state to software pacing. False lifts only the frame ceiling. Read when the plugin loads.
+    CustomOptional<bool> MfgUnlockSlFlipPin { true };
     // [DLSSG] AdaMfgUnlock / AmpereMfgUnlock is still true in the ini: those keys were replaced by [MFGUnlock] RTX40 /
     // RTX2030, and startup says so once. Read only, never saved.
     bool RemovedAdaMfgUnlockSet = false;

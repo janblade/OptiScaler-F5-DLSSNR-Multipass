@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FamilyRtx40.h"
+#include "Provider.h"
 
 // RTX 40 side of the Streamline DLSS-G plugin (sl.dlss_g), two independent derivations that must both succeed:
 //  - the frame-count clamp: `mov edx, N / cmp ecx, edx / cmovb edx, ecx` becomes `cmovb edx, edx` (one ModRM byte), so
@@ -15,7 +16,6 @@
 // Licenses/MFGUnlock_LICENSE.txt.
 namespace MfgUnlock::FamilyRtx40::Streamline
 {
-inline constexpr std::string_view kFlipMarker = "FG1 DLL has been detected";
 inline constexpr uint32_t kFlipWindow = 0x200;
 inline constexpr uint32_t kMinField = 0x100;
 inline constexpr uint32_t kMaxField = 0x20000;
@@ -28,6 +28,8 @@ struct Report
     uint8_t compiledCeiling = 0;
     uint32_t flipField = 0;
     uint8_t flipValue = 0;
+    // False when the caller asked for the frame ceiling alone: the flip metering state is not read or touched.
+    bool flipPinned = true;
     // Zero-initialising register stores to the state, left unpinned: they write 0 (hardware flip metering) and are
     // accepted by the construction pattern only, not a proven order with the pinned stores (see LocateFlip).
     unsigned initialisers = 0;
@@ -386,7 +388,7 @@ inline LocatedPatch MakePatch(std::string name, const ImageView& image, uint32_t
 
 inline void LocateFlip(const ImageView& image, Report& report)
 {
-    const auto reference = FindUniqueStringReference(image, kFlipMarker, true);
+    const auto reference = FindUniqueStringReference(image, Provider::kStreamlineFlipMarker, true);
     if (reference.state != LocateState::Found)
     {
         report.patches.push_back({ "F1 flip metering fallback", reference.state, 0, {}, {} });
@@ -528,9 +530,15 @@ inline void LocateFlip(const ImageView& image, Report& report)
 }
 } // namespace detail
 
-inline Report Locate(const ImageView& image)
+// pinFlip = false lifts the frame ceiling only (C1). The flip metering fallback, its state byte and every store to it
+// are then neither read nor patched, so the plugin keeps whatever flip metering mode it chooses on its own.
+// Idea of an opt-out pin: mavismmg/MFGAdaUnlock-RenoDx@fd738a9 src/addons/mfgunlock/addon_streamline.inl (MIT, the
+// flip patch is opt-in there); dashdogy/MFG-Unlocker@7539537 keeps the wrapper's own metering on RTX 40 above x2
+// (MIT). The code here is ours; see Licenses/MFGUnlock_LICENSE.txt.
+inline Report Locate(const ImageView& image, bool pinFlip = true)
 {
     Report report;
+    report.flipPinned = pinFlip;
     if (!image.IsValid())
     {
         report.failure = "sl.dlss_g must be a valid mapped AMD64 image";
@@ -554,7 +562,8 @@ inline Report Locate(const ImageView& image)
     if (report.patches.back().state != LocateState::Found)
         detail::Fail(report, "C1 frame count clamp: " + std::string(LocateStateName(report.patches.back().state)));
 
-    detail::LocateFlip(image, report);
+    if (pinFlip)
+        detail::LocateFlip(image, report);
     return report;
 }
 

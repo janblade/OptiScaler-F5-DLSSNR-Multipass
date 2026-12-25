@@ -34,6 +34,10 @@
 
 #include <State.h>
 #include <misc/IdentifyGpu.h>
+#include <nvapi/fakenvapi.h>
+#include <nvapi/NvApiTypes.h>
+#include <proxies/KernelBase_Proxy.h>
+#include <proxies/Ntdll_Proxy.h>
 
 #pragma comment(lib, "Bcrypt.lib")
 
@@ -404,10 +408,10 @@ MfgUnlock::FamilyStatus MakeRtx40Status(MfgUnlock::FamilyState state, HMODULE mo
     {
         for (const auto& patch : report->patches)
         {
-            status.patches.push_back({ patch.name, patch.state == MfgUnlock::LocateState::Found
-                                                       ? "found"
-                                                       : std::string(MfgUnlock::FamilyXeFG::LocateStateName(
-                                                             patch.state)) });
+            status.patches.push_back(
+                { patch.name, patch.state == MfgUnlock::LocateState::Found
+                                  ? "found"
+                                  : std::string(MfgUnlock::FamilyXeFG::LocateStateName(patch.state)) });
         }
     }
     return status;
@@ -721,21 +725,90 @@ bool EnableTuringCudaRewrite()
     return InstallCudaHooksIfWanted();
 }
 
+// The driver's report on hardware flip metering (NvAPI_NGX_GetDriverFeatureSupport with
+// NV_NGX_DRIVER_FEATURE_ID_SET_FLIP_CONFIG_V2, both from the NvAPI header in external/nvapi). Log only: nothing here
+// changes what is patched. Asked once per process, from the first present after a Streamline DLSS-G plugin went active
+// (MfgUnlock::OnPresent), on a short thread of its own so NvAPI is never entered from a module load notice or a game
+// thread. NVIDIA's own nvapi64.dll from System32 is loaded for it, as the overlay telemetry does: our fakenvapi
+// answers this query with "supported" whatever the driver says, and the hooked query may not exist yet.
+// Idea (report the driver's support next to the pin): dashdogy/MFG-Unlocker@7539537
+// source/native/xess/standalone_policy.h and xess_mod.cpp (MIT); the code is ours.
+MfgUnlock::RunOnce driverFlipLog;
+
+DWORD WINAPI DriverFlipLogThread(LPVOID)
+{
+    try
+    {
+        ScopedSkipDxgiLoadChecksThisThread skipDxgiLoadChecks {};
+        HMODULE nvapi = NtdllProxy::LoadLibraryExW_Ldr(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (nvapi == nullptr)
+        {
+            LOG_INFO("[MFGUnlock] Driver flip metering: not checked (nvapi64.dll not found)");
+            return 0;
+        }
+        const auto query = reinterpret_cast<PFN_NvApi_QueryInterface>(
+            KernelBaseProxy::GetProcAddress_()(nvapi, "nvapi_QueryInterface"));
+        if (query == nullptr)
+        {
+            LOG_INFO("[MFGUnlock] Driver flip metering: not checked (nvapi64.dll has no query interface)");
+            return 0;
+        }
+        if (query(0x21382138) != nullptr)
+        {
+            LOG_INFO("[MFGUnlock] Driver flip metering: not checked (fakenvapi is in use)");
+            return 0;
+        }
+        const auto initialize = GET_INTERFACE(NvAPI_Initialize, query);
+        const auto initStatus = initialize != nullptr ? initialize() : NVAPI_NO_IMPLEMENTATION;
+        if (initStatus != NVAPI_OK)
+        {
+            LOG_INFO("[MFGUnlock] Driver flip metering: not checked (NvAPI_Initialize failed, status {})",
+                     static_cast<int>(initStatus));
+            return 0;
+        }
+        const auto getSupport = GET_INTERFACE(NvAPI_NGX_GetDriverFeatureSupport, query);
+        if (getSupport == nullptr)
+        {
+            LOG_INFO("[MFGUnlock] Driver flip metering: not checked (this driver has no feature support query)");
+            return 0;
+        }
+        NV_NGX_GET_DRIVER_FEATURE_SUPPORT_PARAMS params {};
+        params.version = NV_NGX_GET_DRIVER_FEATURE_SUPPORT_PARAMS_VER;
+        params.featureCount = 1;
+        params.featureSupportInfo[0].featureId = NV_NGX_DRIVER_FEATURE_ID_SET_FLIP_CONFIG_V2;
+        const auto result = getSupport(&params);
+        if (result != NVAPI_OK)
+            LOG_INFO("[MFGUnlock] Driver flip metering: query failed (NvAPI status {})", static_cast<int>(result));
+        else
+            LOG_INFO("[MFGUnlock] Driver flip metering: {}",
+                     params.featureSupportInfo[0].bSupported != 0 ? "supported" : "not supported");
+    }
+    catch (...)
+    {
+    }
+    return 0;
+}
+
 // Locates every site of one provider: the sl.dlss_g pair, or the nvngx_dlssg gates plus, by tier, the midpoint fix
 // (Ada) or the architecture sites and kernels (RTX 20/30). Reads live module memory; run it through Guarded.
 void LocateRtx40(const MfgUnlock::ImageView& image, bool streamlinePlugin, Rtx40Tier tier,
                  MfgUnlock::FamilyRtx40::Report& report, std::vector<MfgUnlock::PatchOperation>& operations,
-                 std::string& layouts)
+                 std::string& layouts, std::string& flipPin)
 {
     if (streamlinePlugin)
     {
-        const auto slReport = MfgUnlock::FamilyRtx40::Streamline::Locate(image);
+        const auto slReport = MfgUnlock::FamilyRtx40::Streamline::Locate(
+            image, Config::Instance()->MfgUnlockSlFlipPin.value_or_default());
         report.patches = slReport.patches;
         report.failure = slReport.failure;
         if (slReport.Complete())
             operations = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(slReport, image);
-        layouts = "sl.dlss_g compiled ceiling=" + std::to_string(slReport.compiledCeiling) +
-                  " flip field=" + std::to_string(slReport.flipField);
+        flipPin = slReport.flipPinned ? "software pacing" : "plugin's own pacing";
+        layouts = "sl.dlss_g compiled ceiling=" + std::to_string(slReport.compiledCeiling);
+        if (slReport.flipPinned)
+            layouts += " flip field=" + std::to_string(slReport.flipField);
+        else
+            layouts += "; flip metering left to the plugin (SlFlipPin=false)";
         if (slReport.initialisers != 0)
             layouts += " initialisers=" + std::to_string(slReport.initialisers) +
                        " (left unpinned: the constructor stores 0 = hardware flip metering; accepted by the "
@@ -812,6 +885,7 @@ bool DropRtx40Locked(HMODULE module)
     rtx40Families.erase(module);
     rtx40Decided.erase(module);
     turingModules.erase(module);
+    MfgUnlock::StatusRegistry::PluginGone(module);
     // The rewrite only runs while a Turing provider is patched; a reapply turns it back on.
     if (turingModules.empty())
         turingRewriteWanted.store(false, std::memory_order_release);
@@ -852,6 +926,41 @@ void PublishRtx40Inactive(MfgUnlock::FamilyStatus status, bool error, MfgUnlock:
 bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, bool& decided)
 {
     decided = true;
+    // A module admitted only by its folder (NVIDIA's hash-named downloaded / override Streamline plugins) is the plugin
+    // only when its content says so. Anything else in that folder is ignored before any status or log line, and is
+    // looked at again on its next load event.
+    const auto modulePath = GetModulePath(module);
+    size_t mappedSize = 0;
+    bool mappedSizeKnown = false;
+    if (!MfgUnlock::Provider::IsDlssgPath(modulePath) && !MfgUnlock::Provider::IsStreamlineDlssgFileName(modulePath) &&
+        MfgUnlock::Provider::IsStreamlineDlssgFolder(modulePath))
+    {
+        mappedSize = GetMappedImageSize(module);
+        mappedSizeKnown = true;
+        bool isPlugin = false;
+        if (mappedSize != 0)
+            Guarded(
+                [&]
+                {
+                    isPlugin = MfgUnlock::Provider::IsStreamlineDlssgModule(modulePath,
+                                                                            MfgUnlock::ImageView(module, mappedSize));
+                });
+        if (!isPlugin)
+        {
+            static std::mutex noteMutex;
+            static std::set<std::wstring> noted;
+            bool first = false;
+            {
+                std::lock_guard lock(noteMutex);
+                first = noted.insert(modulePath).second;
+            }
+            if (first)
+                LOG_DEBUG("[MFGUnlock] {} is in a Streamline DLSS-G model folder but has no plugin marker; left alone",
+                          wstring_to_string(modulePath));
+            decided = false;
+            return false;
+        }
+    }
     const auto tier = ChooseRtx40Tier(mode, mode2030);
     const auto family = tier == Rtx40Tier::Ada || (tier == Rtx40Tier::None && mode2030 == MfgUnlockMode::Off)
                             ? MfgUnlock::Family::RTX40
@@ -875,7 +984,8 @@ bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, boo
                              false, family, module);
         return false;
     }
-    const size_t mappedSize = GetMappedImageSize(module);
+    if (!mappedSizeKnown)
+        mappedSize = GetMappedImageSize(module);
     if (mappedSize == 0) // data-file or resource load, not a running image
     {
         decided = false;
@@ -883,12 +993,14 @@ bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, boo
     }
 
     const MfgUnlock::ImageView image(module, mappedSize);
-    const bool streamlinePlugin = MfgUnlock::Provider::IsStreamlineDlssgPath(GetModulePath(module));
+    const bool streamlinePlugin =
+        !MfgUnlock::Provider::IsDlssgPath(modulePath) && MfgUnlock::Provider::IsStreamlineDlssgPath(modulePath);
     MfgUnlock::FamilyRtx40::Report report;
     std::vector<MfgUnlock::PatchOperation> operations;
     std::string layouts;
+    std::string flipPin;
     const bool readable =
-        Guarded([&] { LocateRtx40(image, streamlinePlugin, tier, report, operations, layouts); });
+        Guarded([&] { LocateRtx40(image, streamlinePlugin, tier, report, operations, layouts, flipPin); });
     if (!readable)
     {
         report = {};
@@ -954,12 +1066,16 @@ bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, boo
         if (tier == Rtx40Tier::Turing)
             turingModules.insert(module);
         rtx40Families[module] = family;
+        if (streamlinePlugin)
+            MfgUnlock::StatusRegistry::PluginPatched(family, module, flipPin); // the report that decided the patch
     }
 
     // The DLL is hashed and its version read outside rtx40Mutex: that touches the file system and must not block
     // another provider load.
     auto status = MakeRtx40Status(MfgUnlock::FamilyState::Active, module, &report);
     status.failure = layouts;
+    if (streamlinePlugin)
+        driverFlipLog.Request();
     AddModuleMetadata(status);
     PublishRtx40(std::move(status), false, family);
     return true;
@@ -1327,4 +1443,21 @@ void MfgUnlock::OnModuleUnloaded(HMODULE module)
     std::lock_guard lock(xeFgMutex);
     if (xeFgStoodAside.has_value() && (module == xeFgStoodAside->xeFg || module == xeFgStoodAside->xeLl))
         xeFgStoodAside.reset();
+}
+
+void MfgUnlock::OnPresent()
+{
+    if (!driverFlipLog.Take())
+        return;
+
+    // Wine / Proton: dxvk-nvapi creates a DXGI factory inside NvAPI_Initialize, which can soft-lock.
+    if (State::Instance().isRunningOnLinux)
+    {
+        LOG_INFO("[MFGUnlock] Driver flip metering: not checked under Wine/Proton");
+        return;
+    }
+
+    // CreateThread, never std::thread: a failure to start must not throw into the game's present.
+    if (HANDLE thread = CreateThread(nullptr, 0, DriverFlipLogThread, nullptr, 0, nullptr); thread != nullptr)
+        CloseHandle(thread);
 }

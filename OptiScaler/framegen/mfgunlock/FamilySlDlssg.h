@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FamilyRtx40.h"
+#include "Provider.h"
 
 // RTX 40 side of the Streamline DLSS-G plugin (sl.dlss_g), two independent derivations that must both succeed:
 //  - the frame-count clamp: `mov edx, N / cmp ecx, edx / cmovb edx, ecx` becomes `cmovb edx, edx` (one ModRM byte), so
@@ -15,7 +16,6 @@
 // Licenses/MFGUnlock_LICENSE.txt.
 namespace MfgUnlock::FamilyRtx40::Streamline
 {
-inline constexpr std::string_view kFlipMarker = "FG1 DLL has been detected";
 inline constexpr uint32_t kFlipWindow = 0x200;
 inline constexpr uint32_t kMinField = 0x100;
 inline constexpr uint32_t kMaxField = 0x20000;
@@ -386,7 +386,7 @@ inline LocatedPatch MakePatch(std::string name, const ImageView& image, uint32_t
 
 inline void LocateFlip(const ImageView& image, Report& report)
 {
-    const auto reference = FindUniqueStringReference(image, kFlipMarker, true);
+    const auto reference = FindUniqueStringReference(image, Provider::kStreamlineFlipMarker, true);
     if (reference.state != LocateState::Found)
     {
         report.patches.push_back({ "F1 flip metering fallback", reference.state, 0, {}, {} });

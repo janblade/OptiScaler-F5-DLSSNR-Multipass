@@ -404,10 +404,10 @@ MfgUnlock::FamilyStatus MakeRtx40Status(MfgUnlock::FamilyState state, HMODULE mo
     {
         for (const auto& patch : report->patches)
         {
-            status.patches.push_back({ patch.name, patch.state == MfgUnlock::LocateState::Found
-                                                       ? "found"
-                                                       : std::string(MfgUnlock::FamilyXeFG::LocateStateName(
-                                                             patch.state)) });
+            status.patches.push_back(
+                { patch.name, patch.state == MfgUnlock::LocateState::Found
+                                  ? "found"
+                                  : std::string(MfgUnlock::FamilyXeFG::LocateStateName(patch.state)) });
         }
     }
     return status;
@@ -852,6 +852,41 @@ void PublishRtx40Inactive(MfgUnlock::FamilyStatus status, bool error, MfgUnlock:
 bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, bool& decided)
 {
     decided = true;
+    // A module admitted only by its folder (NVIDIA's hash-named downloaded / override Streamline plugins) is the plugin
+    // only when its content says so. Anything else in that folder is ignored before any status or log line, and is
+    // looked at again on its next load event.
+    const auto modulePath = GetModulePath(module);
+    size_t mappedSize = 0;
+    bool mappedSizeKnown = false;
+    if (!MfgUnlock::Provider::IsDlssgPath(modulePath) && !MfgUnlock::Provider::IsStreamlineDlssgFileName(modulePath) &&
+        MfgUnlock::Provider::IsStreamlineDlssgFolder(modulePath))
+    {
+        mappedSize = GetMappedImageSize(module);
+        mappedSizeKnown = true;
+        bool isPlugin = false;
+        if (mappedSize != 0)
+            Guarded(
+                [&]
+                {
+                    isPlugin = MfgUnlock::Provider::IsStreamlineDlssgModule(modulePath,
+                                                                            MfgUnlock::ImageView(module, mappedSize));
+                });
+        if (!isPlugin)
+        {
+            static std::mutex noteMutex;
+            static std::set<std::wstring> noted;
+            bool first = false;
+            {
+                std::lock_guard lock(noteMutex);
+                first = noted.insert(modulePath).second;
+            }
+            if (first)
+                LOG_DEBUG("[MFGUnlock] {} is in a Streamline DLSS-G model folder but has no plugin marker; left alone",
+                          wstring_to_string(modulePath));
+            decided = false;
+            return false;
+        }
+    }
     const auto tier = ChooseRtx40Tier(mode, mode2030);
     const auto family = tier == Rtx40Tier::Ada || (tier == Rtx40Tier::None && mode2030 == MfgUnlockMode::Off)
                             ? MfgUnlock::Family::RTX40
@@ -875,7 +910,8 @@ bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, boo
                              false, family, module);
         return false;
     }
-    const size_t mappedSize = GetMappedImageSize(module);
+    if (!mappedSizeKnown)
+        mappedSize = GetMappedImageSize(module);
     if (mappedSize == 0) // data-file or resource load, not a running image
     {
         decided = false;
@@ -883,7 +919,8 @@ bool DecideRtx40(HMODULE module, MfgUnlockMode mode, MfgUnlockMode mode2030, boo
     }
 
     const MfgUnlock::ImageView image(module, mappedSize);
-    const bool streamlinePlugin = MfgUnlock::Provider::IsStreamlineDlssgPath(GetModulePath(module));
+    const bool streamlinePlugin =
+        !MfgUnlock::Provider::IsDlssgPath(modulePath) && MfgUnlock::Provider::IsStreamlineDlssgPath(modulePath);
     MfgUnlock::FamilyRtx40::Report report;
     std::vector<MfgUnlock::PatchOperation> operations;
     std::string layouts;

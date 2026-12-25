@@ -206,6 +206,9 @@ class ImageView
         return true;
     }
 
+    // Named for its first use; it means "committed, executable, never writable at the section level, and not
+    // writable now". The page itself may be PAGE_EXECUTE_READ or PAGE_EXECUTE_WRITECOPY (a mapped image's code pages
+    // are copy-on-write); PAGE_EXECUTE_READWRITE and everything else is refused.
     bool IsExecutableReadOnly(uint32_t rva, size_t size) const
     {
         if (!_valid || size == 0 || !RvaContains(rva, size))
@@ -241,7 +244,8 @@ class ImageView
         {
             MEMORY_BASIC_INFORMATION info {};
             if (VirtualQuery(reinterpret_cast<const void*>(current), &info, sizeof(info)) != sizeof(info) ||
-                info.State != MEM_COMMIT || (info.Protect & 0xff) != PAGE_EXECUTE_READ ||
+                info.State != MEM_COMMIT ||
+                ((info.Protect & 0xff) != PAGE_EXECUTE_READ && (info.Protect & 0xff) != PAGE_EXECUTE_WRITECOPY) ||
                 (info.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)) != 0)
                 return false;
 

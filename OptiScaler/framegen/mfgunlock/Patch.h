@@ -90,11 +90,15 @@ struct ProtectedRegion
 };
 
 // Code is mapped execute-read; the kernel containers of nvngx_dlssg sit in a read-only, copy-on-write or writable data
-// section depending on the build. Every write is a compare-exchange against the bytes the locator read.
+// section depending on the build. Under Wine / Proton image pages can also be execute-writecopy or execute-readwrite,
+// so those count too. Every write is a compare-exchange against the bytes the locator read, which is what guards
+// against another patcher. The protection VirtualQuery reported is what VirtualProtect is asked to restore; Windows
+// itself reports a written copy-on-write page as private execute-readwrite afterwards.
 inline bool IsPatchableProtection(DWORD protect)
 {
     const DWORD base = protect & 0xff;
-    return base == PAGE_EXECUTE_READ || base == PAGE_READONLY || base == PAGE_WRITECOPY || base == PAGE_READWRITE;
+    return base == PAGE_EXECUTE_READ || base == PAGE_EXECUTE_WRITECOPY || base == PAGE_EXECUTE_READWRITE ||
+           base == PAGE_READONLY || base == PAGE_WRITECOPY || base == PAGE_READWRITE;
 }
 
 inline bool RestoreRegions(std::vector<ProtectedRegion>& regions)

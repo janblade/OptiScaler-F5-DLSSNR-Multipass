@@ -21,6 +21,7 @@
 #include <native/NativeDriverDx12.h>
 #include <native/DxvkSwapchainRule.h>
 #include <native/NativeLowLatency.h>
+#include <framegen/mfgunlock/MfgUnlock.h>
 #include <native/VkPresentBridge.h>
 #include <low_latency/input/input_common.h>
 
@@ -412,6 +413,7 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 
     LOG_DEBUG("{}", State::Instance().frameCount);
     NoteDroppedLogLinesOnPresent();
+    MfgUnlock::OnPresent();
 
     HRESULT presentResult;
 

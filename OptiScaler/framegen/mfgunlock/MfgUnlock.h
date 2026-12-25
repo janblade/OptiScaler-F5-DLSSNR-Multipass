@@ -16,6 +16,8 @@ bool IsProviderModuleName(std::wstring_view name);
 inline constexpr int kXeFGOriginalDefaultMaxInterpolations = 3;
 
 void ObserveProviderModule(HMODULE module);
+// Called from every present. Cheap; does its one-off work (the driver flip metering log line) at most once per process.
+void OnPresent();
 bool PrepareXeFG();
 void RefreshXeFGStatus();
 bool IsXeFGActive();

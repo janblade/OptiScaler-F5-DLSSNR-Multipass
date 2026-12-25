@@ -28,6 +28,8 @@ struct Report
     uint8_t compiledCeiling = 0;
     uint32_t flipField = 0;
     uint8_t flipValue = 0;
+    // False when the caller asked for the frame ceiling alone: the flip metering state is not read or touched.
+    bool flipPinned = true;
     // Zero-initialising register stores to the state, left unpinned: they write 0 (hardware flip metering) and are
     // accepted by the construction pattern only, not a proven order with the pinned stores (see LocateFlip).
     unsigned initialisers = 0;
@@ -528,9 +530,15 @@ inline void LocateFlip(const ImageView& image, Report& report)
 }
 } // namespace detail
 
-inline Report Locate(const ImageView& image)
+// pinFlip = false lifts the frame ceiling only (C1). The flip metering fallback, its state byte and every store to it
+// are then neither read nor patched, so the plugin keeps whatever flip metering mode it chooses on its own.
+// Idea of an opt-out pin: mavismmg/MFGAdaUnlock-RenoDx@fd738a9 src/addons/mfgunlock/addon_streamline.inl (MIT, the
+// flip patch is opt-in there); dashdogy/MFG-Unlocker@7539537 keeps the wrapper's own metering on RTX 40 above x2
+// (MIT). The code here is ours; see Licenses/MFGUnlock_LICENSE.txt.
+inline Report Locate(const ImageView& image, bool pinFlip = true)
 {
     Report report;
+    report.flipPinned = pinFlip;
     if (!image.IsValid())
     {
         report.failure = "sl.dlss_g must be a valid mapped AMD64 image";
@@ -554,7 +562,8 @@ inline Report Locate(const ImageView& image)
     if (report.patches.back().state != LocateState::Found)
         detail::Fail(report, "C1 frame count clamp: " + std::string(LocateStateName(report.patches.back().state)));
 
-    detail::LocateFlip(image, report);
+    if (pinFlip)
+        detail::LocateFlip(image, report);
     return report;
 }
 

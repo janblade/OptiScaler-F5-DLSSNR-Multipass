@@ -42,6 +42,9 @@ struct FamilyStatus
     std::string sha256;
     std::vector<PatchStatus> patches;
     std::string failure;
+    // How the Streamline DLSS-G plugin is paced: "software pacing" (pinned) or "plugin's own pacing"; empty for every
+    // other provider. Shown after the patch count.
+    std::string flipPin;
 };
 
 inline constexpr std::array<std::string_view, static_cast<size_t>(Family::Count)> kFamilyNames = { "XeFG", "RTX 40",
@@ -89,7 +92,8 @@ inline std::string FormatStatus(const FamilyStatus& status)
         size_t found = 0;
         for (const auto& patch : status.patches)
             found += patch.result == "found";
-        return std::format("active: {} of {} patches", found, status.patches.size());
+        return std::format("active: {} of {} patches", found, status.patches.size()) +
+               (status.flipPin.empty() ? std::string() : ", " + status.flipPin);
     }
     case FamilyState::StoodAside:
         return "stood aside: " + status.failure;

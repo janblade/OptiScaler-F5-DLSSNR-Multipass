@@ -14,6 +14,12 @@ comes from mavismmg/MFGAdaUnlock-RenoDx, commit fd738a9
 the override folder), published under the same MIT
 License and notice below (Copyright (c) 2026 ImDreamt). The code is our own.
 
+Two ideas for the Streamline DLSS-G flip metering pin come from mavismmg/MFGAdaUnlock-RenoDx, commit fd738a9
+(src/addons/mfgunlock/addon_streamline.inl: the flip patch is opt-in there) and from dashdogy/MFG-Unlocker, commit
+7539537 (source/native/xess/standalone_policy.h: the driver is asked whether it supports flip metering before
+hardware flip metering is used), published under the MIT License (dashdogy: Copyright (c) 2026 Michael Robles).
+Used in FamilySlDlssg.h and MfgUnlock.cpp as an ini switch and a log line. The code is our own.
+
 ----------------------------------------------------------------------
 
 MIT License
@@ -71,10 +77,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ----------------------------------------------------------------------
 
-The MIT License of dashdogy/MFG-Unlocker (commit 7539537), for the idea
+The MIT License of dashdogy/MFG-Unlocker (commit 7539537), for the two ideas
 taken from it: accepting execute-writecopy and execute-readwrite pages when
-patching (source/native/protected_pointer.h; Patch.h, Image.h). The code is our
-own.
+patching (source/native/protected_pointer.h; Patch.h, Image.h), and asking the
+driver about flip metering support (source/native/xess/standalone_policy.h;
+MfgUnlock.cpp). The code is our own.
 
 MIT License
 

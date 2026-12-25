@@ -830,6 +830,96 @@ int main()
     }
 
     {
+        // Story 4: the flip metering pin can be switched off. Off = the frame ceiling alone, flip byte and stores
+        // untouched; on = exactly the operations of the plain Locate call.
+        SyntheticImage slImage;
+        const MfgUnlock::ImageView slView(slImage.bytes, SyntheticImage::kSize);
+        clearCode(slImage);
+        constexpr char marker[] = "FG1 DLL has been detected: forcing flip-metering off.";
+        std::memcpy(slImage.bytes + 0x3100, marker, sizeof(marker));
+        writeCode(slImage, 0x1000, { 0xba, 0x05, 0x00, 0x00, 0x00, 0x3b, 0xca, 0x0f, 0x42, 0xd1 });
+        slImage.SetLea(0x100a, 0x3100);
+        writeCode(slImage, 0x1011, { 0xc6, 0x83, 0xf8, 0x44, 0x00, 0x00, 0x01 });
+        writeCode(slImage, 0x1018, { 0x40, 0x88, 0xbb, 0xf8, 0x44, 0x00, 0x00 });
+        const auto before = std::vector<std::byte>(slImage.bytes, slImage.bytes + SyntheticImage::kSize);
+
+        const auto off = MfgUnlock::FamilyRtx40::Streamline::Locate(slView, false);
+        Check(off.Complete() && off.patches.size() == 1 && off.compiledCeiling == 5 && !off.flipPinned &&
+                  off.flipField == 0 && off.initialisers == 0,
+              "sl.dlss_g with the pin off is complete with the frame ceiling patch alone");
+        const auto offOperations = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(off, slView);
+        MfgUnlock::AppliedPatchSet patchSet;
+        const bool applied = patchSet.Apply(offOperations).applied;
+        bool onlyCeiling = applied && slImage.bytes[0x1009] == std::byte { 0xd2 };
+        for (size_t index = 0; index < SyntheticImage::kSize; ++index)
+            if (index != 0x1009 && slImage.bytes[index] != before[index])
+                onlyCeiling = false;
+        Check(onlyCeiling, "pin off: only the ceiling byte changes, the flip store and fallback stay as they were");
+        Check(patchSet.Restore().applied && std::equal(before.begin(), before.end(), slImage.bytes),
+              "pin off: restores to the original image");
+
+        // Pin off also tolerates a plugin whose flip stores could not be pinned (it never looks at them).
+        writeCode(slImage, 0x1018, { 0x41, 0x88, 0x87, 0xf8, 0x44, 0x00, 0x00 });
+        Check(!MfgUnlock::FamilyRtx40::Streamline::Locate(slView).Complete() &&
+                  MfgUnlock::FamilyRtx40::Streamline::Locate(slView, false).Complete(),
+              "pin on stands aside on an unpinnable store, pin off does not look at it");
+        writeCode(slImage, 0x1018, { 0x40, 0x88, 0xbb, 0xf8, 0x44, 0x00, 0x00 });
+
+        const auto on = MfgUnlock::FamilyRtx40::Streamline::Locate(slView, true);
+        const auto plain = MfgUnlock::FamilyRtx40::Streamline::Locate(slView);
+        const auto onOps = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(on, slView);
+        const auto plainOps = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(plain, slView);
+        Check(on.Complete() && on.flipPinned && on.patches.size() == 2 && on.flipField == 0x44f8 &&
+                  onOps.size() == plainOps.size() && !onOps.empty(),
+              "pin on is the same set of operations as the default call");
+
+        MfgUnlock::FamilyStatus status;
+        status.state = MfgUnlock::FamilyState::Active;
+        status.patches = { { "C1", "found" } };
+        const std::string plainText = MfgUnlock::FormatStatus(status);
+        status.flipPin = "plugin's own pacing";
+        const std::string pinOff = MfgUnlock::FormatStatus(status);
+        status.flipPin = "software pacing";
+        Check(plainText == "active: 1 of 1 patches" && pinOff == "active: 1 of 1 patches, plugin's own pacing" &&
+                  MfgUnlock::FormatStatus(status) == "active: 1 of 1 patches, software pacing",
+              "status text: the pacing is named only for the Streamline plugin");
+
+        // Every status string the Chinese table carries for these lines must be one FormatStatus really produces, so a
+        // changed count or wording cannot leave a dead translation behind.
+        {
+            const auto text = [&](std::initializer_list<const char*> prefixes, const std::string& line)
+            {
+                for (const char* prefix : prefixes)
+                {
+                    FILE* file = std::fopen("translations/zh-strings.json", "rb");
+                    if (file == nullptr)
+                        return false;
+                    std::string all;
+                    char buffer[65536];
+                    size_t read = 0;
+                    while ((read = std::fread(buffer, 1, sizeof(buffer), file)) != 0)
+                        all.append(buffer, read);
+                    std::fclose(file);
+                    if (all.find(std::string("\"") + prefix + line + "\":") == std::string::npos)
+                        return false;
+                }
+                return true;
+            };
+            MfgUnlock::FamilyStatus software;
+            software.state = MfgUnlock::FamilyState::Active;
+            software.patches = { { "a", "found" }, { "b", "found" } };
+            software.flipPin = "software pacing";
+            MfgUnlock::FamilyStatus own;
+            own.state = MfgUnlock::FamilyState::Active;
+            own.patches = { { "a", "found" } };
+            own.flipPin = "plugin's own pacing";
+            Check(text({ "", "RTX 40: ", "RTX 20/30: " }, MfgUnlock::FormatStatus(software)) &&
+                      text({ "", "RTX 40: ", "RTX 20/30: " }, MfgUnlock::FormatStatus(own)),
+                  "zh-strings.json carries exactly the status strings FormatStatus produces");
+        }
+    }
+
+    {
         // Midpoint fix: one container holding an Ada cubin, a Blackwell PTX and an Ada PTX.
         SyntheticImage image;
         const MfgUnlock::ImageView view(image.bytes, SyntheticImage::kSize);

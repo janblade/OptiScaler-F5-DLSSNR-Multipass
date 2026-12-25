@@ -33,7 +33,7 @@ listed (greyed) so you can see what would load; turn it on to tick or untick fil
 | on, not loaded: a frame generation input is on | Special K is on in the ini but was not loaded this session because a frame generation input is selected (any FG input except DLSSG via Nvngx) |
 | off | a built-in family or loader is switched off for this session |
 | waiting for a provider | the built-in unlock is on, but the game has not loaded the frame generation file it patches yet |
-| active: N of M patches | the built-in unlock patched the provider; N of M patches were found |
+| active: N of M patches | the built-in unlock patched the provider; N of M patches were found. ", software pacing" or ", plugin's own pacing" after it: how a game's Streamline DLSS-G plugin is paced (`SlFlipPin`). |
 | stood aside: reason | the built-in unlock found a provider it does not recognise and left it untouched; the log has a `[MFGUnlock] ...` line with details |
 | not needed | Detect mode: this GPU does not need the unlock |
 | on, not loaded this session | a loader is on but was not needed or not reached (for example the custom amdxc64 on a GPU that is not RDNA 2) |
@@ -55,4 +55,5 @@ DisabledAsi=auto         ; comma separated file names, default none
 XeFG=auto                ; auto/false = off, detect, true = on
 RTX40=auto
 RTX2030=auto
+SlFlipPin=auto           ; ini only: true (default) = software pacing, false = lift only the x3 / x4 ceiling
 ```

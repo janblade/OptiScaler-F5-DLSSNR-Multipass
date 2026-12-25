@@ -140,8 +140,9 @@ class IFeature_VkwDx12 : public virtual IFeature_Vk
 
     void ReleaseSharedResources();
     void ReleaseSharedResource(VK_TEXTURE2D_RESOURCE_C& resource);
-    // Lets the last upscale finish on D3D12
-    void FinishPendingWork();
+    // Lets the last upscale finish on D3D12, false when it did not in time
+    bool FinishPendingWork();
+    void LeakSharedResources();
     void ReleaseSyncResources();
 
     template <typename F, typename Default> auto CallFeature(F&& f, Default&& def)

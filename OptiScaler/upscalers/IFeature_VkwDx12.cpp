@@ -2,6 +2,7 @@
 
 #include "IFeature_VkwDx12.h"
 #include "NgxOptionalDx12Inputs.h"
+#include "BridgeWaitRule.h"
 
 #include <Config.h>
 #include <dlssnr/DlssNr.h>
@@ -1038,26 +1039,27 @@ bool IFeature_VkwDx12::ProcessVulkanTextures(VkCommandBuffer InCmdList, const NV
     if (Dx12Fence->GetCompletedValue() < lastFrameToWaitFor)
     {
         // Only wait for N-1 frame, not current frame
-        Dx12Fence->SetEventOnCompletion(lastFrameToWaitFor, Dx12FenceEvent);
-        if (WaitForSingleObject(Dx12FenceEvent, 1000) != WAIT_OBJECT_0)
-        {
-            // Its command buffer wasn't submitted, D3D12 is still waiting for it
-            size_t aborted = 0;
-            for (auto fence : dx12FenceTextureCopy)
-                aborted += Vulkan_wDx12::AbortPendingSubmissions(fence);
-
-            LOG_WARN("Previous upscale didn't complete, aborted {} pending submits", aborted);
-            waitAborted = aborted > 0;
-
-            // Engine records the next upscale before submitting the previous one, every frame would stall
-            // Nothing to abort means GPU is just slow (shader compiles etc.)
-            if ((waitAborted && ++_abortedWaits >= 3) ||
-                WaitForSingleObject(Dx12FenceEvent, waitAborted ? 1000 : INFINITE) != WAIT_OBJECT_0)
+        const auto late = BridgeWait::WaitForLateUpscale(
+            _abortedWaits,
+            [&](uint32_t ms) { return BridgeWait::Reach(Dx12Fence, Dx12FenceEvent, lastFrameToWaitFor, ms); },
+            [&]()
             {
-                LOG_ERROR("Previous upscale is stuck, changing upscaler");
-                State::Instance().changeBackend[Handle()->Id] = true;
-                return false;
-            }
+                // Its command buffer wasn't submitted, D3D12 is still waiting for it
+                size_t aborted = 0;
+                for (auto fence : dx12FenceTextureCopy)
+                    aborted += Vulkan_wDx12::AbortPendingSubmissions(fence);
+
+                LOG_WARN("Previous upscale didn't complete, aborted {} pending submits", aborted);
+                return aborted;
+            });
+
+        waitAborted = late.aborted;
+
+        if (late.stuck)
+        {
+            LOG_ERROR("Previous upscale is stuck, changing upscaler");
+            State::Instance().changeBackend[Handle()->Id] = true;
+            return false;
         }
     }
 
@@ -1805,18 +1807,61 @@ void IFeature_VkwDx12::AbortPendingInterop(VkCommandBuffer InCmdBuffer, uint32_t
     pendingResourceCopyValue = 0;
 }
 
-void IFeature_VkwDx12::FinishPendingWork()
+bool IFeature_VkwDx12::FinishPendingWork()
 {
     for (auto fence : dx12FenceTextureCopy)
         Vulkan_wDx12::AbortPendingSubmissions(fence);
 
     // Aborted upscales start running on D3D12 now
     if (Dx12CommandQueue != nullptr && Dx12Fence != nullptr && Dx12FenceEvent != nullptr &&
-        Dx12CommandQueue->Signal(Dx12Fence, _frameCount + 1) == S_OK &&
-        Dx12Fence->SetEventOnCompletion(_frameCount + 1, Dx12FenceEvent) == S_OK)
+        Dx12CommandQueue->Signal(Dx12Fence, _frameCount + 1) == S_OK)
     {
-        WaitForSingleObject(Dx12FenceEvent, 1000);
+        // A removed device reads as completed, its objects can go
+        return BridgeWait::Reach(Dx12Fence, Dx12FenceEvent, _frameCount + 1, 1000);
     }
+
+    return true;
+}
+
+// The D3D12 queue never drained: the GPU may still use any of these, so none is freed, now or later. The process keeps
+// them.
+void IFeature_VkwDx12::LeakSharedResources()
+{
+    LOG_ERROR("The D3D12 queue did not finish, keeping the upscaler's GPU objects instead of freeing them");
+
+    for (auto* resource : { &vkColor, &vkMv, &vkOut, &vkDepth, &vkReactive, &vkExp })
+        *resource = {};
+
+    // Aborted upscales' barrier command buffers stay alive with their pool
+    VulkanQueueCommandBuffers.clear();
+
+    for (size_t i = 0; i < VKDX12_BUFFER_COUNT; i++)
+    {
+        vkSemaphoreTextureCopy[i] = VK_NULL_HANDLE;
+        vkSemaphoreCopyBack[i] = VK_NULL_HANDLE;
+        dx12FenceTextureCopy[i] = nullptr;
+        vkSHForTextureCopy[i] = NULL;
+        Dx12CommandList[i] = nullptr;
+        Dx12CommandAllocator[i] = nullptr;
+    }
+
+    Dx12CommandQueue = nullptr;
+    Dx12Fence = nullptr;
+    Dx12FenceEvent = nullptr; // the fence can still signal it
+
+    (void) ColorCopy.release();
+    (void) VelocityCopy.release();
+    (void) DT.release();
+    (void) DepthCopy.release();
+    (void) ReactiveCopy.release();
+    (void) ExpCopy.release();
+    (void) OutCopy.release();
+    (void) OutCopy2.release();
+    (void) FakeHdr.release();
+
+    // The upscaler's own D3D12 objects, and the bridge's device under them
+    (void) dx12Feature.release();
+    _bridgeDevice = nullptr;
 }
 
 void IFeature_VkwDx12::ReleaseSharedResources()
@@ -1824,7 +1869,11 @@ void IFeature_VkwDx12::ReleaseSharedResources()
     LOG_FUNC();
 
     // The objects released below and the D3D12 upscaler destroyed after this can still be in use until then
-    FinishPendingWork();
+    if (!FinishPendingWork())
+    {
+        LeakSharedResources();
+        return;
+    }
 
     // Release Vulkan and D3D12 resources, previous frames on both APIs can still be using them
     ReleaseSharedResource(vkColor);
@@ -2467,14 +2516,23 @@ bool IFeature_VkwDx12::Init(VkInstance InInstance, VkPhysicalDevice InPD, VkDevi
 
                 if (done != nullptr)
                 {
-                    if (initFence->SetEventOnCompletion(1, done) == S_OK)
-                        WaitForSingleObject(done, INFINITE);
-
-                    CloseHandle(done);
+                    if (BridgeWait::Reach(initFence, done, 1, BridgeWait::StuckMs))
+                    {
+                        CloseHandle(done);
+                    }
+                    else
+                    {
+                        // Evaluate would reset allocator 0 under the running work. The fence and event stay: the
+                        // queue can still signal them.
+                        LOG_ERROR("Init: feature creation work did not finish, giving this upscaler up");
+                        SetInit(false);
+                        initFence = nullptr;
+                    }
                 }
             }
 
-            LOG_INFO("Init: feature creation work submitted and waited on");
+            if (IsInited())
+                LOG_INFO("Init: feature creation work submitted and waited on");
         }
 
         SAFE_RELEASE(initFence);

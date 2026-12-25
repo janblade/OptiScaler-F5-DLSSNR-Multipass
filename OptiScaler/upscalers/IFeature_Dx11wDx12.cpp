@@ -1,6 +1,7 @@
 #include <pch.h>
 #include "IFeature_Dx11wDx12.h"
 #include "NgxOptionalDx12Inputs.h"
+#include "BridgeWaitRule.h"
 
 #include <dlssnr/DlssNr.h>
 #include <dlssnr/DlssNr_ExposureScan_Dx11.h>
@@ -86,16 +87,30 @@ bool IFeature_Dx11wDx12::CreateD3D12Objects()
     return true;
 }
 
-void IFeature_Dx11wDx12::ReleaseSharedResources()
+bool IFeature_Dx11wDx12::ReleaseSharedResources()
 {
     // The last upscale can still be running on the GPU, only successful signals update the allocator values
     const auto lastFenceValue =
         *std::max_element(std::begin(Dx12CommandAllocatorFenceValue), std::end(Dx12CommandAllocatorFenceValue));
 
-    if (Dx12Fence != nullptr && Dx12FenceEvent != nullptr && Dx12Fence->GetCompletedValue() < lastFenceValue &&
-        Dx12Fence->SetEventOnCompletion(lastFenceValue, Dx12FenceEvent) == S_OK)
+    // A removed device reads as completed, its objects can go
+    if (Dx12Fence != nullptr && Dx12FenceEvent != nullptr &&
+        !BridgeWait::Reach(Dx12Fence, Dx12FenceEvent, lastFenceValue, 1000))
     {
-        WaitForSingleObject(Dx12FenceEvent, 1000);
+        // The GPU may still use these: forget them without freeing, the process keeps them
+        LOG_ERROR("The last D3D12 upscale did not finish, keeping its GPU objects instead of freeing them");
+
+        for (size_t i = 0; i < DX11WDX12_COMMAND_BUFFER_COUNT; i++)
+        {
+            Dx12CommandList[i] = nullptr;
+            Dx12CommandAllocator[i] = nullptr;
+            Dx12CommandAllocatorFenceValue[i] = 0;
+        }
+
+        Dx12Fence = nullptr;
+        Dx12FenceValue = 0;
+        Dx12FenceEvent = nullptr; // the fence can still signal it
+        return false;
     }
 
     for (size_t i = 0; i < DX11WDX12_COMMAND_BUFFER_COUNT; i++)
@@ -108,7 +123,7 @@ void IFeature_Dx11wDx12::ReleaseSharedResources()
     DeferredRelease::Release(Dx12Fence);
     Dx12FenceValue = 0;
 
-    // The fence can still signal it if the wait above timed out
+    // A wait that timed out earlier can have left a registration on it
     if (Dx12FenceEvent)
     {
         DeferredRelease::Enqueue([event = Dx12FenceEvent]() { CloseHandle(event); });
@@ -116,6 +131,7 @@ void IFeature_Dx11wDx12::ReleaseSharedResources()
     }
 
     // SAFE_RELEASE(Dx12Device);
+    return true;
 }
 
 bool IFeature_Dx11wDx12::ProcessDx11Textures(const NVSDK_NGX_Parameter* InParameters)
@@ -313,14 +329,14 @@ bool IFeature_Dx11wDx12::Init(ID3D11Device* InDevice, ID3D11DeviceContext* InCon
         {
             Dx12CommandAllocatorFenceValue[0] = signalled;
 
-            if (Dx12Fence->GetCompletedValue() < signalled &&
-                Dx12Fence->SetEventOnCompletion(signalled, Dx12FenceEvent) == S_OK)
+            if (!BridgeWait::Reach(Dx12Fence, Dx12FenceEvent, signalled, BridgeWait::StuckMs))
             {
-                WaitForSingleObject(Dx12FenceEvent, INFINITE);
+                // The first Evaluate waits on allocator 0's value again, and fails rather than reset it under this work
+                LOG_ERROR("Init: feature creation work did not finish (fence {})", signalled);
             }
         }
 
-        LOG_INFO("Init: feature creation work submitted and waited on (fence {})", signalled);
+        LOG_INFO("Init: feature creation work submitted (fence {})", signalled);
     }
     else
     {
@@ -855,5 +871,7 @@ IFeature_Dx11wDx12::~IFeature_Dx11wDx12()
     if (State::Instance().isShuttingDown)
         return;
 
-    ReleaseSharedResources();
+    // Not drained: the upscaler's own D3D12 objects may be in use too, keep them
+    if (!ReleaseSharedResources())
+        (void) dx12Feature.release();
 }

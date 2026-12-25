@@ -1022,6 +1022,9 @@
     <ClInclude Include="upscalers\IFeature_VkwDx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="upscalers\BridgeWaitRule.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="shaders\depth_transfer\precompile\dt_Shader_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>

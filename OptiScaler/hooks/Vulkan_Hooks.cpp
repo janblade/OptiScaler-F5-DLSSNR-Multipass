@@ -1342,8 +1342,10 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     if (result == VK_SUCCESS)
     {
         std::scoped_lock lock(_hookedDevicesMutex);
-        DeferredRelease::DropOwnersExcept(_hookedDevices);
+
+        // Inserted first: the handle can be one of a device destroyed before, and parking for it must work again
         _hookedDevices.insert((uint64_t) *pDevice);
+        DeferredRelease::DropOwnersExcept(_hookedDevices);
     }
 
     if (result == VK_SUCCESS && nativeFg != nullptr)

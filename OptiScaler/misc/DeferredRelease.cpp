@@ -99,9 +99,20 @@ static void ReleaseReady(bool present)
         return;
 
     // A stuck bridge's objects, once its fence is reached. Outside the lock: releasing them enqueues here.
-    if (const auto leaked = BridgeWait::ParkedObjects().Poll(GetTickCount64()); leaked > 0)
+    const auto parked = BridgeWait::ParkedObjects().Poll(GetTickCount64());
+
+    if (parked.freed > 0)
+        LOG_INFO("A bridge's late D3D12 work finished, releasing {} sets of its GPU objects", parked.freed);
+
+    if (parked.leaked > 0)
         LOG_ERROR("A bridge's D3D12 work did not finish within {} ms, keeping {} sets of its GPU objects",
-                  BridgeWait::ParkCapMs, leaked);
+                  BridgeWait::ParkCapMs, parked.leaked);
+
+    // A feature released after its VkDevice: nothing can be destroyed on that device any more
+    static bool droppedLogged = false;
+
+    if (parked.dropped > 0 && !std::exchange(droppedLogged, true))
+        LOG_WARN("{} sets of a stuck bridge's GPU objects were for a destroyed device, leaking them", parked.dropped);
 
     std::vector<std::function<void()>> ready;
 

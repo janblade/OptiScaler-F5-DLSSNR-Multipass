@@ -5,6 +5,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // Objects of a Vulkan / D3D11 bridge whose D3D12 work did not finish in time. They are released when their fence gets
@@ -12,8 +13,16 @@
 // is dropped instead leaks what it holds, so it must own nothing through smart pointers.
 namespace BridgeWait
 {
-// Past this the work is not going to finish, the objects stay for the process's life
+// Past this the work is not going to finish, the objects stay for the process's life. An upscaler given up so stays
+// counted in IFeature_Dx12::LiveFeatures.
 constexpr uint32_t ParkCapMs = 60000;
+
+struct PollResult
+{
+    size_t freed = 0;   // entries whose fence passed, released now
+    size_t leaked = 0;  // entries given up on at the cap
+    size_t dropped = 0; // closures refused by Park since the last Poll: their device was already destroyed
+};
 
 class Parked
 {
@@ -23,22 +32,27 @@ class Parked
     {
         std::lock_guard lock(_mutex);
 
-        // Its device is already gone, nothing can be released on it any more
+        // Its device is already gone, nothing can be released on it any more. Counted for Poll's caller to log, a
+        // device created again with the same handle must have been taken off _destroyed first.
         if (fence == nullptr || (owner != 0 && _destroyed.contains(owner)))
+        {
+            _dropped++;
             return;
+        }
 
         fence->AddRef();
         _entries.push_back({ fence, value, owner, now + ParkCapMs, std::move(free) });
     }
 
-    // Releases what its fence allows, returns how many entries were given up on
-    size_t Poll(uint64_t now)
+    // Releases what its fence allows
+    PollResult Poll(uint64_t now)
     {
         std::vector<Entry> ready;
-        size_t leaked = 0;
+        PollResult result;
 
         {
             std::lock_guard lock(_mutex);
+            result.dropped = std::exchange(_dropped, 0);
 
             std::erase_if(_entries,
                           [&](Entry& entry)
@@ -53,13 +67,14 @@ class Parked
                               if (now < entry.deadline)
                                   return false;
 
-                              leaked++;
+                              result.leaked++;
                               return true;
                           });
         }
 
         Run(ready);
-        return leaked;
+        result.freed = ready.size();
+        return result;
     }
 
     // The owner's device is being destroyed and so is idle: its closures run now, whatever their fence says
@@ -85,14 +100,31 @@ class Parked
         Run(ready);
     }
 
-    // Devices destroyed without the hook seeing it: nothing of theirs may be released any more
+    // Devices destroyed without the hook seeing it: nothing of theirs may be released any more. keep: the live
+    // devices, including one just created.
     void DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
     {
-        std::lock_guard lock(_mutex);
+        std::vector<ID3D12Fence*> fences;
 
-        // A live device can have the handle of one destroyed before
-        std::erase_if(_destroyed, [&](uint64_t owner) { return keep.contains(owner); });
-        std::erase_if(_entries, [&](const Entry& entry) { return entry.owner != 0 && !keep.contains(entry.owner); });
+        {
+            std::lock_guard lock(_mutex);
+
+            // A live device can have the handle of one destroyed before
+            std::erase_if(_destroyed, [&](uint64_t owner) { return keep.contains(owner); });
+            std::erase_if(_entries,
+                          [&](const Entry& entry)
+                          {
+                              if (entry.owner == 0 || keep.contains(entry.owner))
+                                  return false;
+
+                              // The closure leaks what it holds, the fence is ours
+                              fences.push_back(entry.fence);
+                              return true;
+                          });
+        }
+
+        for (auto* fence : fences)
+            fence->Release();
     }
 
   private:
@@ -117,6 +149,7 @@ class Parked
     std::mutex _mutex;
     std::vector<Entry> _entries;
     std::unordered_set<uint64_t> _destroyed;
+    size_t _dropped = 0;
 };
 
 inline Parked& ParkedObjects()

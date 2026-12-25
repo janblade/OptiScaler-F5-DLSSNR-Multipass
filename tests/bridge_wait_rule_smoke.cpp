@@ -2,6 +2,7 @@
 // cl /std:c++20 /EHsc /W4 /O2 /IOptiScaler tests\bridge_wait_rule_smoke.cpp
 #include <upscalers/BridgeWaitRule.h>
 #include <upscalers/BridgeParked.h>
+#include <upscalers/BridgeRelease.h>
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -143,6 +144,94 @@ static void TestParked(ID3D12Fence* fence)
     Check(fence->Release() == references, "all parked fence references given back");
 }
 
+static ULONG References(IUnknown* object)
+{
+    object->AddRef();
+    return object->Release();
+}
+
+// The D3D11 bridge's release: a context change keeps the fence and its values, the final one takes them, an undrained
+// one parks. Lists and allocators stay null, the fence is real.
+static void TestReleaseShared(ID3D12Device* device)
+{
+    ID3D12Fence* created = nullptr;
+
+    if (device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&created)) != S_OK)
+    {
+        Check(false, "release: fence");
+        return;
+    }
+
+    const auto baseline = References(created);
+
+    // The bridge's members
+    ID3D12GraphicsCommandList* lists[3] {};
+    ID3D12CommandAllocator* allocators[3] {};
+    uint64_t values[3] { 5, 0, 0 };
+    ID3D12Fence* fence = created;
+    fence->AddRef();
+    HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    const HANDLE createdEvent = event;
+    uint64_t fenceValue = 5;
+
+    int retired = 0, features = 0, featuresTaken = 0;
+    auto retire = [&retired](auto objects, HANDLE retiredEvent)
+    {
+        retired++;
+
+        for (auto* object : objects)
+            if (object != nullptr)
+                object->Release();
+
+        if (retiredEvent != nullptr)
+            CloseHandle(retiredEvent);
+    };
+    auto takeFeature = [&]()
+    {
+        featuresTaken++;
+        return std::function<void()>([&features]() { features++; });
+    };
+
+    BridgeWait::Parked parked;
+
+    // Context change while the last upscale runs
+    Check(!BridgeWait::ReleaseShared(lists, allocators, values, fence, event, fenceValue, false, 20, parked, 1000,
+                                     retire, takeFeature),
+          "release, context change: not drained");
+    Check(fence == created && event == createdEvent && fenceValue == 5, "release, context change: keeps the fence");
+    Check(values[0] == 5 && values[1] == 0 && values[2] == 0, "release, context change: keeps the allocator values");
+    Check(retired == 0 && featuresTaken == 0, "release, context change: parked, the upscaler stays");
+
+    // The bridge goes, newer work queued on the kept fence
+    values[1] = 6;
+    Check(!BridgeWait::ReleaseShared(lists, allocators, values, fence, event, fenceValue, true, 20, parked, 1000,
+                                     retire, takeFeature),
+          "release, final: not drained");
+    Check(fence == nullptr && event == nullptr && fenceValue == 0, "release, final: takes the fence and event");
+    Check(values[0] == 0 && values[1] == 0 && values[2] == 0, "release, final: clears the allocator values");
+    Check(featuresTaken == 1, "release, final: the upscaler is parked too");
+    Check(parked.Poll(1000).freed == 0 && retired == 0 && features == 0, "release: nothing freed before the fence");
+
+    created->Signal(6);
+    Check(parked.Poll(1000).freed == 3 && retired == 2 && features == 1,
+          "release: both sets and the upscaler freed once the fence passed");
+    Check(parked.Poll(1000).freed == 0 && retired == 2 && features == 1, "release: freed once only");
+    Check(References(created) == baseline, "release: every fence reference given back");
+
+    // Drained: freed at once, nothing parked
+    values[0] = 6;
+    fence = created;
+    fence->AddRef();
+    event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    Check(BridgeWait::ReleaseShared(lists, allocators, values, fence, event, fenceValue, true, 20, parked, 1000,
+                                    retire, takeFeature),
+          "release, drained: drained");
+    Check(retired == 3 && featuresTaken == 1 && parked.Poll(1000).freed == 0, "release, drained: freed, not parked");
+    Check(References(created) == baseline, "release, drained: the fence reference given back");
+
+    created->Release();
+}
+
 // The wait itself, against a real fence (WARP)
 static void TestReach()
 {
@@ -199,6 +288,7 @@ static void TestReach()
     Check(BridgeWait::InitWork(fence, event, 3, 50, stuck) && stuck, "stays stuck");
 
     TestParked(fence);
+    TestReleaseShared(device);
 
     CloseHandle(event);
     fence->Release();

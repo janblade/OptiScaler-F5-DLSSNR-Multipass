@@ -3,6 +3,7 @@
 #include "NgxOptionalDx12Inputs.h"
 #include "BridgeWaitRule.h"
 #include "BridgeParked.h"
+#include "BridgeRelease.h"
 
 #include <dlssnr/DlssNr.h>
 #include <dlssnr/DlssNr_ExposureScan_Dx11.h>
@@ -90,36 +91,7 @@ bool IFeature_Dx11wDx12::CreateD3D12Objects()
 
 void IFeature_Dx11wDx12::ReleaseSharedResources(bool withFeature)
 {
-    // The last upscale can still be running on the GPU, only successful signals update the allocator values. After a
-    // context change the fence and the values stay, so this keeps seeing work queued before it.
-    const auto lastFenceValue =
-        *std::max_element(std::begin(Dx12CommandAllocatorFenceValue), std::end(Dx12CommandAllocatorFenceValue));
-
-    // A removed device reads as completed, its objects can go
-    const bool drained = Dx12Fence == nullptr || Dx12FenceEvent == nullptr ||
-                         BridgeWait::Reach(Dx12Fence, Dx12FenceEvent, lastFenceValue, 1000);
-    auto* fence = Dx12Fence;
-
-    std::array<IUnknown*, DX11WDX12_COMMAND_BUFFER_COUNT * 2 + 1> objects {};
-    HANDLE event = nullptr;
-
-    for (size_t i = 0; i < DX11WDX12_COMMAND_BUFFER_COUNT; i++)
-    {
-        objects[i * 2] = std::exchange(Dx12CommandList[i], nullptr);
-        objects[i * 2 + 1] = std::exchange(Dx12CommandAllocator[i], nullptr);
-    }
-
-    // A context change keeps them: the new lists' waits and the final release must still see the old work, else a
-    // fence starting again at 0 reads as drained and the upscaler goes while parked lists that use it are queued
-    if (withFeature)
-    {
-        std::fill(std::begin(Dx12CommandAllocatorFenceValue), std::end(Dx12CommandAllocatorFenceValue), 0);
-        objects[DX11WDX12_COMMAND_BUFFER_COUNT * 2] = std::exchange(Dx12Fence, nullptr);
-        event = std::exchange(Dx12FenceEvent, nullptr);
-        Dx12FenceValue = 0;
-    }
-
-    auto release = [objects, event]() mutable
+    auto retire = [](auto objects, HANDLE event)
     {
         for (auto& object : objects)
             DeferredRelease::Release(object);
@@ -129,23 +101,15 @@ void IFeature_Dx11wDx12::ReleaseSharedResources(bool withFeature)
             DeferredRelease::Enqueue([event]() { CloseHandle(event); });
     };
 
+    auto takeFeature = [this]() { return BridgeWait::DeleteOnOwnThread(dx12Feature.release(), nullptr); };
+
     // SAFE_RELEASE(Dx12Device);
-    if (drained)
+    if (!BridgeWait::ReleaseShared(Dx12CommandList, Dx12CommandAllocator, Dx12CommandAllocatorFenceValue, Dx12Fence,
+                                   Dx12FenceEvent, Dx12FenceValue, withFeature, 1000, BridgeWait::ParkedObjects(),
+                                   GetTickCount64(), retire, takeFeature))
     {
-        release();
-        return;
+        LOG_ERROR("The last D3D12 upscale did not finish, parking its GPU objects until it does");
     }
-
-    LOG_ERROR("The last D3D12 upscale did not finish, parking its GPU objects until it does");
-
-    auto& parked = BridgeWait::ParkedObjects();
-    const auto now = GetTickCount64();
-
-    // The upscaler's own D3D12 objects are in use too. After a context change it stays, and keeps working.
-    if (withFeature)
-        parked.Park(fence, lastFenceValue, 0, BridgeWait::DeleteOnOwnThread(dx12Feature.release(), nullptr), now);
-
-    parked.Park(fence, lastFenceValue, 0, release, now);
 }
 
 bool IFeature_Dx11wDx12::ProcessDx11Textures(const NVSDK_NGX_Parameter* InParameters)

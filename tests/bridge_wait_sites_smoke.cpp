@@ -95,7 +95,8 @@ int main()
         size_t parks; // the release of a bridge whose last upscale did not finish
     };
 
-    for (const auto& [name, parks] : { Bridge { "IFeature_VkwDx12", 3 }, Bridge { "IFeature_Dx11wDx12", 2 } })
+    // The D3D11 bridge's release parks in upscalers/BridgeRelease.h, checked below
+    for (const auto& [name, parks] : { Bridge { "IFeature_VkwDx12", 3 }, Bridge { "IFeature_Dx11wDx12", 0 } })
     {
         const auto source = Lines("upscalers/" + name + ".cpp");
         const auto header = Lines("upscalers/" + name + ".h");
@@ -108,7 +109,8 @@ int main()
         Check(Count(header, "BridgeWait::Inited(_workStuck,") == 1, name + ".h: IsInited says so");
         Check(Count(source, "parked.Park(") == parks, name + ".cpp: an undrained release parks, update this test");
         Check(Count(source, "if (_workStuck)") == 1, name + ".cpp: Init of a given up upscaler returns at once");
-        Check(Count(source, "dx12Feature.release()") == Count(source, "DeleteOnOwnThread(dx12Feature.release()"),
+        Check(Count(source, "dx12Feature.release()") == Count(source, "DeleteOnOwnThread(dx12Feature.release()") &&
+                  Count(source, "dx12Feature.release()") > 0,
               name + ".cpp: the upscaler is leaked");
     }
 
@@ -132,10 +134,13 @@ int main()
               Count(textures, "State::Instance().changeBackend[Handle()->Id] = true;") >= 1,
           "the D3D11 bridge's failed allocator wait replaces it");
 
-    // A context change keeps the fence and its values: a fence starting again at 0 reads as drained
+    // The release runs the tested helper; a context change keeps the fence and its values
     const auto release = Body(d3d11, "void IFeature_Dx11wDx12::ReleaseSharedResources(");
-    Check(Count(release, "Dx12CommandAllocatorFenceValue[i] = 0") == 0 && Count(release, "if (withFeature)") == 2,
-          "the D3D11 bridge's context change keeps its fence");
+    Check(Count(release, "BridgeWait::ReleaseShared(") == 1 && Count(release, "std::exchange(Dx12Fence") == 0,
+          "the D3D11 bridge's release runs BridgeWait::ReleaseShared");
+
+    const auto releaseHelper = Lines("upscalers/BridgeRelease.h");
+    Check(Count(releaseHelper, "parked.Park(") == 2, "BridgeRelease.h: an undrained release parks, update this test");
 
     // The D3D11 caller replaces every bridge upscaler that stops being inited
     const auto dx11Input = Lines("inputs/NVNGX_DLSS_Dx11.cpp");

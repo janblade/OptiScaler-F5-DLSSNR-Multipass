@@ -52,7 +52,7 @@ The binary quirk patch that keeps Kingdom Come: Deliverance II's native HDR10 ou
 
 ## XeFG Dynamic MFG
 
-Dynamic MFG for the XeFG output (the multiplier picked every frame to follow a target frame rate, and "Use as FPS limit") is ported from [upstream OptiScaler](https://github.com/optiscaler/OptiScaler) (GPL-3.0), by Michael Robles (@dashdogy), commits `b7536f77` and `071bb0a6`, with the menu from FakeMichau's `b35346e9`. Its count controllers are taken as they are; the hooks are adapted to this fork's frame cap (one cap value fed to every limiter path, PlanCap keeping who holds it). Trying a step down at the refresh rate when V-Sync's wait shows only in part is ported from [Rimliya's OptiScaler-MFG](https://github.com/Rimliya/OptiScaler-MFG) (GPL-3.0), commit `045092fc` by Michael Robles (@dashdogy).
+Dynamic MFG for the XeFG output (the multiplier picked every frame to follow a target frame rate, and "Use as FPS limit") is ported from [upstream OptiScaler](https://github.com/optiscaler/OptiScaler) (GPL-3.0), by Michael Robles (@dashdogy), commits `b7536f77` and `071bb0a6`, with the menu from FakeMichau's `b35346e9`. Its count controllers are taken from there and changed here since (a failed step down waits up to 10 minutes, and the refresh rate step down below); the hooks are adapted to this fork's frame cap (one cap value fed to every limiter path, PlanCap keeping who holds it). Trying a step down at the refresh rate when V-Sync's wait shows only in part is ported from [Rimliya's OptiScaler-MFG](https://github.com/Rimliya/OptiScaler-MFG) (GPL-3.0), commit `045092fc` by Michael Robles (@dashdogy).
 
 ## Streamline dual-runtime isolation
 

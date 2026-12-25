@@ -1,6 +1,7 @@
 #pragma once
 
-// Ported from upstream OptiScaler (Dynamic MFG, Michael Robles, b7536f77 / 071bb0a6), rules and constants unchanged.
+// Ported from upstream OptiScaler (Dynamic MFG, Michael Robles, b7536f77 / 071bb0a6), changed here since: a failed
+// step down waits up to 10 minutes, and a step down is tried at the refresh rate (Michael Robles, 045092fc).
 // Fed by XeFG_Dx12::Dispatch; host test tests/xefg_dynamic_count_smoke.cpp.
 
 #include <algorithm>
@@ -46,7 +47,9 @@
 //    or a limiter elsewhere and its headroom can't be seen. A GPU bound game's waits also hold the CPU while the GPU
 //    works, so they promise more than the GPU gives; only the wait between tries limits those.
 //  - V-Sync's wait can show only in part, so at the refresh rate a step down is tried whatever the waits show, 15 s
-//    after the last change at the earliest, but not down to 1X. A failed one backs off like any other step down.
+//    after the last change at the earliest, but not down to 1X and not while the FPS limit holds that rate too. Such
+//    a step counts as held only after 60 s: an up step before then is a failed step down, so a load that swings
+//    doesn't clear the wait each time it is light.
 //  - Tries wait 3 s. Each step down keeps its own wait and the presented rate it failed at: after a failure the wait
 //    doubles (quadruples after falling more than 15% short or failing early, up to 10 minutes), and the step stays
 //    blocked while the game is no lighter (presents at most 8% more at that count). A step that holds at a lighter
@@ -73,7 +76,10 @@ class XeFG_DynamicCount
         double frameMs = 0.0;    // real frame interval
         double waitMs = 0.0;     // part of it the game waited in OptiScaler (low latency / FPS limiter sleep, present)
         double targetFps = 0.0;  // presented frames per second wanted
-        double refreshFps = 0.0; // the display refresh rate, a V-Sync cap, 0 if unknown
+        // The display refresh rate, a V-Sync cap, 0 if unknown. The rules for it go by the presented rate alone, so
+        // they also apply with V-Sync off while the rate sits there; V-Sync at a fraction of it (every 2nd refresh) is
+        // not covered.
+        double refreshFps = 0.0;
         double limitFps = 0.0;   // OptiScaler's FPS limit, 0 if none
         int maxCount = 1;        // most interpolated frames allowed
         int currentCount = 1;    // interpolated frames in use
@@ -200,6 +206,16 @@ class XeFG_DynamicCount
             _upHold = Hold {};
         }
 
+        // A step down on trial that has stood long enough has held
+        for (int from = 1; from < kSteps; ++from)
+        {
+            if (Step& step = _steps[from]; step.trialSinceMs >= 0.0 && nowMs - step.trialSinceMs >= kTrialStandsMs)
+            {
+                step.trialSinceMs = -1.0;
+                DownHeld(from - 1, step.trialBefore);
+            }
+        }
+
         // A change is judged on the frames after the ones still in flight for the old count; nothing else is decided
         // meanwhile.
         if (_check != Check::None)
@@ -276,7 +292,7 @@ class XeFG_DynamicCount
                     LearnFree(count, capped);
 
                 if (_check == Check::Down)
-                    DownHeld(count);
+                    DownHeld(count, _checkBefore);
                 else
                     UpHeld(count, mean, nowMs);
             }
@@ -303,7 +319,10 @@ class XeFG_DynamicCount
                     return count;
 
                 Learn(count, mean);
-                DownHeld(count);
+
+                // One on trial has only passed its first check
+                if (StepFrom(count + 1).trialSinceMs < 0.0)
+                    DownHeld(count, _checkBefore);
 
                 if (unreached)
                     LearnCap(mean, nowMs);
@@ -356,10 +375,7 @@ class XeFG_DynamicCount
 
             if (nowMs - _lowSinceMs >= kHoldUpMs && sinceChange >= kMinUpGapMs)
             {
-                // So soon after a step down, that step down didn't hold after all.
-                if (_lastDownMs >= 0.0 && nowMs - _lastDownMs < kDownHoldsMs && _lastDownFrom == count + 1)
-                    FailedDown(count + 1, nowMs, false, _lastDownBefore);
-
+                UpAfterDown(count, nowMs);
                 return Change(count + 1, nowMs, Reason::Up, Check::Up, presented);
             }
         }
@@ -401,15 +417,23 @@ class XeFG_DynamicCount
 
         // Held at a cap the game's waits don't show (its own XeLL or AntiLag 2 sleep, a driver cap): try a step less
         // now and then, as the cap controller does. V-Sync's wait can show only in part, which keeps the expected rate
-        // under the bar for good (most of all when rounding up): at the refresh rate try whatever the waits show, but
-        // not down to 1X, which drops far below it. A try that fails waits longer each time, up to kMaxDownBackoffMs.
+        // under the bar for good (most of all when rounding up): at the refresh rate try whatever the waits show. A try
+        // that fails waits longer each time, up to kMaxDownBackoffMs. Not where the FPS limit holds that rate too (its
+        // wait is all seen). Not down to 1X, a known limit: a very light game could hold the refresh rate at 1X.
         const bool heldAtCap = atCap(target) || atCap(s.limitFps) || atCap(s.refreshFps);
-        const bool waitsUnsure = waitShare < kUnseenWaitShare || (!toOff && atCap(s.refreshFps));
+        const bool waitsUnsure = waitShare < kUnseenWaitShare || (!toOff && atCap(s.refreshFps) && !atCap(s.limitFps));
         const bool capProbe = canDown && heldAtCap && waitsUnsure && sinceChange >= kCapProbeMs;
 
         if (Held(_tryHold, (tryDown || capProbe) && !knownBad, nowMs) >= std::min(down.backoffMs, kTryHoldMs) &&
             sinceChange >= down.backoffMs)
         {
+            // Asked for only by the refresh rate rule: on trial
+            if (!tryDown && waitShare >= kUnseenWaitShare)
+            {
+                down.trialSinceMs = nowMs;
+                down.trialBefore = presented;
+            }
+
             return Change(count - 1, nowMs, Reason::Probe, Check::Down, presented);
         }
 
@@ -429,6 +453,8 @@ class XeFG_DynamicCount
         _tryHold = Hold {};
         _upHold = Hold {};
         _lastDownMs = -1.0;
+        for (auto& step : _steps)
+            step.trialSinceMs = -1.0;
         _check = Check::None;
         _fresh = true;
         _hitchRun = 0;
@@ -477,6 +503,7 @@ class XeFG_DynamicCount
     static constexpr double kCheckMinMs = 400.0;
     static constexpr double kCheckMs = 1500.0;
     static constexpr double kDownHoldsMs = 10000.0;
+    static constexpr double kTrialStandsMs = 60000.0; // a step down tried at the refresh rate has held after this
     static constexpr double kTryShare = 0.75;
     static constexpr double kTryShareLearned = 0.95;
     static constexpr double kWorth = 0.3;            // share of a free frame's rate a generated frame has to earn
@@ -567,10 +594,7 @@ class XeFG_DynamicCount
 
         if (Held(_upHold, up, nowMs) >= kHoldUpMs && sinceChange >= kMinUpGapMs)
         {
-            // So soon after a step down, that step down didn't hold after all.
-            if (_lastDownMs >= 0.0 && nowMs - _lastDownMs < kDownHoldsMs && _lastDownFrom == count + 1)
-                FailedDown(count + 1, nowMs, false, _lastDownBefore);
-
+            UpAfterDown(count, nowMs);
             return Change(count + 1, nowMs, Reason::Up, Check::Up, presented);
         }
 
@@ -623,10 +647,19 @@ class XeFG_DynamicCount
     }
 
     // A step down holds where it failed before: that failure is history. One that holds at a lighter load leaves it.
-    void DownHeld(int count)
+    void DownHeld(int count, double before)
     {
-        if (Step& held = StepFrom(count + 1); held.failFps <= 0.0 || _checkBefore <= held.failFps * kLighter)
+        if (Step& held = StepFrom(count + 1); held.failFps <= 0.0 || before <= held.failFps * kLighter)
             held = Step {};
+    }
+
+    // An up step soon after the step down to this count, or while that one is on trial: it didn't hold after all
+    void UpAfterDown(int count, double nowMs)
+    {
+        if (_lastDownMs >= 0.0 && nowMs - _lastDownMs < kDownHoldsMs && _lastDownFrom == count + 1)
+            FailedDown(count + 1, nowMs, false, _lastDownBefore);
+        else if (const Step& step = StepFrom(count + 1); step.trialSinceMs >= 0.0)
+            FailedDown(count + 1, nowMs, false, step.trialBefore);
     }
 
     // Lowest presented rate, as a share of the target, the band of count n holds: (n + 1) / (n + 1.8 + o)
@@ -659,6 +692,8 @@ class XeFG_DynamicCount
         double backoffMs = kMinBackoffMs;
         double blockedUntilMs = 0.0;
         double failFps = 0.0; // presented at this count when its step down failed
+        double trialSinceMs = -1.0; // a step down tried at the refresh rate, not held yet
+        double trialBefore = 0.0;   // presented at this count before it
     };
 
     static constexpr int kSteps = 9; // counts 0 - 8
@@ -672,6 +707,7 @@ class XeFG_DynamicCount
         step.backoffMs = std::min(step.backoffMs * (farShort ? 4.0 : 2.0), kMaxDownBackoffMs);
         step.blockedUntilMs = nowMs + step.backoffMs;
         step.failFps = fromFps;
+        step.trialSinceMs = -1.0;
         _lastDownMs = -1.0;
     }
 

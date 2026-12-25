@@ -10,6 +10,7 @@
 #include "../OptiScaler/framegen/mfgunlock/Patch.h"
 #include "../OptiScaler/framegen/mfgunlock/Status.h"
 #include "../OptiScaler/framegen/mfgunlock/Mode.h"
+#include "../OptiScaler/framegen/mfgunlock/Provider.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +35,22 @@ void Check(bool passed, const char* message)
 }
 
 bool AcceptAnchor(const MfgUnlock::ImageView&, uint32_t, void*) { return true; }
+
+// One writable page in a section of the test program's own image, seeded with the bytes the execute-writecopy test
+// patches. Image pages are what Wine / Proton report as execute-writecopy while nothing has written to them.
+struct alignas(0x1000) ImagePage
+{
+    unsigned char bytes[0x1000];
+};
+constexpr ImagePage MakeImagePage()
+{
+    ImagePage page {};
+    page.bytes[0x10] = 0xAB;
+    page.bytes[0x11] = 0xCD;
+    return page;
+}
+#pragma section(".mfgtst", read, write)
+__declspec(allocate(".mfgtst")) ImagePage gImagePage = MakeImagePage();
 
 bool RejectAnchor(const MfgUnlock::ImageView&, uint32_t, void*) { return false; }
 
@@ -813,6 +830,62 @@ int main()
     }
 
     {
+        // Story 4: the flip metering pin can be switched off. Off = the frame ceiling alone, flip byte and stores
+        // untouched; on = exactly the operations of the plain Locate call.
+        SyntheticImage slImage;
+        const MfgUnlock::ImageView slView(slImage.bytes, SyntheticImage::kSize);
+        clearCode(slImage);
+        constexpr char marker[] = "FG1 DLL has been detected: forcing flip-metering off.";
+        std::memcpy(slImage.bytes + 0x3100, marker, sizeof(marker));
+        writeCode(slImage, 0x1000, { 0xba, 0x05, 0x00, 0x00, 0x00, 0x3b, 0xca, 0x0f, 0x42, 0xd1 });
+        slImage.SetLea(0x100a, 0x3100);
+        writeCode(slImage, 0x1011, { 0xc6, 0x83, 0xf8, 0x44, 0x00, 0x00, 0x01 });
+        writeCode(slImage, 0x1018, { 0x40, 0x88, 0xbb, 0xf8, 0x44, 0x00, 0x00 });
+        const auto before = std::vector<std::byte>(slImage.bytes, slImage.bytes + SyntheticImage::kSize);
+
+        const auto off = MfgUnlock::FamilyRtx40::Streamline::Locate(slView, false);
+        Check(off.Complete() && off.patches.size() == 1 && off.compiledCeiling == 5 && !off.flipPinned &&
+                  off.flipField == 0 && off.initialisers == 0,
+              "sl.dlss_g with the pin off is complete with the frame ceiling patch alone");
+        const auto offOperations = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(off, slView);
+        MfgUnlock::AppliedPatchSet patchSet;
+        const bool applied = patchSet.Apply(offOperations).applied;
+        bool onlyCeiling = applied && slImage.bytes[0x1009] == std::byte { 0xd2 };
+        for (size_t index = 0; index < SyntheticImage::kSize; ++index)
+            if (index != 0x1009 && slImage.bytes[index] != before[index])
+                onlyCeiling = false;
+        Check(onlyCeiling, "pin off: only the ceiling byte changes, the flip store and fallback stay as they were");
+        Check(patchSet.Restore().applied && std::equal(before.begin(), before.end(), slImage.bytes),
+              "pin off: restores to the original image");
+
+        // Pin off also tolerates a plugin whose flip stores could not be pinned (it never looks at them).
+        writeCode(slImage, 0x1018, { 0x41, 0x88, 0x87, 0xf8, 0x44, 0x00, 0x00 });
+        Check(!MfgUnlock::FamilyRtx40::Streamline::Locate(slView).Complete() &&
+                  MfgUnlock::FamilyRtx40::Streamline::Locate(slView, false).Complete(),
+              "pin on stands aside on an unpinnable store, pin off does not look at it");
+        writeCode(slImage, 0x1018, { 0x40, 0x88, 0xbb, 0xf8, 0x44, 0x00, 0x00 });
+
+        const auto on = MfgUnlock::FamilyRtx40::Streamline::Locate(slView, true);
+        const auto plain = MfgUnlock::FamilyRtx40::Streamline::Locate(slView);
+        const auto onOps = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(on, slView);
+        const auto plainOps = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(plain, slView);
+        Check(on.Complete() && on.flipPinned && on.patches.size() == 2 && on.flipField == 0x44f8 &&
+                  onOps.size() == plainOps.size() && !onOps.empty(),
+              "pin on is the same set of operations as the default call");
+
+        MfgUnlock::FamilyStatus status;
+        status.state = MfgUnlock::FamilyState::Active;
+        status.patches = { { "C1", "found" } };
+        const std::string plainText = MfgUnlock::FormatStatus(status);
+        status.flipPin = "plugin's own pacing";
+        const std::string pinOff = MfgUnlock::FormatStatus(status);
+        status.flipPin = "software pacing";
+        Check(plainText == "active: 1 of 1 patches" && pinOff == "active: 1 of 1 patches, plugin's own pacing" &&
+                  MfgUnlock::FormatStatus(status) == "active: 1 of 1 patches, software pacing",
+              "status text: the pacing is named only for the Streamline plugin");
+    }
+
+    {
         // Midpoint fix: one container holding an Ada cubin, a Blackwell PTX and an Ada PTX.
         SyntheticImage image;
         const MfgUnlock::ImageView view(image.bytes, SyntheticImage::kSize);
@@ -1248,6 +1321,318 @@ int main()
         Check(!MfgUnlock::FamilyRtx40::Fatbin::Locate(fatView, MfgUnlock::FamilyRtx40::Fatbin::Target::Ampere)
                    .Complete(),
               "CollectAmpere rejects a container that already has an image for another architecture");
+    }
+
+    // Story 1a: the Streamline plugin is also found by folder and content (hash-named downloaded / override copies).
+    {
+        namespace P = MfgUnlock::Provider;
+        Check(P::IsStreamlineDlssgPath(L"C:\\Game\\sl.dlss_g.dll") && P::IsStreamlineDlssgFileName(L"C:\\Game\\SL.DLSS_G.DLL"),
+              "path: the plugin file name still matches, any case");
+        Check(P::IsStreamlineDlssgPath(L"C:\\ProgramData\\NVIDIA\\NGX\\models\\sl_dlss_g_0\\versions\\134273\\files\\"
+                                       L"3a9f.dll") &&
+                  !P::IsStreamlineDlssgFileName(L"C:\\ProgramData\\NVIDIA\\NGX\\models\\sl_dlss_g_0\\versions\\1\\files\\3a9f.dll"),
+              "path: a hash-named plugin in the downloaded folder matches by folder, not by name");
+        Check(P::IsStreamlineDlssgPath(L"C:\\ProgramData\\NVIDIA\\NGX\\models\\sl_dlss_g_override_0\\versions\\2\\files\\x.dll"),
+              "path: the app-override folder matches");
+        Check(P::IsStreamlineDlssgPath(L"c:/programdata/nvidia/ngx/MODELS/SL_DLSS_G_0/versions/3/files/x.dll") &&
+                  P::IsStreamlineDlssgPath(L"C:\\\\ProgramData\\\\NVIDIA\\NGX\\models\\\\sl_dlss_g_0\\x.dll"),
+              "path: forward slashes, mixed case and doubled separators match");
+        Check(!P::IsStreamlineDlssgPath(L"C:\\NGX\\models\\sl_dlss_0\\versions\\1\\files\\x.dll") &&
+                  !P::IsStreamlineDlssgPath(L"C:\\NGX\\models\\sl_dlss_d_0\\versions\\1\\files\\x.dll") &&
+                  !P::IsStreamlineDlssgPath(L"C:\\NGX\\models\\sl_dlss_g_0x\\versions\\1\\files\\x.dll") &&
+                  !P::IsStreamlineDlssgPath(L"C:\\NGX\\models\\xsl_dlss_g_0\\x.dll") &&
+                  !P::IsStreamlineDlssgPath(L"C:\\NGX\\sl_dlss_g_0\\x.dll") &&
+                  !P::IsStreamlineDlssgPath(L"C:\\Game\\sl.dlss_g.dll.bak"),
+              "path: look-alike folders and file names do not match");
+        Check(!P::IsStreamlineDlssgPath(L"C:\\NGX\\models\\dlssg\\versions\\1\\files\\x.dll") &&
+                  P::IsDlssgPath(L"C:\\NGX\\models\\dlssg\\versions\\1\\files\\x.dll"),
+              "path: the nvngx_dlssg folder stays its own provider kind");
+
+        SyntheticImage withMarker;
+        SyntheticImage withoutMarker;
+        if (withMarker.bytes == nullptr || withoutMarker.bytes == nullptr)
+        {
+            std::puts("FAIL: could not allocate synthetic PE image");
+            return 1;
+        }
+        const auto text = P::kStreamlineFlipMarker;
+        std::memcpy(withMarker.bytes + 0x3100, text.data(), text.size());
+        const MfgUnlock::ImageView markedView(withMarker.bytes, SyntheticImage::kSize);
+        const MfgUnlock::ImageView plainView(withoutMarker.bytes, SyntheticImage::kSize);
+        Check(P::HasStreamlineDlssgMarker(markedView) && !P::HasStreamlineDlssgMarker(plainView),
+              "marker: the flip-metering fallback text is found in a readable section, absent otherwise");
+        Check(!P::HasNgxMarker(markedView) && P::kStreamlineFlipMarker == "FG1 DLL has been detected",
+              "marker: the Streamline marker is not the nvngx_dlssg marker");
+        const MfgUnlock::ImageView emptyView(nullptr, 0);
+        Check(!P::HasStreamlineDlssgMarker(emptyView), "marker: an invalid image has none");
+    }
+
+    // One rule for "is this module the Streamline plugin" (Provider::IsStreamlineDlssgModule), four cases plus the
+    // nvngx_dlssg exclusion.
+    {
+        namespace P = MfgUnlock::Provider;
+        SyntheticImage marked;
+        SyntheticImage plain;
+        const auto text = P::kStreamlineFlipMarker;
+        std::memcpy(marked.bytes + 0x3100, text.data(), text.size());
+        const MfgUnlock::ImageView markedView(marked.bytes, SyntheticImage::kSize);
+        const MfgUnlock::ImageView plainView(plain.bytes, SyntheticImage::kSize);
+        const std::wstring folder = L"C:\\ProgramData\\NVIDIA\\NGX\\models\\sl_dlss_g_0\\versions\\1\\files\\ab12.dll";
+        const std::wstring overrideFolder =
+            L"C:\\ProgramData\\NVIDIA\\NGX\\models\\sl_dlss_g_override_0\\versions\\1\\files\\ab12.dll";
+        Check(P::IsStreamlineDlssgModule(folder, markedView) && P::IsStreamlineDlssgModule(overrideFolder, markedView),
+              "module rule: a model folder with the marker is the plugin");
+        Check(!P::IsStreamlineDlssgModule(folder, plainView) && !P::IsStreamlineDlssgModule(overrideFolder, plainView),
+              "module rule: a model folder without the marker is not");
+        Check(P::IsStreamlineDlssgModule(L"C:\\Game\\sl.dlss_g.dll", plainView),
+              "module rule: the file name alone is enough, as before");
+        Check(!P::IsStreamlineDlssgModule(L"C:\\Game\\other.dll", markedView) &&
+                  !P::IsStreamlineDlssgModule(L"C:\\NGX\\models\\sl_dlss_g_0x\\ab12.dll", markedView),
+              "module rule: the marker outside the model folders does not count");
+        Check(!P::IsStreamlineDlssgModule(L"C:\\NGX\\models\\sl_dlss_g_0\\nvngx_dlssg.dll", markedView),
+              "module rule: an nvngx_dlssg path is never the plugin");
+    }
+
+    // Story 1c: a Wine / Proton .text page reports execute-writecopy, and execute-readwrite once written; the locators
+    // must still read it, as long as the image says the section is not writable.
+    {
+        SyntheticImage built;
+        const auto put = [&](size_t offset, std::initializer_list<uint8_t> code)
+        {
+            DWORD previous = 0;
+            VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_READWRITE, &previous);
+            size_t cursor = offset;
+            for (const uint8_t value : code)
+                built.bytes[cursor++] = static_cast<std::byte>(value);
+            VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READ, &previous);
+        };
+        put(0x1000, { 0xcc, 0xcc, 0xcc });
+        constexpr char marker[] = "FG1 DLL has been detected: forcing flip-metering off.";
+        std::memcpy(built.bytes + 0x3100, marker, sizeof(marker));
+        put(0x1000, { 0xba, 0x05, 0x00, 0x00, 0x00, 0x3b, 0xca, 0x0f, 0x42, 0xd1 });
+        built.SetLea(0x100a, 0x3100);
+        put(0x1011, { 0xc6, 0x83, 0xf8, 0x44, 0x00, 0x00, 0x01 });
+        put(0x1018, { 0x40, 0x88, 0xbb, 0xf8, 0x44, 0x00, 0x00 });
+
+        HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_EXECUTE_READWRITE, 0,
+                                            static_cast<DWORD>(SyntheticImage::kSize), nullptr);
+        void* seed = mapping != nullptr ? MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0) : nullptr;
+        if (seed != nullptr)
+        {
+            std::memcpy(seed, built.bytes, SyntheticImage::kSize);
+            UnmapViewOfFile(seed);
+        }
+        void* copyView = seed != nullptr ? MapViewOfFile(mapping, FILE_MAP_COPY | FILE_MAP_EXECUTE, 0, 0, 0) : nullptr;
+        Check(copyView != nullptr, "execute-writecopy synthetic image mapped");
+        if (copyView != nullptr)
+        {
+            DWORD previous = 0;
+            Check(VirtualProtect(static_cast<std::byte*>(copyView) + 0x1000, 0x1000, PAGE_EXECUTE_WRITECOPY, &previous) !=
+                      FALSE,
+                  ".text page set to execute-writecopy");
+            const MfgUnlock::ImageView copyImage(copyView, SyntheticImage::kSize);
+            const auto report = MfgUnlock::FamilyRtx40::Streamline::Locate(copyImage);
+            Check(report.Complete() && report.patches.size() == 2 && report.flipField == 0x44f8,
+                  "sl.dlss_g clamp and flip store are located on an execute-writecopy .text page");
+            UnmapViewOfFile(copyView);
+        }
+        if (mapping != nullptr)
+            CloseHandle(mapping);
+
+        const MfgUnlock::ImageView view(built.bytes, SyntheticImage::kSize);
+        const auto clean = MfgUnlock::FamilyRtx40::Streamline::Locate(view);
+        const auto sameSites = [&](const MfgUnlock::FamilyRtx40::Streamline::Report& report)
+        {
+            return report.Complete() && report.patches.size() == clean.patches.size() &&
+                   std::equal(report.patches.begin(), report.patches.end(), clean.patches.begin(),
+                              [](const auto& a, const auto& b) { return a.rva == b.rva; });
+        };
+
+        // A code page Wine / Proton reports as written: apply, restore and locate again, all on execute-readwrite.
+        DWORD previous = 0;
+        VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &previous);
+        {
+            const auto first = MfgUnlock::FamilyRtx40::Streamline::Locate(view);
+            MfgUnlock::AppliedPatchSet set;
+            const auto operations = MfgUnlock::FamilyRtx40::Streamline::BuildOperations(first, view);
+            Check(!operations.empty() && set.Apply(operations).applied && set.Restore().applied,
+                  "the located patches apply and restore on an execute-readwrite .text page");
+            Check(sameSites(MfgUnlock::FamilyRtx40::Streamline::Locate(view)),
+                  "apply, restore, locate again: the same sites on the written page");
+        }
+        VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READ, &previous);
+
+        // Our own export detour, written before the scan: a jmp over the start of another function, padded with int3.
+        // Its displacement holds the flip state's offset, which must not read as a store to it.
+        const IMAGE_RUNTIME_FUNCTION_ENTRY functions[] = { { 0x1000, 0x1020, 0x2100 }, { 0x1100, 0x1120, 0x2100 } };
+        std::memcpy(built.bytes + 0x2000, functions, sizeof(functions));
+        const DWORD pdataSize = sizeof(functions);
+        std::memcpy(built.bytes + 0x98 + offsetof(IMAGE_OPTIONAL_HEADER64, DataDirectory) +
+                        IMAGE_DIRECTORY_ENTRY_EXCEPTION * sizeof(IMAGE_DATA_DIRECTORY) +
+                        offsetof(IMAGE_DATA_DIRECTORY, Size),
+                    &pdataSize, sizeof(pdataSize));
+        put(0x1100, { 0xe9, 0xf8, 0x44, 0x00, 0x00, 0xcc, 0xcc, 0xcc, 0xc3 });
+        VirtualProtect(built.bytes + 0x1000, 0x1000, PAGE_EXECUTE_READWRITE, &previous);
+        Check(sameSites(MfgUnlock::FamilyRtx40::Streamline::Locate(view)),
+              "written page, locate again: the same sites beside a detour on an execute-readwrite .text page");
+
+        // The same pages are refused when the image says the section is writable.
+        auto* characteristics = built.bytes + 0x98 + sizeof(IMAGE_OPTIONAL_HEADER64) +
+                                offsetof(IMAGE_SECTION_HEADER, Characteristics);
+        DWORD flags = 0;
+        std::memcpy(&flags, characteristics, sizeof(flags));
+        flags |= IMAGE_SCN_MEM_WRITE;
+        std::memcpy(characteristics, &flags, sizeof(flags));
+        Check(!view.IsExecutableReadOnly(0x1000, 0x1000) &&
+                  !MfgUnlock::FamilyRtx40::Streamline::Locate(view).Complete(),
+              "a section the header marks writable is refused");
+    }
+
+    // The family has one status slot: the plugin's pacing stays on it while that plugin copy is patched.
+    {
+        using Registry = MfgUnlock::StatusRegistry;
+        const auto family = MfgUnlock::Family::RTX2030;
+        const int pluginA = 0, pluginB = 0, provider = 0;
+        const void* a = &pluginA;
+        const void* b = &pluginB;
+        MfgUnlock::FamilyStatus plugin;
+        plugin.state = MfgUnlock::FamilyState::Active;
+        plugin.patches = { { "C1", "found" }, { "F", "found" } };
+        MfgUnlock::FamilyStatus nvngx;
+        nvngx.state = MfgUnlock::FamilyState::Active;
+        nvngx.patches = { { "G1", "found" } };
+        const auto text = [&] { return MfgUnlock::FormatStatus(Registry::Get(family)); };
+
+        Registry::PluginPatched(family, a, "software pacing");
+        Registry::Set(family, plugin);
+        Registry::Set(family, nvngx);
+        Check(text() == "active: 1 of 1 patches, software pacing", "pacing: plugin then provider keeps it");
+
+        Registry::PluginGone(a);
+        Registry::Set(family, nvngx);
+        Registry::PluginPatched(family, a, "software pacing");
+        Registry::Set(family, plugin);
+        Check(text() == "active: 2 of 2 patches, software pacing", "pacing: provider then plugin names it");
+
+        Registry::PluginGone(&provider);
+        Check(text() == "active: 2 of 2 patches, software pacing", "pacing: another module unloading keeps it");
+        Registry::PluginPatched(family, b, "software pacing");
+        Registry::PluginGone(a);
+        Registry::Set(family, nvngx);
+        Check(text() == "active: 1 of 1 patches, software pacing", "pacing: a second plugin copy keeps it");
+        Registry::PluginGone(b);
+        Check(text() == "active: 1 of 1 patches", "pacing: cleared when the last plugin copy unloads");
+        Registry::Set(family, {});
+    }
+
+    {
+        MfgUnlock::RunOnce once;
+        const bool before = once.Take();
+        once.Request();
+        once.Request();
+        const bool first = once.Take();
+        once.Request(); // a second plugin copy patched later
+        Check(!before && first && !once.Take(), "a job requested again after it ran is not run a second time");
+    }
+
+    // Story 1c: execute-writecopy (Wine / Proton image pages) and execute-readwrite pages are patchable; the original
+    // protection comes back exactly, and the expected-bytes check stays the guard.
+    {
+        const auto protectionOf = [](const void* address)
+        {
+            MEMORY_BASIC_INFORMATION info {};
+            return VirtualQuery(address, &info, sizeof(info)) == sizeof(info) ? info.Protect : 0UL;
+        };
+        // Exact for every page that stays observable after a write. On Windows a copy-on-write page that has been
+        // written reads back as private execute-readwrite whatever it was set to, so for the execute-writecopy case
+        // "back" also accepts that report (the original is what the code asks VirtualProtect for).
+        const auto isBack = [&](const void* address, DWORD original)
+        {
+            const DWORD now = protectionOf(address);
+            return now == original || (original == PAGE_EXECUTE_WRITECOPY && now == PAGE_EXECUTE_READWRITE);
+        };
+        const auto roundTrip = [&](std::byte* page, DWORD expectedProtection, const char* label, bool seeded)
+        {
+            const std::string name = label;
+            const DWORD before = protectionOf(page);
+            Check(before == expectedProtection, (name + ": test page has the protection under test").c_str());
+            // A write through a copy-on-write view makes the page private (and readwrite), so that view arrives seeded.
+            if (!seeded)
+            {
+                page[0x10] = std::byte { 0xAB };
+                page[0x11] = std::byte { 0xCD };
+            }
+            MfgUnlock::PatchOperation operation;
+            operation.address = page + 0x10;
+            operation.expected = { std::byte { 0xAB }, std::byte { 0xCD } };
+            operation.replacement = { std::byte { 0x12 }, std::byte { 0x34 } };
+            MfgUnlock::AppliedPatchSet set;
+            const auto applied = set.Apply(std::span<const MfgUnlock::PatchOperation>(&operation, 1));
+            Check(applied.applied && set.IsActive() && page[0x10] == std::byte { 0x12 } &&
+                      page[0x11] == std::byte { 0x34 },
+                  (name + ": applies on this protection").c_str());
+            Check(isBack(page, before), (name + ": protection is back after applying").c_str());
+            const auto restored = set.Restore();
+            Check(restored.applied && !set.IsActive() && page[0x10] == std::byte { 0xAB } &&
+                      page[0x11] == std::byte { 0xCD } && isBack(page, before),
+                  (name + ": restores the bytes and the original protection").c_str());
+
+            // A foreign patcher changed the bytes: stand aside, nothing written, protection untouched.
+            {
+                // The page may be read-only or execute-read now: raise it for this one write, then put it back.
+                DWORD ignored = 0;
+                VirtualProtect(page, 0x1000, PAGE_EXECUTE_READWRITE, &ignored);
+                page[0x10] = std::byte { 0x77 };
+                VirtualProtect(page, 0x1000, before, &ignored);
+            }
+            const auto foreign = MfgUnlock::ApplyTransaction(std::span<const MfgUnlock::PatchOperation>(&operation, 1));
+            Check(!foreign.applied && foreign.failedIndexValid && page[0x10] == std::byte { 0x77 } &&
+                      isBack(page, before),
+                  (name + ": different bytes stand aside, page unchanged").c_str());
+        };
+
+        auto* rwx = static_cast<std::byte*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT,
+                                                         PAGE_EXECUTE_READWRITE));
+        Check(rwx != nullptr, "execute-readwrite test page allocated");
+        if (rwx != nullptr)
+        {
+            roundTrip(rwx, PAGE_EXECUTE_READWRITE, "execute-readwrite", false);
+            VirtualFree(rwx, 0, MEM_RELEASE);
+        }
+
+        // Pages whose original protection differs from the execute-readwrite the patcher raises to, and which stay
+        // observable after a write: the restore must put back exactly that value (a restore that always wrote
+        // execute-readwrite would fail here).
+        for (const DWORD wanted : { PAGE_EXECUTE_READ, PAGE_READONLY })
+        {
+            auto* page = static_cast<std::byte*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+            Check(page != nullptr, "private test page allocated");
+            if (page == nullptr)
+                continue;
+            page[0x10] = std::byte { 0xAB };
+            page[0x11] = std::byte { 0xCD };
+            DWORD previous = 0;
+            VirtualProtect(page, 0x1000, wanted, &previous);
+            roundTrip(page, wanted, wanted == PAGE_EXECUTE_READ ? "execute-read" : "readonly", true);
+            Check(protectionOf(page) == wanted, "exact protection comes back on a private page");
+            VirtualFree(page, 0, MEM_RELEASE);
+        }
+
+        // A page of the test program's own image: untouched, it reports execute-writecopy once asked for it, and it
+        // can still be raised to execute-readwrite like the game's pages.
+        auto* imagePage = reinterpret_cast<std::byte*>(&gImagePage);
+        DWORD previousProtection = 0;
+        Check(VirtualProtect(imagePage, sizeof(gImagePage), PAGE_EXECUTE_WRITECOPY, &previousProtection) != FALSE,
+              "execute-writecopy image page set up");
+        roundTrip(imagePage, PAGE_EXECUTE_WRITECOPY, "execute-writecopy", true);
+
+        Check(MfgUnlock::detail::IsPatchableProtection(PAGE_EXECUTE_WRITECOPY) &&
+                  MfgUnlock::detail::IsPatchableProtection(PAGE_EXECUTE_READWRITE) &&
+                  MfgUnlock::detail::IsPatchableProtection(PAGE_EXECUTE_READ) &&
+                  !MfgUnlock::detail::IsPatchableProtection(PAGE_NOACCESS) &&
+                  !MfgUnlock::detail::IsPatchableProtection(PAGE_EXECUTE),
+              "protections: execute-writecopy and execute-readwrite join the patchable set, no-access and execute-only do "
+              "not");
     }
 
     {

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <framegen/mfgunlock/MfgUnlock.h>
 
 #include "Vulkan_Hooks.h"
 
@@ -1523,6 +1524,7 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
     // Finished Picture: the game's submits from here on are for a later frame than this present
     DlssNr::FinishedVk::BeginPresent();
     NoteDroppedLogLinesOnPresent();
+    MfgUnlock::OnPresent();
 
     // The device this present is on: the queue's own, not the last one the game made. A game that makes more devices after
     // its swapchain (probes) leaves _device and _PD on one of those.

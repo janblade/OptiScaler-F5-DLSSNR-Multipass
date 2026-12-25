@@ -133,9 +133,11 @@ bool CheckModule(const std::filesystem::path& path)
         std::puts("  provider: nvngx_dlssg");
         isDlssg = true;
     }
-    else if (MfgUnlock::Provider::IsStreamlineDlssgPath(path.wstring()))
+    else if (MfgUnlock::Provider::IsStreamlineDlssgModule(path.wstring(), image))
     {
-        std::puts("  provider: sl.dlss_g");
+        // The unlock's own rule: file name sl.dlss_g.dll, or a model folder plus the marker text.
+        const bool byName = MfgUnlock::Provider::IsStreamlineDlssgFileName(path.wstring());
+        std::printf("  provider: sl.dlss_g (%s)\n", byName ? "by file name" : "hash-named, in a model folder, by marker text");
         const auto report = MfgUnlock::FamilyRtx40::Streamline::Locate(image);
         std::printf("  sl.dlss_g compiled ceiling=%u flip field=0x%X value=%u\n", report.compiledCeiling,
                     report.flipField, report.flipValue);
@@ -155,13 +157,18 @@ bool CheckModule(const std::filesystem::path& path)
         FreeLibrary(module);
         return report.Complete();
     }
+    else if (MfgUnlock::Provider::HasStreamlineDlssgMarker(image))
+        std::puts("  provider: has the sl.dlss_g marker text but is outside the model folders and not named "
+                  "sl.dlss_g.dll: the unlock ignores it");
     else if (MfgUnlock::Provider::HasNgxMarker(image))
     {
         std::puts("  provider: nvngx_dlssg (renamed or cached)");
         isDlssg = true;
     }
     else
-        std::puts("  provider: unclassified");
+        std::printf("  provider: unclassified%s\n", MfgUnlock::Provider::IsStreamlineDlssgFolder(path.wstring())
+                                                      ? " (in a Streamline model folder, no marker: the unlock ignores it)"
+                                                      : "");
 
     bool result = true;
     if (isDlssg)

@@ -172,6 +172,8 @@ nr_skin_stability_gpu
 nr_skin_scatter_smoke
 nr_skin_scatter_gpu
 nr_skin_mask_shader_smoke -- OptiScaler\shaders\dlssnr\precompile\dlssnr.hlsl --host
+mfgunlock_core_smoke OptiScaler\framegen\mfgunlock\hde\hde64.c
+mfgunlock_status_i18n_smoke
 
 # Not run yet (follow-ups):
 # - nr_interpass_clamp_smoke, nr_multipass_feedback_smoke, nr_skin_shader_smoke crash (0xC0000005) on
@@ -180,6 +182,6 @@ nr_skin_mask_shader_smoke -- OptiScaler\shaders\dlssnr\precompile\dlssnr.hlsl --
 # - Shader tests that compare with a reference shader from an old commit (nr_colour_encoding_shader_smoke,
 #   nr_depth_fade_shader_smoke, nr_proxy_curves_shader_smoke, nr_lut_white_point_shader_smoke): need a
 #   step that writes the reference with git show.
-# - Tests that need extra OptiScaler sources (most *_gpu tests, nr_native_producer_gpu, mfgunlock_core_smoke,
+# - Tests that need extra OptiScaler sources (most *_gpu tests, nr_native_producer_gpu,
 #   nr_residual_*): add their sources from the build line at the top of each file.
 # - Tools, not tests: mfgunlock_*_probe/_survey/_refs, streamline_*_stress, streamline_dual_runtime_smoke.

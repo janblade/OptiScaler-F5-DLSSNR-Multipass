@@ -87,6 +87,38 @@ static bool InOrder(const std::vector<std::string>& lines, std::initializer_list
     return true;
 }
 
+// The '{ }' block around the first line holding text takes a lock, and after is only reached once that block closed
+static bool LockedBlockEndsBefore(const std::vector<std::string>& lines, const char* text, const char* after)
+{
+    const auto at = Find(lines, text);
+
+    if (at == lines.size())
+        return false;
+
+    bool locked = false;
+    int depth = 0;
+
+    for (size_t i = at; i-- > 0 && depth <= 0;)
+    {
+        for (const char c : lines[i])
+            depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+
+        if (depth <= 0)
+            locked = locked || lines[i].find("lock_guard") != std::string::npos ||
+                     lines[i].find("unique_lock") != std::string::npos ||
+                     lines[i].find("scoped_lock") != std::string::npos;
+    }
+
+    depth = 0;
+    size_t i = at + 1;
+
+    for (; i < lines.size() && depth >= 0; i++)
+        for (const char c : lines[i])
+            depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+
+    return locked && depth < 0 && Find(lines, after) >= i && Find(lines, after) < lines.size();
+}
+
 int main()
 {
     struct Bridge
@@ -128,8 +160,15 @@ int main()
 
     const auto d3d11 = Lines("upscalers/IFeature_Dx11wDx12.cpp");
     const auto textures = Body(d3d11, "bool IFeature_Dx11wDx12::ProcessDx11Textures(");
-    Check(Count(d3d11, "_workStuck = true;") == 1 && Count(textures, "_workStuck = true;") == 1,
+    const auto evaluate = Body(d3d11, "bool IFeature_Dx11wDx12::Evaluate(");
+    Check(Count(d3d11, "_workStuck = true;") == 2 && Count(textures, "_workStuck = true;") == 1,
           "the D3D11 bridge's failed allocator wait marks the upscaler");
+    // Otherwise every Evaluate repeats the release and the failing recreate, and the upscaler is never replaced
+    const std::vector<std::string> recreate(evaluate.begin() + Find(evaluate, "if (!CreateD3D12Objects())"),
+                                            evaluate.begin() + Find(evaluate, "Dx11DeviceContext = dc"));
+    Check(Count(recreate, "_workStuck = true;") == 1 &&
+              InOrder(recreate, { "if (!CreateD3D12Objects())", "_workStuck = true;", "return false;" }),
+          "the D3D11 bridge's failed recreate gives the bridge up");
     // The D3D11 caller picks the fallback (NVNGX_DLSS_Dx11.cpp), the bridge only gives up
     Check(Count(textures, "newBackend = Upscaler::FSR22") == 0,
           "the D3D11 bridge's failed allocator wait chooses a fallback, the D3D11 caller owns that");
@@ -142,8 +181,7 @@ int main()
     const auto releaseHelper = Lines("upscalers/BridgeRelease.h");
     Check(Count(releaseHelper, "parked.Park(") == 2, "BridgeRelease.h: an undrained release parks, update this test");
 
-    // A failed recreate after a context change is tried again on the next Evaluate
-    const auto evaluate = Body(d3d11, "bool IFeature_Dx11wDx12::Evaluate(");
+    // A context change that could not be completed never counts as taken
     Check(InOrder(evaluate, { "CreateD3D12Objects()", "Dx11DeviceContext = dc" }),
           "the D3D11 bridge takes the new context only once its D3D12 objects are made");
 
@@ -165,8 +203,8 @@ int main()
                   { "DeferredRelease::DropOwnersExcept(_hookedDevices)", "DeferredRelease::ReviveOwner(",
                     "_hookedDevices.insert(" }),
           "Vulkan_Hooks.cpp: drop the stale entries, revive the handle, then insert the new device");
-    Check(InOrder(Body(hooks, "static void hkvkDestroyDevice("),
-                  { "_hookedDevices.erase(", "DeferredRelease::ReleaseOwner(" }),
+    Check(LockedBlockEndsBefore(Body(hooks, "static void hkvkDestroyDevice("), "_hookedDevices.erase(",
+                                "DeferredRelease::ReleaseOwner("),
           "Vulkan_Hooks.cpp: the destroyed device leaves the live list before its closures run, outside the lock");
 
     // The D3D11 swap chain's waits share one reused event too

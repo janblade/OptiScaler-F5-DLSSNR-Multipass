@@ -295,7 +295,9 @@ bool IFeature_Dx11wDx12::Init(ID3D11Device* InDevice, ID3D11DeviceContext* InCon
         // is what Dx12CommandAllocatorFenceValue is for, and ProcessDx11Textures already honours it.
         const UINT64 signalled = ++Dx12FenceValue;
 
-        if (Dx12CommandQueue->Signal(Dx12Fence, signalled) == S_OK)
+        const bool signalOk = Dx12CommandQueue->Signal(Dx12Fence, signalled) == S_OK;
+
+        if (signalOk)
         {
             Dx12CommandAllocatorFenceValue[0] = signalled;
 
@@ -309,8 +311,10 @@ bool IFeature_Dx11wDx12::Init(ID3D11Device* InDevice, ID3D11DeviceContext* InCon
 
         if (IsInited())
             LOG_INFO("Init: feature creation work submitted (fence {})", signalled);
-        else if (!_workStuck)
+        else if (!_workStuck && signalOk)
             LOG_WARN("Init: feature creation failed, its recorded work was submitted (fence {})", signalled);
+        else if (!_workStuck)
+            LOG_WARN("Init: feature creation failed, its recorded work was submitted but the signal failed");
     }
     else
     {
@@ -345,11 +349,13 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
         LOG_WARN("Dx11DeviceContext changed!");
         ReleaseSharedResources();
 
-        // Taken only once its objects are made: a failed recreate is tried again on the next Evaluate instead of
-        // running with null allocators
         if (!CreateD3D12Objects())
         {
-            LOG_ERROR("Failed to recreate Dx11wDx12 D3D12 objects after context change");
+            // Trying again every frame would repeat the release and the failure with the upscaler still reading as
+            // inited. Not inited now, so the D3D11 caller picks the fallback in this same call.
+            LOG_ERROR("Failed to recreate Dx11wDx12 D3D12 objects after context change, giving the bridge up");
+            _workStuck = true;
+
             if (dc != nullptr)
                 dc->Release();
             return false;

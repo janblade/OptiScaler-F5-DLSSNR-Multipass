@@ -142,6 +142,11 @@ int main()
     const auto releaseHelper = Lines("upscalers/BridgeRelease.h");
     Check(Count(releaseHelper, "parked.Park(") == 2, "BridgeRelease.h: an undrained release parks, update this test");
 
+    // A failed recreate after a context change is tried again on the next Evaluate
+    const auto evaluate = Body(d3d11, "bool IFeature_Dx11wDx12::Evaluate(");
+    Check(InOrder(evaluate, { "CreateD3D12Objects()", "Dx11DeviceContext = dc" }),
+          "the D3D11 bridge takes the new context only once its D3D12 objects are made");
+
     // The D3D11 caller replaces every bridge upscaler that stops being inited
     const auto dx11Input = Lines("inputs/NVNGX_DLSS_Dx11.cpp");
     for (const char* upscaler : { "Upscaler::XeSS_on12", "Upscaler::FFX_on12", "Upscaler::FSR21_on12",

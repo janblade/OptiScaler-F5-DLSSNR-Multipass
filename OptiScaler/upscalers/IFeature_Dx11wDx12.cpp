@@ -343,8 +343,9 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
     {
         LOG_WARN("Dx11DeviceContext changed!");
         ReleaseSharedResources();
-        Dx11DeviceContext = dc;
 
+        // Taken only once its objects are made: a failed recreate is tried again on the next Evaluate instead of
+        // running with null allocators
         if (!CreateD3D12Objects())
         {
             LOG_ERROR("Failed to recreate Dx11wDx12 D3D12 objects after context change");
@@ -352,6 +353,8 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
                 dc->Release();
             return false;
         }
+
+        Dx11DeviceContext = dc;
     }
 
     if (dc != nullptr)

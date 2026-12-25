@@ -40,9 +40,31 @@ static size_t Count(const std::vector<std::string>& lines, const char* text)
     return count;
 }
 
+// The lines of the function whose definition line contains signature, up to the next line starting with '}'
+static std::vector<std::string> Body(const std::vector<std::string>& lines, const std::string& signature)
+{
+    std::vector<std::string> body;
+    size_t i = 0;
+
+    while (i < lines.size() && lines[i].find(signature) == std::string::npos)
+        i++;
+
+    for (; i < lines.size() && (body.empty() || lines[i].rfind("}", 0) != 0); i++)
+        body.push_back(lines[i]);
+
+    Check(!body.empty(), "cannot find " + signature);
+    return body;
+}
+
 int main()
 {
-    for (const std::string name : { "IFeature_VkwDx12", "IFeature_Dx11wDx12" })
+    struct Bridge
+    {
+        std::string name;
+        size_t parks; // the release of a bridge whose last upscale did not finish
+    };
+
+    for (const auto& [name, parks] : { Bridge { "IFeature_VkwDx12", 3 }, Bridge { "IFeature_Dx11wDx12", 2 } })
     {
         const auto source = Lines("upscalers/" + name + ".cpp");
         const auto header = Lines("upscalers/" + name + ".h");
@@ -53,13 +75,55 @@ int main()
 
         Check(Count(source, "BridgeWait::InitWork(") == 1, name + ".cpp: Init gives a stuck upscaler up");
         Check(Count(header, "BridgeWait::Inited(_workStuck,") == 1, name + ".h: IsInited says so");
-        Check(Count(source, "parked.Park(") >= 2, name + ".cpp: an undrained release parks");
+        Check(Count(source, "parked.Park(") == parks, name + ".cpp: an undrained release parks, update this test");
+        Check(Count(source, "if (_workStuck)") == 1, name + ".cpp: Init of a given up upscaler returns at once");
         Check(Count(source, "dx12Feature.release()") == Count(source, "DeleteOnOwnThread(dx12Feature.release()"),
               name + ".cpp: the upscaler is leaked");
     }
 
-    Check(Count(Lines("upscalers/IFeature_VkwDx12.cpp"), "_workStuck = true;") == 1,
+    // The stuck exits mark the upscaler and have it replaced
+    const auto vulkan = Lines("upscalers/IFeature_VkwDx12.cpp");
+    const auto evaluateVk = Body(vulkan, "bool IFeature_VkwDx12::ProcessVulkanTextures(");
+    Check(Count(vulkan, "_workStuck = true;") == 1 && Count(evaluateVk, "_workStuck = true;") == 1,
           "the stuck exit of the Vulkan bridge marks the upscaler");
+    Check(Count(evaluateVk, "changeBackend[Handle()->Id] = true;") >= 1, "the Vulkan bridge's stuck exit replaces it");
+
+    // The parked release hands the bridge's device over to the upscaler's deletion, it is not released twice
+    Check(Count(Body(vulkan, "void IFeature_VkwDx12::ReleaseSharedResources()"),
+                "std::exchange(_bridgeDevice, nullptr)") == 1,
+          "the Vulkan bridge's parked release takes its device");
+
+    const auto d3d11 = Lines("upscalers/IFeature_Dx11wDx12.cpp");
+    const auto textures = Body(d3d11, "bool IFeature_Dx11wDx12::ProcessDx11Textures(");
+    Check(Count(d3d11, "_workStuck = true;") == 1 && Count(textures, "_workStuck = true;") == 1,
+          "the D3D11 bridge's failed allocator wait marks the upscaler");
+    Check(Count(textures, "State::Instance().newBackend = Upscaler::FSR22;") == 1 &&
+              Count(textures, "State::Instance().changeBackend[Handle()->Id] = true;") >= 1,
+          "the D3D11 bridge's failed allocator wait replaces it");
+
+    // A context change keeps the fence and its values: a fence starting again at 0 reads as drained
+    const auto release = Body(d3d11, "void IFeature_Dx11wDx12::ReleaseSharedResources(");
+    Check(Count(release, "Dx12CommandAllocatorFenceValue[i] = 0") == 0 && Count(release, "if (withFeature)") == 2,
+          "the D3D11 bridge's context change keeps its fence");
+
+    // The D3D11 caller replaces every bridge upscaler that stops being inited
+    const auto dx11Input = Lines("inputs/NVNGX_DLSS_Dx11.cpp");
+    for (const char* upscaler : { "Upscaler::XeSS_on12", "Upscaler::FFX_on12", "Upscaler::FSR21_on12",
+                                  "Upscaler::FSR22_on12", "Upscaler::DLSS_on12" })
+        Check(Count(Body(dx11Input, "NVSDK_NGX_D3D11_EvaluateFeature("), upscaler) == 1,
+              std::string("NVNGX_DLSS_Dx11.cpp does not fall back from ") + upscaler);
+
+    // A device created with a destroyed one's handle is live before the others are dropped
+    const auto hooks = Lines("hooks/Vulkan_Hooks.cpp");
+    size_t insert = 0, drop = 0;
+    for (size_t i = 0; i < hooks.size(); i++)
+    {
+        if (hooks[i].find("_hookedDevices.insert(") != std::string::npos)
+            insert = i;
+        if (hooks[i].find("DeferredRelease::DropOwnersExcept(_hookedDevices)") != std::string::npos)
+            drop = i;
+    }
+    Check(insert > 0 && drop == insert + 1, "Vulkan_Hooks.cpp: insert the new device, then drop the others");
 
     // The D3D11 swap chain's waits share one reused event too
     const auto swapChain = Lines("with_dx12/dx11_with_dx12_sc.cpp");
@@ -79,7 +143,8 @@ int main()
                 continue;
 
             waits++;
-            Check(i > 0 && lines[i - 1].find("WorkStuck()") != std::string::npos,
+            Check(i > 0 && (lines[i - 1].find("&& !deviceContext->WorkStuck())") != std::string::npos ||
+                            lines[i - 1].find("if (!dc->WorkStuck())") != std::string::npos),
                   path + ": vkDeviceWaitIdle without the stuck check");
         }
 

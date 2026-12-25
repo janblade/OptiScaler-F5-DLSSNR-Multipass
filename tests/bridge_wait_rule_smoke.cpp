@@ -86,18 +86,18 @@ static void TestParked(ID3D12Fence* fence)
     const auto free = [&freed]() { freed++; };
 
     parked.Park(fence, 10, 0, free, 1000);
-    Check(parked.Poll(1000) == 0 && freed == 0, "parked: not freed before the fence");
-    Check(parked.Poll(999 + BridgeWait::ParkCapMs) == 0 && freed == 0, "parked: still there before the cap");
+    Check(parked.Poll(1000).leaked == 0 && freed == 0, "parked: not freed before the fence");
+    Check(parked.Poll(999 + BridgeWait::ParkCapMs).leaked == 0 && freed == 0, "parked: still there before the cap");
 
     fence->Signal(10);
-    Check(parked.Poll(2000) == 0 && freed == 1, "parked: freed once the fence passed");
-    Check(parked.Poll(3000) == 0 && freed == 1, "parked: freed once only");
+    Check(parked.Poll(2000).leaked == 0 && freed == 1, "parked: freed once the fence passed");
+    Check(parked.Poll(3000).leaked == 0 && freed == 1, "parked: freed once only");
 
     freed = 0;
     parked.Park(fence, 20, 0, free, 1000);
-    Check(parked.Poll(1000 + BridgeWait::ParkCapMs) == 1 && freed == 0, "cap hit: given up, not freed");
+    Check(parked.Poll(1000 + BridgeWait::ParkCapMs).leaked == 1 && freed == 0, "cap hit: given up, not freed");
     fence->Signal(20);
-    Check(parked.Poll(2000 + BridgeWait::ParkCapMs) == 0 && freed == 0, "cap hit: never freed afterwards");
+    Check(parked.Poll(2000 + BridgeWait::ParkCapMs).leaked == 0 && freed == 0, "cap hit: never freed afterwards");
 
     // The game destroys the VkDevice: what needs it goes now, the rest keeps waiting
     parked.Park(fence, 30, 7, free, 1000);
@@ -106,14 +106,35 @@ static void TestParked(ID3D12Fence* fence)
     Check(freed == 1, "device destroyed: its objects go at once, others stay");
 
     parked.Park(fence, 20, 7, free, 1000);
-    Check(parked.Poll(1000) == 0 && freed == 1, "parked for a destroyed device: never run");
+    const auto refused = parked.Poll(1000);
+    Check(refused.leaked == 0 && refused.freed == 0 && freed == 1, "parked for a destroyed device: never run");
+    Check(refused.dropped == 1 && parked.Poll(1000).dropped == 0, "parked for a destroyed device: counted once");
+
+    // The game creates a device that gets the destroyed one's handle: the hook inserts it, then drops the others
+    parked.DropOwnersExcept({ 7 });
+    parked.Park(fence, 31, 7, free, 1000);
+    Check(parked.Poll(1000).freed == 0 && freed == 1, "handle reused: parked again, waits for its fence");
+    fence->Signal(31);
+    const auto reused = parked.Poll(1000);
+    Check(reused.freed == 2 && reused.dropped == 0 && freed == 3,
+          "handle reused: freed once the fence passed, with the D3D12 entry still waiting from before");
 
     // A device destroyed unseen
     parked.DropOwnersExcept({ 8 });
-    parked.Park(fence, 30, 9, free, 1000);
+    fence->AddRef();
+    const auto references = fence->Release();
+    freed = 0;
+    parked.Park(fence, 32, 9, free, 1000);
+    parked.Park(fence, 32, 0, free, 1000);
     parked.DropOwnersExcept({ 8 });
-    fence->Signal(30);
-    Check(parked.Poll(1000) == 0 && freed == 2, "unseen destroyed device: dropped, the D3D12 entry still freed");
+    fence->AddRef();
+    Check(fence->Release() == references + 1, "unseen destroyed device: its fence reference is given back");
+    fence->Signal(32);
+    const auto unseen = parked.Poll(1000);
+    Check(unseen.freed == 1 && unseen.leaked == 0 && freed == 1,
+          "unseen destroyed device: dropped, the D3D12 entry still freed");
+    fence->AddRef();
+    Check(fence->Release() == references, "all parked fence references given back");
 }
 
 // The wait itself, against a real fence (WARP)

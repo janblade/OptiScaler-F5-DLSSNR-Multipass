@@ -130,9 +130,9 @@ int main()
     const auto textures = Body(d3d11, "bool IFeature_Dx11wDx12::ProcessDx11Textures(");
     Check(Count(d3d11, "_workStuck = true;") == 1 && Count(textures, "_workStuck = true;") == 1,
           "the D3D11 bridge's failed allocator wait marks the upscaler");
-    Check(Count(textures, "State::Instance().newBackend = Upscaler::FSR22;") == 1 &&
-              Count(textures, "State::Instance().changeBackend[Handle()->Id] = true;") >= 1,
-          "the D3D11 bridge's failed allocator wait replaces it");
+    // The D3D11 caller picks the fallback (NVNGX_DLSS_Dx11.cpp), the bridge only gives up
+    Check(Count(textures, "newBackend = Upscaler::FSR22") == 0,
+          "the D3D11 bridge's failed allocator wait chooses a fallback, the D3D11 caller owns that");
 
     // The release runs the tested helper; a context change keeps the fence and its values
     const auto release = Body(d3d11, "void IFeature_Dx11wDx12::ReleaseSharedResources(");
@@ -153,6 +153,11 @@ int main()
                                   "Upscaler::FSR22_on12", "Upscaler::DLSS_on12" })
         Check(Count(Body(dx11Input, "NVSDK_NGX_D3D11_EvaluateFeature("), upscaler) == 1,
               std::string("NVNGX_DLSS_Dx11.cpp does not fall back from ") + upscaler);
+
+    // A given up bridge's fallback is written to the config, so the bridge is not created again
+    Check(Count(Lines("upscalers/FeatureProvider_Dx11.cpp"), "cfg.Dx11Upscaler = upscaler;") == 1 &&
+              Count(Lines("upscalers/FeatureProvider_Vk.cpp"), "cfg.VulkanUpscaler = upscaler;") == 1,
+          "a fallback is written to the config, so a given up bridge is not created again");
 
     // A device created with a destroyed one's handle: its stale entries are dropped, then parking for it works again
     const auto hooks = Lines("hooks/Vulkan_Hooks.cpp");

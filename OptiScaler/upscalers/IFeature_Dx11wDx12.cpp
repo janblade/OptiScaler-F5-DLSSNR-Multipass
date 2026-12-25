@@ -184,13 +184,12 @@ bool IFeature_Dx11wDx12::ProcessDx11Textures(const NVSDK_NGX_Parameter* InParame
         if (!reached)
         {
             // The GPU is not going to finish: without this every frame would wait again, and the upscaler is never
-            // replaced. The release parks what the queued work uses.
+            // replaced. Not inited now, so the D3D11 caller picks the fallback in this same call. The release parks
+            // what the queued work uses.
             LOG_ERROR("Dx11wDx12 allocator wait failed after {:.3f} ms, slot: {}, required fence: {}, completed: {}, "
                       "replacing the upscaler",
                       waitMs, commandFrame, allocatorFenceValue, completedAfter);
             _workStuck = true;
-            State::Instance().newBackend = Upscaler::FSR22;
-            State::Instance().changeBackend[Handle()->Id] = true;
             return false;
         }
     }

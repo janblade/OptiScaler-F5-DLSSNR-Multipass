@@ -92,8 +92,7 @@ class Parked
 
         // A live device can have the handle of one destroyed before
         std::erase_if(_destroyed, [&](uint64_t owner) { return keep.contains(owner); });
-        std::erase_if(_entries,
-                      [&](const Entry& entry) { return entry.owner != 0 && !keep.contains(entry.owner); });
+        std::erase_if(_entries, [&](const Entry& entry) { return entry.owner != 0 && !keep.contains(entry.owner); });
     }
 
   private:

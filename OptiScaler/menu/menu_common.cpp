@@ -6111,10 +6111,11 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
 
             if (auto group = ScopedCollapsingHeader("HUD & UI##xefg"); group.IsHeaderOpen())
             {
-                const bool canCompose = fgOutput->IsUsingHudlessAny() && XeFGProxy::SetUiCompositionState() != nullptr;
+                const bool canCompose = XeFGProxy::SetUiCompositionState() != nullptr;
 
                 const bool nrFinished = XeFG_Dx12::NrOnFinishedPicture();
 
+                // Not greyed for lack of a HUD-less: composition stays on when it stops, and this box switches it off
                 ImGui::BeginDisabled(!canCompose || !correctMVs || cantActivate || nrFinished);
                 bool fgCompositeUI = config->FGXeFGUIComposition.value_or_default();
                 if (Ui::Checkbox("UI Composition", &fgCompositeUI))
@@ -6130,12 +6131,11 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                     ImGui::TextDisabled("UI Composition: off while Neural Rendering runs on the finished picture "
                                         "(the HUD-less copy has no Neural Rendering)");
                 else if (!canCompose)
+                    ImGui::TextDisabled("UI Composition: this XeFG library does not offer it");
+                else if (!fgOutput->IsUsingHudlessAny())
                     ImGui::TextDisabled(
-                        !fgOutput->IsUsingHudlessAny()
-                            ? ((!config->FGHUDFix.value_or_default() || config->FGDisableHudless.value_or_default())
-                                   ? "UI Composition: HUD-less is switched off (HUDFix unticked or Disable HUDless)"
-                                   : "UI Composition: the FG input sends no HUDless image in this game")
-                            : "UI Composition: this XeFG library does not offer it");
+                        "UI Composition: no HUD-less picture right now (the game sends none, HUDFix is off "
+                        "or HUD-less is disabled)");
             }
 
             if (auto group = ScopedCollapsingHeader("Display##xefg"); group.IsHeaderOpen())

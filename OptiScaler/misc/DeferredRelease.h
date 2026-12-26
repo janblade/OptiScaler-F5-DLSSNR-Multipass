@@ -27,6 +27,9 @@ void DropOwnersExcept(const std::unordered_set<uint64_t>& keep);
 // Runs the owner's entries now, for a device that is being destroyed and so is idle
 void ReleaseOwner(uint64_t owner);
 
+// A device was just created with this handle, maybe one of a destroyed device: a stuck bridge may park for it again
+void ReviveOwner(uint64_t owner);
+
 template <typename T> void Release(T*& object)
 {
     if (object == nullptr)

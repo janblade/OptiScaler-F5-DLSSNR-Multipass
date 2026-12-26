@@ -19,6 +19,7 @@
 
 #include <nvsdk_ngx_vk.h>
 #include "IFeature_Dx12.h"
+#include "BridgeWaitRule.h"
 
 #define VKDX12_BUFFER_COUNT 2
 
@@ -88,6 +89,7 @@ class IFeature_VkwDx12 : public virtual IFeature_Vk
     VkCommandBuffer registeredVirtualCommandBuffer = VK_NULL_HANDLE;
     bool commandListOpen = false;
     uint32_t _abortedWaits = 0;
+    bool _workStuck = false;
     std::mutex EvaluateMutex;
 
     // Copy shaders
@@ -140,9 +142,13 @@ class IFeature_VkwDx12 : public virtual IFeature_Vk
 
     void ReleaseSharedResources();
     void ReleaseSharedResource(VK_TEXTURE2D_RESOURCE_C& resource);
-    // Lets the last upscale finish on D3D12
-    void FinishPendingWork();
-    void ReleaseSyncResources();
+    static void ReleaseVulkanSide(VkDevice device, const VK_TEXTURE2D_RESOURCE_C& resource);
+    static void ReleaseDx12Side(VK_TEXTURE2D_RESOURCE_C resource);
+    // Lets the last upscale finish on D3D12, false when it did not in time
+    bool FinishPendingWork();
+    // Hand the objects over to a closure that releases them: run at once when the queue is drained, parked when not
+    std::function<void()> TakeVulkanObjects();
+    std::function<void()> TakeDx12Objects();
 
     template <typename F, typename Default> auto CallFeature(F&& f, Default&& def)
     {
@@ -226,8 +232,9 @@ class IFeature_VkwDx12 : public virtual IFeature_Vk
     };
     bool IsInited() override
     {
-        return CallFeature([](auto f) { return f->IsInited(); }, bool {});
+        return BridgeWait::Inited(_workStuck, CallFeature([](auto f) { return f->IsInited(); }, bool {}));
     }
+    bool WorkStuck() const override { return _workStuck; }
     float Sharpness() override
     {
         return CallFeature([](auto f) { return f->Sharpness(); }, float {});

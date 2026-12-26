@@ -1342,7 +1342,11 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     if (result == VK_SUCCESS)
     {
         std::scoped_lock lock(_hookedDevicesMutex);
+
+        // The handle can be one of a device destroyed unseen: its stale entries are dropped before it is live, then
+        // parking for it works again
         DeferredRelease::DropOwnersExcept(_hookedDevices);
+        DeferredRelease::ReviveOwner((uint64_t) *pDevice);
         _hookedDevices.insert((uint64_t) *pDevice);
     }
 
@@ -2290,10 +2294,14 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
     // What is still waiting for its frames goes now, the device is idle and everything above that enqueues is done
     if (device != VK_NULL_HANDLE)
     {
-        DeferredRelease::ReleaseOwner((uint64_t) device);
+        {
+            std::scoped_lock lock(_hookedDevicesMutex);
+            _hookedDevices.erase((uint64_t) device);
+        }
 
-        std::scoped_lock lock(_hookedDevicesMutex);
-        _hookedDevices.erase((uint64_t) device);
+        // Outside the lock: the closures destroy Vulkan objects and the lock is not recursive. A device created in
+        // between drops these entries instead, a leak, never a destroy on a dead device.
+        DeferredRelease::ReleaseOwner((uint64_t) device);
     }
 
     if (o_vkDestroyDevice != nullptr)

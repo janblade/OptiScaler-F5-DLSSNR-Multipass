@@ -932,7 +932,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle*
             State::Instance().currentFeature = nullptr;
 
         // The feature's own device: the global one can be stale (another device made later, or destroyed at shutdown)
-        if (auto device = deviceContext->GetDevice(); device != VK_NULL_HANDLE)
+        // Not for a stuck upscaler: the wait may never return, and its objects are parked, not freed
+        if (auto device = deviceContext->GetDevice(); device != VK_NULL_HANDLE && !deviceContext->WorkStuck())
             vkDeviceWaitIdle(device);
 
         std::this_thread::sleep_for(std::chrono::milliseconds(500));

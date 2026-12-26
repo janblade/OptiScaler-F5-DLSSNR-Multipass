@@ -2,7 +2,9 @@
 #include "DeferredRelease.h"
 
 #include <State.h>
+#include <upscalers/BridgeParked.h>
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -42,6 +44,8 @@ void DeferredRelease::Enqueue(std::function<void()> destroy, uint64_t owner)
 
 void DeferredRelease::DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
 {
+    BridgeWait::ParkedObjects().DropOwnersExcept(keep);
+
     std::lock_guard lock(mutex);
 
     const auto dropped =
@@ -54,6 +58,9 @@ void DeferredRelease::DropOwnersExcept(const std::unordered_set<uint64_t>& keep)
 void DeferredRelease::ReleaseOwner(uint64_t owner)
 {
     size_t released = 0;
+
+    // The device is idle: what waits for a stuck bridge's fence goes now, into the entries below
+    BridgeWait::ParkedObjects().ReleaseOwner(owner);
 
     // Destroying an entry can enqueue new ones for the same owner
     while (true)
@@ -87,10 +94,28 @@ void DeferredRelease::ReleaseOwner(uint64_t owner)
         LOG_DEBUG("Released {} deferred objects of a destroyed device", released);
 }
 
+void DeferredRelease::ReviveOwner(uint64_t owner) { BridgeWait::ParkedObjects().Revive(owner); }
+
 static void ReleaseReady(bool present)
 {
     if (State::Instance().isShuttingDown)
         return;
+
+    // A stuck bridge's objects, once its fence is reached. Outside the lock: releasing them enqueues here.
+    const auto parked = BridgeWait::ParkedObjects().Poll(GetTickCount64());
+
+    if (parked.freed > 0)
+        LOG_INFO("A bridge's late D3D12 work finished, releasing {} sets of its GPU objects", parked.freed);
+
+    if (parked.leaked > 0)
+        LOG_ERROR("A bridge's D3D12 work did not finish within {} ms, keeping {} sets of its GPU objects",
+                  BridgeWait::ParkCapMs, parked.leaked);
+
+    // A feature released after its VkDevice: nothing can be destroyed on that device any more
+    static std::atomic<bool> droppedLogged = false;
+
+    if (parked.dropped > 0 && !droppedLogged.exchange(true))
+        LOG_WARN("{} sets of a stuck bridge's GPU objects were for a destroyed device, leaking them", parked.dropped);
 
     std::vector<std::function<void()>> ready;
 

@@ -1,13 +1,14 @@
 #pragma once
 
-#include <cstdint>
-
 namespace xefg
 {
-// When XeFG's UI composition is switched on and off. It is only worth having while a HUD-less picture is tagged, so
-// the state follows the config AND the HUD-less: switched on when one arrives, off when none came for a while (HUDFix
-// unticked, HUD-less disabled, the game stopped sending it) or the setting went off. Each change costs a 10 frame
-// pause, so a HUD-less missed on a frame or two (HUDFix misses ~3.5 % of frames) must not toggle it.
+// When XeFG's UI composition is switched on and off: on at the first HUD-less picture, then it stays on until the
+// setting (or something else that rules it out, see XeFG_Dx12::UiCompositionWanted) switches it off. Each change costs
+// a 10 frame pause of frame generation.
+// It does not go off when the HUD-less stops: XeFG picks its UI mode every frame from what is tagged, and a frame with
+// neither a HUD-less nor a UI picture is generated as with composition off. Guessing that the HUD-less stopped made
+// frame generation drop about once a second in a game that tags its own: no HUD-less is taken while paused, so every
+// resume looked like a stop.
 class UiCompositionPolicy
 {
   public:
@@ -18,120 +19,35 @@ class UiCompositionPolicy
         Disable
     };
 
-    // Frames without a HUD-less before it is let go: a few seconds of misses in a row never happen while HUDFix works;
-    // a HUD-less every frame has nothing to count
-    static constexpr int kMissLimit = 120;
-    // Same with HUDFix off: nothing captures a HUD-less then, so only a game that tags its own keeps it
-    static constexpr int kMissLimitNoHudfix = 10;
-    // After it was let go for lack of a HUD-less, it only comes back after this many dispatched frames in a row with
-    // one, and the miss limit doubles each time (up to this many times over), so a game that tags a HUD-less now and
-    // then does not flip it on and off every few frames
-    static constexpr int kReenableFrames = 30;
-    static constexpr int kMaxLimitScale = 8;
-
-    // Once per dispatched frame. `wanted`: the config asks for it and HUD-less is not disabled. `hudless`: the frame
-    // being dispatched has one tagged. `hudlessAny`: any frame slot has one (only a frame with none is a miss).
-    // `hudfix`: HUDFix is on.
-    Action Frame(bool wanted, bool hudless, bool hudlessAny, bool hudfix)
+    // Once per dispatched frame. `wanted`: the config asks for it and nothing rules it out. `hudless`: the frame being
+    // dispatched has one tagged
+    Action Frame(bool wanted, bool hudless)
     {
         if (!wanted)
-            return ConfigOff();
+            return Set(false);
 
-        if (hudless)
-        {
-            _misses = 0;
-            if (_holdOff && ++_hits < kReenableFrames)
-                return Action::None;
-
-            _holdOff = false;
-            _hits = 0;
-            return Set(true, Reason::Hudless);
-        }
-
-        _hits = 0;
-
-        if (!_applied || hudlessAny)
-            return Action::None;
-
-        const int limit = (hudfix ? kMissLimit : kMissLimitNoHudfix) * _limitScale;
-        if (++_misses >= limit)
-            return DropForNoHudless();
-
-        return Action::None;
+        return hudless ? Set(true) : Action::None;
     }
 
-    // Frame generation is about to come back after a pause. That pause is the free moment to switch composition off:
-    // do it now when it is not wanted, or when HUDFix is off and no slot has a HUD-less, instead of costing a second
-    // pause later
-    Action Resume(bool wanted, bool hudlessAny, bool hudfix)
-    {
-        if (!_applied)
-            return Action::None;
-
-        if (!wanted)
-            return ConfigOff();
-
-        if (!hudfix && !hudlessAny)
-            return DropForNoHudless();
-
-        return Action::None;
-    }
+    // Frame generation is about to come back after a pause: the free moment to switch composition off when it is not
+    // wanted any more, instead of a second pause later
+    Action Resume(bool wanted) { return wanted ? Action::None : Set(false); }
 
     // A new XeFG context starts with composition off
-    void Reset()
-    {
-        _applied = false;
-        _misses = 0;
-        _hits = 0;
-        _holdOff = false;
-        _limitScale = 1;
-    }
+    void Reset() { _applied = false; }
 
     bool Applied() const { return _applied; }
 
-    enum class Reason
-    {
-        Config,
-        Hudless,
-        NoHudless
-    };
-    Reason LastReason() const { return _reason; }
-
   private:
-    Action ConfigOff()
-    {
-        _misses = 0;
-        _hits = 0;
-        _holdOff = false;
-        _limitScale = 1;
-        return Set(false, Reason::Config);
-    }
-
-    Action DropForNoHudless()
-    {
-        _misses = 0;
-        _hits = 0;
-        _holdOff = true;
-        if (_limitScale < kMaxLimitScale)
-            _limitScale *= 2;
-        return Set(false, Reason::NoHudless);
-    }
-
-    Action Set(bool on, Reason reason)
+    Action Set(bool on)
     {
         if (on == _applied)
             return Action::None;
 
         _applied = on;
-        _reason = reason;
         return on ? Action::Enable : Action::Disable;
     }
 
     bool _applied = false;
-    int _misses = 0;
-    int _hits = 0;
-    bool _holdOff = false;
-    int _limitScale = 1;
-    Reason _reason = Reason::Config;
 };
 } // namespace xefg

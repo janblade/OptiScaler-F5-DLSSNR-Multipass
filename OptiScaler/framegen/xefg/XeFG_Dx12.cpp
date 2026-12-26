@@ -959,16 +959,10 @@ bool XeFG_Dx12::UiCompositionWanted()
 
 const char* XeFG_Dx12::UiCompositionReason() const
 {
-    switch (_uiPolicy.LastReason())
-    {
-    case xefg::UiCompositionPolicy::Reason::Hudless:
+    if (_uiPolicy.Applied())
         return "HUD-less tagged";
-    case xefg::UiCompositionPolicy::Reason::NoHudless:
-        return "no HUD-less for a while (HUDFix off or the game stopped sending one)";
-    default:
-        return NrOnFinishedPicture() ? "Neural Rendering runs on the finished picture"
-                                     : "setting off or HUD-less disabled";
-    }
+
+    return NrOnFinishedPicture() ? "Neural Rendering runs on the finished picture" : "setting off or HUD-less disabled";
 }
 
 // The policy has already moved on; when XeFG refuses it is not asked again until the state changes
@@ -1027,9 +1021,7 @@ void XeFG_Dx12::Activate()
     {
         // Back from a pause already: switching composition off now costs no second pause
         if (XeFGProxy::SetUiCompositionState() != nullptr &&
-            _uiPolicy.Resume(UiCompositionWanted(), IsUsingHudlessAny(),
-                             Config::Instance()->FGHUDFix.value_or_default()) ==
-                xefg::UiCompositionPolicy::Action::Disable)
+            _uiPolicy.Resume(UiCompositionWanted()) == xefg::UiCompositionPolicy::Action::Disable)
         {
             LOG_INFO("UI composition off: {}, with the pause already running", UiCompositionReason());
             SetUiComposition(false);
@@ -1154,8 +1146,7 @@ bool XeFG_Dx12::Dispatch()
 
     if (XeFGProxy::SetUiCompositionState() != nullptr)
     {
-        const auto action = _uiPolicy.Frame(UiCompositionWanted(), IsUsingHudless(fIndex), IsUsingHudlessAny(),
-                                            Config::Instance()->FGHUDFix.value_or_default());
+        const auto action = _uiPolicy.Frame(UiCompositionWanted(), IsUsingHudless(fIndex));
 
         if (action != xefg::UiCompositionPolicy::Action::None)
         {

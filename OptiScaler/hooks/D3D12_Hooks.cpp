@@ -34,6 +34,7 @@
 #include <misc/GpuMemory.h>
 #include <misc/GpuMemTally.h>
 #include <misc/CustomProviders.h>
+#include <plugins/D3D12Resources.h>
 
 #include <atomic>
 
@@ -1777,6 +1778,7 @@ static ULONG D3D12DeviceRelease(IUnknown* device, PFN_Release original)
 
             // Also for a tracked device that never became current: the kept Reflex/low latency devices must not
             // point at a destroyed device
+            D3D12Resources::Retire("device-released", device);
             native::lowlatency::OnDeviceReleased(device);
         }
     }
@@ -1987,6 +1989,13 @@ static HRESULT hkCreateHeap(ID3D12Device* device, const D3D12_HEAP_DESC* pDesc, 
     const HRESULT created = o_CreateHeap(device, pDesc, riid, ppvHeap);
     if (scope.outer)
         GpuMemNoteHeap(pDesc, created, ppvHeap, caller);
+    else if (t_gpuMemDepth == 2 && GpuMemory::Active() && SUCCEEDED(created) && pDesc && ppvHeap && *ppvHeap)
+    {
+        // The ASI's own heap replaces committed calls. Count it without changing its residency priority.
+        if (D3D12Resources::IsPluginCall(caller))
+            GpuMemory::Note(static_cast<IUnknown*>(*ppvHeap), pDesc->SizeInBytes, pDesc->Properties.Type,
+                            pDesc->Properties.MemoryPoolPreference, caller, 0);
+    }
     return created;
 }
 
@@ -2074,6 +2083,7 @@ static HRESULT hkCreateCommittedResource(ID3D12Device* device, const D3D12_HEAP_
                                          const D3D12_CLEAR_VALUE* pOptimizedClearValue, REFIID riidResource,
                                          void** ppvResource)
 {
+    void* caller = _ReturnAddress();
     if (!_skipCommitedResource)
     {
         D3D12_RESOURCE_DESC localDesc = {};
@@ -2095,11 +2105,32 @@ static HRESULT hkCreateCommittedResource(ID3D12Device* device, const D3D12_HEAP_
         }
     }
 
-    void* caller = _ReturnAddress();
     GpuMemScope gpuMemScope;
+    const auto* api = gpuMemScope.outer ? D3D12Resources::callbacks.load() : nullptr;
+    OptiD3D12Create request;
+    uintptr_t ticket = 0;
+    if (api && ppvResource && riidResource == __uuidof(ID3D12Resource))
+    {
+        request = { device, UINT_PTR(caller),     pHeapProperties,     HeapFlags,
+                    pDesc,  InitialResourceState, pOptimizedClearValue };
+        if (auto* replacement = api->BeforeCreate(&request, &ticket))
+        {
+            *ppvResource = replacement;
+            return S_OK;
+        }
+    }
     const HRESULT created = o_CreateCommittedResource(device, pHeapProperties, HeapFlags, pDesc,
                                                       InitialResourceState, pOptimizedClearValue,
                                                       riidResource, ppvResource);
+    if (api && ppvResource && riidResource == __uuidof(ID3D12Resource))
+    {
+        auto* resource = created == S_OK ? static_cast<ID3D12Resource*>(*ppvResource) : nullptr;
+        if (resource && pDesc && pDesc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && pHeapProperties &&
+            pHeapProperties->Type == D3D12_HEAP_TYPE_DEFAULT)
+            D3D12Resources::ObserveBuffer(resource);
+        if (ticket)
+            api->AfterCreate(&request, ticket, created, resource);
+    }
 
     if (gpuMemScope.outer)
         GpuMemNoteCommitted(device, pHeapProperties, pDesc, created, ppvResource, caller);
@@ -2154,7 +2185,9 @@ VALIDATE_HOOK(hkSetResidencyPriority, PFN_SetResidencyPriority)
 static HRESULT hkSetResidencyPriority(ID3D12Device1* This, UINT NumObjects, ID3D12Pageable* const* ppObjects,
                                       const D3D12_RESIDENCY_PRIORITY* pPriorities)
 {
+    D3D12Resources::Use w(OptiD3D12_SetResidencyPriority, NumObjects, ppObjects);
     auto result = o_SetResidencyPriority(This, NumObjects, ppObjects, pPriorities);
+    w.End(result);
 
     // Who asks for which priority, for the GPU memory log (our own ProtectMemory calls go to the original, not here)
     if (GpuMemory::Active())
@@ -2163,7 +2196,7 @@ static HRESULT hkSetResidencyPriority(ID3D12Device1* This, UINT NumObjects, ID3D
 
     // HACK: AMD Windows 25.20 drivers fail in xess/xefg with E_INVALIDARG
     // This hack allows them to work without the priority being actually set
-    if (FAILED(result))
+    if (!w.ticket && FAILED(result))
     {
         auto callerModule = Util::GetCallerModule(_ReturnAddress());
         auto xefgModule = XeFGProxy::Module();
@@ -2567,7 +2600,11 @@ static void HookToDevice(ID3D12Device* InDevice)
 
         // HACK: see reason in hkSetResidencyPriority
         if (o_SetResidencyPriority != nullptr)
-            DetourAttach(&(PVOID&) o_SetResidencyPriority, hkSetResidencyPriority);
+        {
+            auto* target = reinterpret_cast<void*>(o_SetResidencyPriority);
+            D3D12Resources::Attached(OptiD3D12_SetResidencyPriority, target,
+                                     DetourAttach(&(PVOID&) o_SetResidencyPriority, hkSetResidencyPriority));
+        }
 
         // The resource creation hooks were installed only for the Unreal atomics spoof, which meant
         // that in every other game they were absent -- and the exposure scan, which needs to see the
@@ -2597,12 +2634,17 @@ static void HookToDevice(ID3D12Device* InDevice)
         }
 
         if (o_CreateCommittedResource != nullptr)
-            DetourAttach(&(PVOID&) o_CreateCommittedResource, hkCreateCommittedResource);
+        {
+            auto* target = reinterpret_cast<void*>(o_CreateCommittedResource);
+            D3D12Resources::Attached(OptiD3D12_CreateCommittedResource, target,
+                                     DetourAttach(&(PVOID&) o_CreateCommittedResource, hkCreateCommittedResource));
+        }
 
         if (o_CreatePlacedResource != nullptr)
             DetourAttach(&(PVOID&) o_CreatePlacedResource, hkCreatePlacedResource);
 
         auto detourResult = DetourTransactionCommit();
+        D3D12Resources::Committed(detourResult);
         if (detourResult != NO_ERROR)
         {
             LOG_ERROR("Failed to detour ID3D12Device methods, error: {:X}", detourResult);

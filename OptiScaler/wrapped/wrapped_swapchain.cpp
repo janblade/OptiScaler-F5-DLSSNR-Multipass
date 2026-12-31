@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <plugins/D3D12Resources.h>
 #include "wrapped_swapchain.h"
 #include <dlssnr/DlssNr.h>
 #include <hooks/DxgiSwapchainSizing.h>
@@ -705,6 +706,8 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         // Before the finished-picture pass, which composes from what the virtual upscaler's call captured this frame.
         if (cq && device12 && !libraryChain)
             NativeMotionDx12::OnPresent(pSwapChain, cq, device12);
+        else if (isD3D11 && isCurrent && !libraryChain)
+            D3D12Resources::Retire("api-changed");
 
         if (cq && !libraryChain && (fg == nullptr || !fg->IsActive() || fg->IsPaused()))
             DlssNr::ApplyToFinishedPicture(pSwapChain, cq);

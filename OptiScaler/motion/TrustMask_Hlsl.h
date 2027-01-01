@@ -25,7 +25,7 @@ cbuffer P : register(b0)
     uint sceneCutEnabled; // the scene-cut flag (CutFlag, t7) is there to be read
     uint guideSurface;    // GuideMotion: each picture pixel takes the motion of the flow texels on its own surface (t2, t3)
     float uncoverReach;   // Uncover: how far out (flow pixels) the surface's motion is gathered from
-    uint2 padding;
+    float2 motionScale; // guide motion: maximum image pixels to the current render size
 };
 
 SamplerState Linear : register(s0);
@@ -364,7 +364,7 @@ void GuideMotion(uint3 id : SV_DispatchThreadID)
 
     if (guideSurface == 0)
     {
-        OutFlow[id.xy] = float4(Flow.SampleLevel(Linear, uv, 0).xy, 0.0, 0.0);
+        OutFlow[id.xy] = float4(Flow.SampleLevel(Linear, uv, 0).xy * motionScale, 0.0, 0.0);
         return;
     }
 
@@ -444,7 +444,7 @@ void GuideMotion(uint3 id : SV_DispatchThreadID)
             return;
         }
     }
-    OutFlow[id.xy] = float4(sum / total, 0.0, 0.0);
+    OutFlow[id.xy] = float4((sum / total) * motionScale, 0.0, 0.0);
 }
 
 [numthreads(8, 8, 1)]

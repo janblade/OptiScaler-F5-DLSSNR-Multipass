@@ -12,9 +12,10 @@ class FFXFeature : public virtual IFeature
     double _lastFrameTime;
     unsigned int _lastWidth = 0;
     unsigned int _lastHeight = 0;
-    static inline feature_version _version { 3, 1, 2 };
+    feature_version _version { 3, 1, 2 };
 
   protected:
+    State::FfxVersionList _scaledVersions;
     std::string _name = "FSR";
 
     ffxContext _context = nullptr;
@@ -31,7 +32,7 @@ class FFXFeature : public virtual IFeature
 
     void InitFlags();
 
-    static inline void parse_version(const char* version_str) { _version.parse_version(version_str); }
+    void parse_version(const char* version_str) { _version.parse_version(version_str); }
 
     static inline void ffxResolveTypelessFormat(uint32_t& format)
     {

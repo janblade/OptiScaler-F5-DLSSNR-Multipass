@@ -27,6 +27,7 @@ class LowLatency
 
     void update_effective_fg_state();
     void update_enabled_override();
+    bool retiring();
 
     // D3D (fakenvapi's Vulkan Reflex is InputCommon's, nvapi_calls.cpp)
     bool update_low_latency_tech(IUnknown* pDevice);
@@ -47,6 +48,7 @@ class LowLatency
                 current_tech->set_fg_type(interpolated, frame_id);
         }
     }
+    std::shared_ptr<LowLatencyTech> fg_output() { return retiring() ? nullptr : currently_active_tech.load(); }
     bool get_low_latency_tech_context(void** low_latency_tech_context, LowLatencyMode* low_latency_tech);
     bool set_low_latency_tech_mode(IUnknown* device, LowLatencyMode low_latency_tech);
 

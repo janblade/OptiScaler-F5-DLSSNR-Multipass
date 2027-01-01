@@ -57,8 +57,9 @@ OpticalFlowDx12::~OpticalFlowDx12()
         _heap->Release();
 }
 
-bool OpticalFlowDx12::Init(ID3D12Device* device)
+bool OpticalFlowDx12::Init(ID3D12Device* device, bool inList)
 {
+    _inList = inList;
     if (device == nullptr)
     {
         _error = "no device";
@@ -191,7 +192,7 @@ bool OpticalFlowDx12::Init(ID3D12Device* device)
         }
     }
 
-    if (!_sceneCut.Init(device))
+    if (!_sceneCut.Init(device, inList))
     {
         _error = _sceneCut.Error();
         return false;
@@ -199,7 +200,7 @@ bool OpticalFlowDx12::Init(ID3D12Device* device)
 
     D3D12_DESCRIPTOR_HEAP_DESC heap {};
     heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heap.NumDescriptors = kDescriptorsPerPass * kPassesPerFrame * kFramesInFlight;
+    heap.NumDescriptors = kDescriptorsPerPass * kPassesPerFrame * (_inList ? 32 : kFramesInFlight);
     heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
     if (FAILED(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&_heap))))
@@ -288,7 +289,7 @@ void OpticalFlowDx12::ReleaseTextures()
         release(age);
 }
 
-bool OpticalFlowDx12::EnsureSize(uint32_t width, uint32_t height)
+bool OpticalFlowDx12::EnsureSize(uint32_t width, uint32_t height, int firstMatch)
 {
     if (width == _width && height == _height && _flow.resource != nullptr)
         return true;
@@ -314,22 +315,25 @@ bool OpticalFlowDx12::EnsureSize(uint32_t width, uint32_t height)
             if (!CreateTexture(_pyramid[set][level], w, h, kLumaFormat, L"OpticalFlow_Luma"))
                 return false;
 
-        for (int set = 0; set < 2; ++set)
-            if (!CreateTexture(_levelFlow[set][level], w, h, kFlowFormat, L"OpticalFlow_LevelFlow"))
-                return false;
+        // Luma starts at zero, but matching stops at the finest level requested by the consumer.
+        if (level >= firstMatch)
+            for (int set = 0; set < 2; ++set)
+                if (!CreateTexture(_levelFlow[set][level], w, h, kFlowFormat, L"OpticalFlow_LevelFlow"))
+                    return false;
 
         w = (w + 1) / 2;
         h = (h + 1) / 2;
     }
 
+    const auto& fine = _pyramid[0][_finest];
     for (Tex& age : _age)
-        if (!CreateTexture(age, (width + 1) / 2, (height + 1) / 2, kAgeFormat, L"OpticalFlow_StillAge"))
+        if (!CreateTexture(age, fine.width, fine.height, kAgeFormat, L"OpticalFlow_StillAge"))
             return false;
 
-    return CreateTexture(_flowMedian, (width + 1) / 2, (height + 1) / 2, kFlowFormat, L"OpticalFlow_FlowMedian") &&
+    return CreateTexture(_flowMedian, fine.width, fine.height, kFlowFormat, L"OpticalFlow_FlowMedian") &&
            CreateTexture(_globalFlow, 1, 1, kFlowFormat, L"OpticalFlow_Global") &&
            CreateTexture(_cameraFlow, 4, 1, kFlowFormat, L"OpticalFlow_CameraModel") &&
-           CreateTexture(_flow, (width + 1) / 2, (height + 1) / 2, kFlowFormat, L"OpticalFlow_Flow");
+           CreateTexture(_flow, fine.width, fine.height, kFlowFormat, L"OpticalFlow_Flow");
 }
 
 // The validity check's textures, made on the first frame it runs (nothing is spent while it is off), the backward
@@ -394,7 +398,8 @@ void OpticalFlowDx12::Pass(ID3D12GraphicsCommandList* list, ID3D12PipelineState*
     StampBegin(list);
 
     const UINT first = _heapCursor;
-    _heapCursor = (_heapCursor + kDescriptorsPerPass) % (kDescriptorsPerPass * kPassesPerFrame * kFramesInFlight);
+    _heapCursor = (_heapCursor + kDescriptorsPerPass) %
+                  (kDescriptorsPerPass * kPassesPerFrame * (_inList ? 32 : kFramesInFlight));
 
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = _heap->GetCPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE gpu = _heap->GetGPUDescriptorHandleForHeapStart();
@@ -498,8 +503,23 @@ void OpticalFlowDx12::StampEnd(ID3D12GraphicsCommandList* list, ID3D12PipelineSt
                                                                                                         : "other";
 }
 
+bool OpticalFlowDx12::Prepare(UINT width, UINT height, int finestLevel, int smoothRadius, bool compact)
+{
+    if (!_inList || !width || !height || _flow.resource)
+        return false;
+    _finest = std::clamp(finestLevel, 0, kLevels - 1);
+    _settings.smoothRadius = std::clamp(smoothRadius, 0, 4);
+    if (!EnsureSize(width, height, compact ? _finest : 0))
+        return false;
+    if (_settings.validityFill && !EnsureValidityTextures(std::clamp(_settings.validityLevel, _finest, kLevels - 1)))
+        return false;
+    return !_settings.offscreenModel ||
+           CreateTexture(_nextOnly, _flow.width, _flow.height, kAgeFormat, L"OpticalFlow_NextFrameOnly");
+}
+
 bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* color, DXGI_FORMAT colorFormat,
-                               ID3D12Resource* depth, DXGI_FORMAT depthFormat, bool depthReversed, Encoding encoding)
+                               ID3D12Resource* depth, DXGI_FORMAT depthFormat, bool depthReversed, Encoding encoding,
+                               const Region* region)
 {
     if (_device == nullptr || _match == nullptr || list == nullptr || color == nullptr)
         return false;
@@ -508,11 +528,20 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
     // preview) does not move every later pass to other slots, whose kept descriptors would then not match. Rounded
     // forward from the last slot used, never back into the last frame's.
     const UINT frameSpan = kDescriptorsPerPass * kPassesPerFrame;
-    _heapCursor = ((_heapCursor + frameSpan - 1) / frameSpan * frameSpan) % (frameSpan * kFramesInFlight);
+    if (_inList)
+    {
+        if (!region || region->slot >= 32 || !_flow.resource || !region->width || !region->height ||
+            region->width > _width || region->height > _height)
+            return false;
+        _heapCursor = region->slot * frameSpan;
+        _sceneCut.SelectSlot(region->slot);
+    }
+    else
+        _heapCursor = ((_heapCursor + frameSpan - 1) / frameSpan * frameSpan) % (frameSpan * kFramesInFlight);
 
     const D3D12_RESOURCE_DESC colorDesc = color->GetDesc();
 
-    if (!EnsureSize((uint32_t) colorDesc.Width, colorDesc.Height))
+    if (!_inList && !EnsureSize((uint32_t) colorDesc.Width, colorDesc.Height))
     {
         _error = "creating the textures";
         return false;
@@ -527,6 +556,15 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
     constants.sizeY = current[0].height;
     constants.auxX = (uint32_t) colorDesc.Width;
     constants.auxY = colorDesc.Height;
+    if (region)
+    {
+        constants.originX = region->x;
+        constants.originY = region->y;
+        constants.extentX = region->width;
+        constants.extentY = region->height;
+        constants.jitterX = region->jitterX;
+        constants.jitterY = region->jitterY;
+    }
     constants.whiteNits = (std::max)(_settings.hdrWhiteNits, 1.0f);
     Pass(list,
          !_settings.perceptualLuma     ? _luma
@@ -578,7 +616,7 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
 
     if (_havePrevious)
     {
-        for (int level = kLevels - 1; level >= 0; --level)
+        for (int level = kLevels - 1; level >= _finest; --level)
         {
             const bool coarsest = level == kLevels - 1;
 
@@ -598,16 +636,16 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
             constants.hasGlobal = _globalReady ? 1 : 0;
             constants.inverseRefinement = _settings.inverseRefinement ? 1 : 0;
             constants.sceneCutEnabled = _sceneCutRan ? 1 : 0;
-            constants.zeroMargin = level == 0 ? _settings.zeroMargin : 0.0f;
+            constants.zeroMargin = level == _finest ? _settings.zeroMargin : 0.0f;
             constants.zeroReach = (uint32_t) std::clamp(_settings.zeroReach, 0, 64);
             constants.scale = 1.0f / (float) (2 << level); // full-resolution pixels in this level's
-            constants.stillFrames = level == 0 ? (uint32_t) std::clamp(_settings.stillFrames, 0, 255) : 0;
+            constants.stillFrames = level == _finest ? (uint32_t) std::clamp(_settings.stillFrames, 0, 255) : 0;
             constants.hasAge = _ageValid ? 1 : 0;
             constants.stillEpsilon = _settings.stillEpsilon;
             constants.stillMargin = _settings.stillMargin;
 
             // The brightness weights, on the finest level (with depth on top of the depth weights).
-            constants.lookWeights = level == 0 && _settings.lookWeights ? 1 : 0;
+            constants.lookWeights = level == _finest && _settings.lookWeights ? 1 : 0;
             constants.lookRange = (std::max)(_settings.lookRange, 1e-4f);
             constants.lookDistance = (std::max)(_settings.lookDistance, 0.5f);
 
@@ -625,7 +663,7 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
             // The finest level reads the last frame's ages and writes this frame's (no pass of its own).
             const bool keepAge = constants.stillFrames != 0;
 
-            if (level == 0)
+            if (level == _finest)
                 finest = constants;
 
             if (keepAge)
@@ -655,8 +693,9 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
         // matched without depth: with depth the forward flow already keeps to its surface, and the coarse check
         // distrusted good vectors on a fast thing's outline (the flow test's fast square: 99.1% within a pixel down to
         // 92.1%). Decided per frame; its textures stay when depth comes and goes.
-        const int backLevel = std::clamp(_settings.validityLevel, 0, kLevels - 1);
-        const bool validity = _settings.validityFill && !depthMatching && EnsureValidityTextures(backLevel);
+        const int backLevel = std::clamp(_settings.validityLevel, _finest, kLevels - 1);
+        const bool validity = _settings.validityFill && !depthMatching &&
+                              (_inList ? _flowBack[backLevel].resource != nullptr : EnsureValidityTextures(backLevel));
         _validityRan = validity;
 
         if (validity)
@@ -665,7 +704,8 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
             back.sizeX = current[backLevel].width;
             back.sizeY = current[backLevel].height;
             back.scale = 1.0f / (float) (2 << backLevel);
-            back.lookWeights = backLevel == 0 ? finest.lookWeights : 0; // the brightness weights are the finest's only
+            back.lookWeights =
+                backLevel == _finest ? finest.lookWeights : 0; // the brightness weights are the finest's only
             back.backward = 1;
             back.radius = std::clamp(_settings.validityRadius, 0, 2);
             back.hasPrediction = 0;
@@ -686,8 +726,8 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
         constants = Constants {};
         constants.sizeX = _flow.width;
         constants.sizeY = _flow.height;
-        constants.scale = 2.0f; // the half-resolution level's pixels to full-resolution ones
-        Pass(list, _median, levelNow[0].resource, kFlowFormat, nullptr, DXGI_FORMAT_UNKNOWN, nullptr,
+        constants.scale = float(2u << _finest);
+        Pass(list, _median, levelNow[_finest].resource, kFlowFormat, nullptr, DXGI_FORMAT_UNKNOWN, nullptr,
              DXGI_FORMAT_UNKNOWN, _flowMedian, kFlowFormat, constants);
 
         if (validity)
@@ -697,6 +737,7 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
             constants.sizeX = _flow.width;
             constants.sizeY = _flow.height;
             constants.validityTolerance = (std::max) (_settings.validityTolerance, 0.05f);
+            constants.lambda = 1.f / float(2u << _finest); // Validate: image pixels to flow texels
             constants.validitySlope = (std::max) (_settings.validitySlope, 0.0f);
             constants.scale = (float) (2 << backLevel); // the backward match's pixels to full-resolution ones
             constants.hasAge = wroteAge ? 1 : 0;
@@ -726,7 +767,7 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
                 constants.jumpStep = (uint32_t) jump;
                 constants.firstStep = first ? 1 : 0;
                 _passName = "flood";
-                Pass(list, _floodStep, _fbError.resource, kFbFormat, current[0].resource, kLumaFormat,
+                Pass(list, _floodStep, _fbError.resource, kFbFormat, current[_finest].resource, kLumaFormat,
                      first ? nullptr : _seed[1 - target].resource, kStateFormat, _seed[target], kStateFormat, constants,
                      nullptr, DXGI_FORMAT_UNKNOWN, nullptr, DXGI_FORMAT_UNKNOWN, nullptr, DXGI_FORMAT_UNKNOWN,
                      _fbError.resource, kFbFormat);
@@ -738,7 +779,7 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
             constants.sizeY = _flow.height;
             constants.fillWeight = std::clamp(_settings.fillWeight, 0.0f, 1.0f);
             _passName = "fill";
-            Pass(list, _floodApply, _flowMedian.resource, kFlowFormat, current[0].resource, kLumaFormat,
+            Pass(list, _floodApply, _flowMedian.resource, kFlowFormat, current[_finest].resource, kLumaFormat,
                  _seed[1 - target].resource, kStateFormat, _flowFilled, kFlowFormat, constants, nullptr,
                  DXGI_FORMAT_UNKNOWN, nullptr, DXGI_FORMAT_UNKNOWN, nullptr, DXGI_FORMAT_UNKNOWN, _fbError.resource,
                  kFbFormat);
@@ -790,9 +831,10 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
         _passAgeIn = wroteAge ? _age[_current].resource : nullptr;
 
         // Off-screen sources take the camera model's vector; the mark goes to its own texture through the second UAV.
-        _nextOnlyRan = _settings.offscreenModel && cameraModel && !_nextOnlyFailed &&
-                       (_nextOnly.resource != nullptr ||
-                        CreateTexture(_nextOnly, _flow.width, _flow.height, kAgeFormat, L"OpticalFlow_NextFrameOnly"));
+        _nextOnlyRan =
+            _settings.offscreenModel && cameraModel && !_nextOnlyFailed &&
+            (_nextOnly.resource != nullptr || (!_inList && CreateTexture(_nextOnly, _flow.width, _flow.height,
+                                                                         kAgeFormat, L"OpticalFlow_NextFrameOnly")));
 
         if (_settings.offscreenModel && cameraModel && !_nextOnlyRan && !_nextOnlyFailed)
         {
@@ -808,9 +850,9 @@ bool OpticalFlowDx12::Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* 
         }
 
         // With the validity check the smoothing starts from the filled flow.
-        Pass(list, _smooth, validity ? _flowFilled.resource : _flowMedian.resource, kFlowFormat, current[0].resource,
-             kLumaFormat, previous[0].resource, kLumaFormat, _flow, kFlowFormat, constants,
-             (history && _settings.useHistory) ? levelBefore[0].resource : nullptr, kFlowFormat,
+        Pass(list, _smooth, validity ? _flowFilled.resource : _flowMedian.resource, kFlowFormat,
+             current[_finest].resource, kLumaFormat, previous[_finest].resource, kLumaFormat, _flow, kFlowFormat,
+             constants, (history && _settings.useHistory) ? levelBefore[_finest].resource : nullptr, kFlowFormat,
              depthMatching ? depth : nullptr, depthFormat, cameraModel ? _cameraFlow.resource : nullptr, kFlowFormat);
         _passAgeIn = nullptr;
 
@@ -874,7 +916,7 @@ bool OpticalFlowDx12::Visualise(ID3D12GraphicsCommandList* list, const PreviewIn
         uint32_t depthLinearize;
         float depthScale[2], depthOffset[2];
         float depthMultiplier, depthFarPlane;
-        uint32_t padding[14];
+        uint32_t padding[18];
     };
     static_assert(sizeof(ViewConstants) == sizeof(Constants), "the views use the flow's root constants");
 

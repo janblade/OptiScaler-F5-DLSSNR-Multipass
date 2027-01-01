@@ -10,6 +10,8 @@
 
 #include <resource_tracking/ResTrack_Dx12.h>
 #include <resource_tracking/GenericDepth_Dx12.h>
+#include <native/SpatialPipeline.h>
+#include <misc/ThreadTls.h>
 #include <native/NativeLowLatency.h>
 #include <native/VkDeviceRules.h>
 #include <native/VkPresentBridge.h>
@@ -2257,8 +2259,21 @@ static void hkCreateSampler2(ID3D12Device11* device, const D3D12_SAMPLER_DESC2* 
 }
 
 VALIDATE_HOOK(hkCreateRootSignature, PFN_CreateRootSignature)
-static HRESULT hkCreateRootSignature(ID3D12Device* device, UINT nodeMask, const void* pBlobWithRootSignature,
-                                     SIZE_T blobLengthInBytes, REFIID riid, void** ppvRootSignature)
+static HRESULT CreateRootSignatureWithOverrides(ID3D12Device* device, UINT nodeMask, const void* pBlobWithRootSignature,
+                                                SIZE_T blobLengthInBytes, REFIID riid, void** ppvRootSignature);
+static HRESULT hkCreateRootSignature(ID3D12Device* device, UINT nodeMask, const void* blob, SIZE_T size, REFIID iid,
+                                     void** out)
+{
+    if (ThreadHasNoTls())
+        return o_CreateRootSignature(device, nodeMask, blob, size, iid, out);
+    auto hr = CreateRootSignatureWithOverrides(device, nodeMask, blob, size, iid, out);
+    if (SUCCEEDED(hr) && out && Config::Instance()->ReplaceGameFsr1.value_or_default())
+        native::fsr1::SaveRoot(static_cast<ID3D12RootSignature*>(*out), blob, size);
+    return hr;
+}
+
+static HRESULT CreateRootSignatureWithOverrides(ID3D12Device* device, UINT nodeMask, const void* pBlobWithRootSignature,
+                                                SIZE_T blobLengthInBytes, REFIID riid, void** ppvRootSignature)
 {
     auto* config = Config::Instance();
     const bool extendedStateRestore = config->ExtendedStateRestore.value_or_default();

@@ -36,7 +36,8 @@ class Tracker;
 // in the line: what runs now. `xefgShownCounted`: State::xefgShown counts this API's shown frames (D3D12's frame
 // generation present hook); otherwise the shown rate is "?" while frame generation runs. `modelPercentKnown`: NR ran
 // on the D3D12 pass, whose applied model resolution CurrentModelResolutionPercent gives.
-void LogFpsAfterChange(fpslog::Tracker& tracker, bool xefgShownCounted, bool modelPercentKnown);
+void LogFpsAfterChange(fpslog::Tracker& tracker, bool xefgShownCounted, bool modelPercentKnown,
+                       bool replaceGameFsr1 = false);
 
 class VirtualUpscalerDriver;
 
@@ -65,7 +66,12 @@ class NativeDriver
     // says the producer is ready. `opticalForGame`: the adapter can run the flow for MotionSource=optical while the
     // game calls its own upscaler (Dx12FrameSource's AcquireStatus::ReadyForGameUpscaler; D3D12 only).
     // Out of line, with the destructor: the members hold forward-declared types (FakeHdr_Dx12).
-    NativeDriver(const char* tag, const char* readyNote, bool opticalForGame = false);
+    enum class Motion
+    {
+        Native,
+        OpticalForGame
+    };
+    NativeDriver(const char* tag, const char* readyNote, Motion motion = Motion::Native);
 
     // Not copyable, and the virtual upscaler is never destroyed here (see _virtualUpscaler).
     NativeDriver(const NativeDriver&) = delete;

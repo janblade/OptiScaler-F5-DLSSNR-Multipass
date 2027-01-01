@@ -16,6 +16,7 @@
 
 #include <menu/menu_overlay_dx.h>
 #include <resource_tracking/GenericDepth_Dx12.h>
+#include <resource_tracking/SpatialPass_Dx12.h>
 
 #include <imgui/imgui.h>
 
@@ -28,7 +29,7 @@ namespace
 {
 
 // The only adapter that runs the flow for MotionSource=optical while the game calls its own upscaler
-native::NativeDriver g_driver("Native motion", "", true);
+native::NativeDriver g_driver("Native motion", "", native::NativeDriver::Motion::OpticalForGame);
 native::Dx12FrameSource g_source;
 // The frame rate after a settings change (native/FpsLog.h), fed once per game present under g_runMutex. XeFG's
 // shown-frame total is counted by D3D12's frame generation present hook, and NR runs here on D3D12.
@@ -147,6 +148,24 @@ void RunFrame(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, ID3D12Device
     g_driver.RunFrame(g_source, g_ui.TakeRequest(), g_ui.View());
 }
 
+bool SpatialHdr(IDXGISwapChain* swapChain)
+{
+    if (!Config::Instance()->ReplaceGameFsr1.value_or_default())
+        return false;
+    const auto& state = State::Instance();
+    const auto space = DlssNr::NativeInputColourSpace(swapChain, state.currentSwapchainDesc.BufferDesc.Format);
+    return space == DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 || space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+           space == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
+}
+
+void PresentFrame(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, ID3D12Device* device, bool hdr)
+{
+    native::LogFpsAfterChange(g_fps, true, true, Config::Instance()->ReplaceGameFsr1.value_or_default());
+    GenericDepthDx12::OnPresent(swapChain);
+    if (!SpatialPassDx12::OnPresent(queue, hdr))
+        RunFrame(swapChain, queue, device);
+}
+
 } // namespace
 
 namespace NativeMotionDx12
@@ -165,15 +184,14 @@ void OnPresent(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, ID3D12Devic
     if (g_fgDriven.load() && presents - g_menuPresentsAtFg.load() <= kFgPresentGrace)
         return;
 
+    const bool hdr = SpatialHdr(swapChain);
     std::unique_lock lock(g_runMutex, std::try_to_lock);
 
     if (!lock.owns_lock())
         return;
 
     g_fgDriven = false;
-    native::LogFpsAfterChange(g_fps, true, true);
-    GenericDepthDx12::OnPresent(swapChain);
-    RunFrame(swapChain, queue, device);
+    PresentFrame(swapChain, queue, device, hdr);
 }
 
 void OnFGPresent(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, ID3D12Device* device)
@@ -181,10 +199,9 @@ void OnFGPresent(IDXGISwapChain* swapChain, ID3D12CommandQueue* queue, ID3D12Dev
     g_menuPresentsAtFg = g_menuPresents.load();
     g_fgDriven = true;
 
+    const bool hdr = SpatialHdr(swapChain);
     std::lock_guard lock(g_runMutex);
-    native::LogFpsAfterChange(g_fps, true, true);
-    GenericDepthDx12::OnPresent(swapChain);
-    RunFrame(swapChain, queue, device);
+    PresentFrame(swapChain, queue, device, hdr);
 }
 
 void DrawStatus()

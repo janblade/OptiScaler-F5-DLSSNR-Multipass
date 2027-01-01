@@ -16,6 +16,8 @@ bool AE_Dx12::CreateRootSignature(ID3D12Device* InDevice)
     CD3DX12_DESCRIPTOR_RANGE1 ranges[2];
     ranges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
     ranges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 2, 0);
+    if (_inList)
+        ranges[0].Flags = ranges[1].Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
 
     // Root constants, so every dispatch has its own values without a constant buffer per frame
     CD3DX12_ROOT_PARAMETER1 rootParameters[2];
@@ -77,6 +79,11 @@ bool AE_Dx12::EnsureDataBuffer(uint32_t InElements)
     return true;
 }
 
+bool AE_Dx12::Prepare(UINT width, UINT height)
+{
+    return _init && EnsureDataBuffer(1 + ((width + AE_TILE - 1) / AE_TILE) * ((height + AE_TILE - 1) / AE_TILE));
+}
+
 bool AE_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InColor, uint32_t InRenderWidth,
                        uint32_t InRenderHeight, float InPreExposure, float InDeltaTimeSeconds, bool InReset)
 {
@@ -90,13 +97,12 @@ bool AE_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InC
     const uint32_t groupCountY = (InRenderHeight + AE_TILE - 1) / AE_TILE;
     const uint32_t groupCount = groupCountX * groupCountY;
 
-    if (!EnsureDataBuffer(groupCount + 1))
+    if (_inList ? groupCount + 1 > _dataElements : !EnsureDataBuffer(groupCount + 1))
         return false;
 
     ScopedGpuTime_Dx12 scopedGpuTime(GpuTime.get(), InCmdList);
 
-    _counter++;
-    _counter = _counter % AE_NUM_OF_HEAPS;
+    _counter = (_counter + 1) % static_cast<int>(_frameHeaps.size());
     FrameDescriptorHeap& currentHeap = _frameHeaps[_counter];
 
     CreateShaderResourceView(_device, InColor, currentHeap.GetSrvCPU(0));
@@ -191,9 +197,9 @@ AE_Dx12::AE_Dx12(std::string InName, ID3D12Device* InDevice) : Shader_Dx12(InNam
 
     ScopedSkipHeapCapture skipHeapCapture {};
 
-    for (int i = 0; i < AE_NUM_OF_HEAPS; i++)
+    for (auto& heap : _frameHeaps)
     {
-        if (!_frameHeaps[i].Initialize(InDevice, 1, 2, 0))
+        if (!heap.Initialize(InDevice, 1, 2, 0))
         {
             LOG_ERROR("[{0}] Failed to init heap", _name);
             return;
@@ -208,8 +214,8 @@ AE_Dx12::~AE_Dx12()
     if (State::Instance().isShuttingDown)
         return;
 
-    for (int i = 0; i < AE_NUM_OF_HEAPS; i++)
-        _frameHeaps[i].ReleaseHeaps();
+    for (auto& heap : _frameHeaps)
+        heap.ReleaseHeaps();
 
     Util::DelayedRelease(_data);
     _data = nullptr;

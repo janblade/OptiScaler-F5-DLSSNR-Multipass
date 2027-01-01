@@ -1,6 +1,9 @@
 #include "pch.h"
 
 #include "GenericDepth_Dx12.h"
+#include "SpatialPass_Dx12.h"
+#include <native/DescriptorTrackerDx12.h>
+#include <hooks/ListHooks.h>
 
 #include <native/DepthFinderCore.h>
 #include <native/DepthResolveDx12.h>
@@ -48,45 +51,9 @@ typedef void(STDMETHODCALLTYPE* PFN_CopyDescriptors)(ID3D12Device* This, UINT Nu
                                                      const D3D12_CPU_DESCRIPTOR_HANDLE* pSrcDescriptorRangeStarts,
                                                      const UINT* pSrcDescriptorRangeSizes,
                                                      D3D12_DESCRIPTOR_HEAP_TYPE DescriptorHeapsType);
-typedef void(STDMETHODCALLTYPE* PFN_OMSetRenderTargets)(ID3D12GraphicsCommandList* This, UINT NumRenderTargetDescriptors,
-                                                        const D3D12_CPU_DESCRIPTOR_HANDLE* pRenderTargetDescriptors,
-                                                        BOOL RTsSingleHandleToDescriptorRange,
-                                                        const D3D12_CPU_DESCRIPTOR_HANDLE* pDepthStencilDescriptor);
-typedef void(STDMETHODCALLTYPE* PFN_ClearDepthStencilView)(ID3D12GraphicsCommandList* This,
-                                                           D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView,
-                                                           D3D12_CLEAR_FLAGS ClearFlags, FLOAT Depth, UINT8 Stencil,
-                                                           UINT NumRects, const D3D12_RECT* pRects);
-typedef void(STDMETHODCALLTYPE* PFN_DrawInstanced)(ID3D12GraphicsCommandList* This, UINT VertexCountPerInstance,
-                                                   UINT InstanceCount, UINT StartVertexLocation,
-                                                   UINT StartInstanceLocation);
-typedef void(STDMETHODCALLTYPE* PFN_DrawIndexedInstanced)(ID3D12GraphicsCommandList* This, UINT IndexCountPerInstance,
-                                                          UINT InstanceCount, UINT StartIndexLocation,
-                                                          INT BaseVertexLocation, UINT StartInstanceLocation);
-typedef void(STDMETHODCALLTYPE* PFN_RSSetViewports)(ID3D12GraphicsCommandList* This, UINT NumViewports,
-                                                    const D3D12_VIEWPORT* pViewports);
-typedef void(STDMETHODCALLTYPE* PFN_Dispatch)(ID3D12GraphicsCommandList* This, UINT ThreadGroupCountX, UINT ThreadGroupCountY,
-                                              UINT ThreadGroupCountZ);
-typedef void(STDMETHODCALLTYPE* PFN_ExecuteBundle)(ID3D12GraphicsCommandList* This,
-                                                   ID3D12GraphicsCommandList* pCommandList);
-typedef void(STDMETHODCALLTYPE* PFN_ExecuteIndirect)(ID3D12GraphicsCommandList* This,
-                                                     ID3D12CommandSignature* pCommandSignature, UINT MaxCommandCount,
-                                                     ID3D12Resource* pArgumentBuffer, UINT64 ArgumentBufferOffset,
-                                                     ID3D12Resource* pCountBuffer, UINT64 CountBufferOffset);
-
 PFN_CreateDepthStencilView o_CreateDepthStencilView = nullptr;
 PFN_CopyDescriptorsSimple o_CopyDescriptorsSimple = nullptr;
 PFN_CopyDescriptors o_CopyDescriptors = nullptr;
-PFN_OMSetRenderTargets o_OMSetRenderTargets = nullptr;
-PFN_ClearDepthStencilView o_ClearDepthStencilView = nullptr;
-PFN_DrawInstanced o_DrawInstanced = nullptr;
-PFN_DrawIndexedInstanced o_DrawIndexedInstanced = nullptr;
-PFN_RSSetViewports o_RSSetViewports = nullptr;
-PFN_ExecuteIndirect o_ExecuteIndirect = nullptr;
-PFN_ExecuteBundle o_ExecuteBundle = nullptr;
-PFN_Dispatch o_Dispatch = nullptr;
-typedef HRESULT(STDMETHODCALLTYPE* PFN_Close)(ID3D12GraphicsCommandList* This);
-PFN_Close o_Close = nullptr;
-
 struct DsvInfo
 {
     ID3D12Resource* resource = nullptr;
@@ -136,6 +103,9 @@ constexpr int kSnapshotSlots = 8;
 
 struct SnapshotSlot
 {
+    std::atomic<ID3D12GraphicsCommandList*> list {};
+    ID3D12Resource* source = nullptr;
+    uint64_t frame = 0;
     ID3D12Resource* resource = nullptr;
     ID3D12Resource* multisampled = nullptr; // a multisampled buffer's copy as it is; `resource` is its resolve
     uint64_t vertices = 0;           // what the stretch it holds had drawn
@@ -159,6 +129,7 @@ std::vector<std::pair<ID3D12Resource*, uint64_t>> g_retired; // replaced copies,
 UINT g_dsvIncrement = 0;
 bool g_installed = false;
 bool g_installFailed = false;
+bool g_spatial = false;
 
 // Under g_mutex. Why a copy of the picked buffer, or the preview's readback of it, was not made: said once per reason, since
 // each fails the same way every frame and the preview otherwise only says it is waiting.
@@ -306,7 +277,8 @@ bool EnsureBackup(ID3D12Device* device, const D3D12_RESOURCE_DESC& source, DXGI_
         if (slot.multisampled != nullptr)
             g_retired.emplace_back(slot.multisampled, g_core.Presents());
 
-        slot = SnapshotSlot {};
+        slot.list = nullptr;
+        slot.resource = slot.multisampled = nullptr;
     }
 
     if (g_backup.readback != nullptr)
@@ -476,6 +448,9 @@ void RecordSnapshot(ID3D12GraphicsCommandList* list, ID3D12Resource* source, boo
                                           g_backup.resolveInList ? "in the game's list" : "afterwards")
                             : std::string()));
 
+    slot->list = list;
+    slot->source = source;
+    slot->frame = g_core.Presents();
     slot->vertices = stretchVertices;
     slot->reversed = reversed;
 
@@ -487,6 +462,7 @@ void RecordSnapshot(ID3D12GraphicsCommandList* list, ID3D12Resource* source, boo
         {
             // Checked above, so not expected. Nothing was recorded and the slot (the last one taken) holds no depth of
             // this frame: give it back so it is not read.
+            slot->list = nullptr;
             --g_slotsUsed;
             SayOnce("resolveFailed", std::format("a copy could not be resolved in the game's list ({})", failed));
         }
@@ -540,6 +516,8 @@ void STDMETHODCALLTYPE hkCreateDepthStencilView(ID3D12Device* This, ID3D12Resour
                                                 D3D12_CPU_DESCRIPTOR_HANDLE DestDescriptor)
 {
     o_CreateDepthStencilView(This, pResource, pDesc, DestDescriptor);
+    if (g_spatial)
+        native::descriptors::Write(This, DestDescriptor, native::descriptors::Kind::Dsv, pResource, pDesc);
 
     g_core.Counters().depthViewsCreated.fetch_add(1, std::memory_order_relaxed);
 
@@ -578,6 +556,9 @@ void STDMETHODCALLTYPE hkCopyDescriptorsSimple(ID3D12Device* This, UINT NumDescr
 {
     o_CopyDescriptorsSimple(This, NumDescriptors, DestDescriptorRangeStart, SrcDescriptorRangeStart,
                             DescriptorHeapsType);
+    if (g_spatial)
+        native::descriptors::Copy(This, 1, &DestDescriptorRangeStart, &NumDescriptors, 1, &SrcDescriptorRangeStart,
+                                  &NumDescriptors, DescriptorHeapsType);
 
     if (DescriptorHeapsType != D3D12_DESCRIPTOR_HEAP_TYPE_DSV || g_dsvIncrement == 0)
         return;
@@ -599,6 +580,10 @@ void STDMETHODCALLTYPE hkCopyDescriptors(ID3D12Device* This, UINT NumDestDescrip
     o_CopyDescriptors(This, NumDestDescriptorRanges, pDestDescriptorRangeStarts, pDestDescriptorRangeSizes,
                       NumSrcDescriptorRanges, pSrcDescriptorRangeStarts, pSrcDescriptorRangeSizes,
                       DescriptorHeapsType);
+    if (g_spatial)
+        native::descriptors::Copy(This, NumDestDescriptorRanges, pDestDescriptorRangeStarts, pDestDescriptorRangeSizes,
+                                  NumSrcDescriptorRanges, pSrcDescriptorRangeStarts, pSrcDescriptorRangeSizes,
+                                  DescriptorHeapsType);
 
     if (DescriptorHeapsType != D3D12_DESCRIPTOR_HEAP_TYPE_DSV || g_dsvIncrement == 0 ||
         pDestDescriptorRangeStarts == nullptr || pSrcDescriptorRangeStarts == nullptr)
@@ -686,204 +671,16 @@ void OnIndirect(ID3D12GraphicsCommandList* This, UINT MaxCommandCount)
 void OnClose(ID3D12GraphicsCommandList* This)
 {
     TakeSnapshot(This, g_core.OnContextEnd((uint64_t) (size_t) This));
-}
-
-// ---- Game command lists with a vtable of their own ----------------------------------------------------------------------
-// Witcher 3 (2026-10-04): its command lists each carry a copy of the vtable in heap memory whose DrawInstanced and
-// DrawIndexedInstanced point into another module's code, while OMSetRenderTargets is the runtime's own. The hooks on the
-// runtime's functions then never see a draw. So the first time a list is seen, an entry of its table that is not the
-// runtime's own is replaced by a thunk that counts and calls what was there. A table whose entries are the runtime's own is
-// left alone: the hooks above already cover it, and patching it as well would count every draw twice.
-enum Slot
-{
-    kDraw = 0,
-    kDrawIndexed,
-    kViewports,
-    kClear,
-    kIndirect,
-    kClose,
-    kSlots
-};
-constexpr int kSlotIndex[kSlots] = { 12, 13, 21, 47, 59, 9 };
-constexpr const char* kSlotName[kSlots] = { "DrawInstanced", "DrawIndexedInstanced", "RSSetViewports",
-                                            "ClearDepthStencilView", "ExecuteIndirect", "Close" };
-
-struct TablePatch
-{
-    PVOID previous[kSlots] {};
-};
-
-PVOID* g_installTable = nullptr; // the runtime's own table, read at install
-std::unordered_map<PVOID*, TablePatch> g_patched;
-std::unordered_map<PVOID*, bool> g_examined;
-int g_patchLogs = 0;
-
-PVOID PreviousOf(ID3D12GraphicsCommandList* list, int slot)
-{
-    PVOID* table = *(PVOID**) list;
-    std::lock_guard lock(g_mutex);
-    const auto found = g_patched.find(table);
-    return found != g_patched.end() ? found->second.previous[slot] : nullptr;
-}
-
-void STDMETHODCALLTYPE hkTableDrawInstanced(ID3D12GraphicsCommandList* This, UINT VertexCountPerInstance,
-                                            UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation)
-{
-    OnDraw(This, VertexCountPerInstance, InstanceCount);
-
-    if (auto previous = (PFN_DrawInstanced) PreviousOf(This, kDraw))
-        previous(This, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
-}
-
-void STDMETHODCALLTYPE hkTableDrawIndexedInstanced(ID3D12GraphicsCommandList* This, UINT IndexCountPerInstance,
-                                                   UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation,
-                                                   UINT StartInstanceLocation)
-{
-    OnDraw(This, IndexCountPerInstance, InstanceCount);
-
-    if (auto previous = (PFN_DrawIndexedInstanced) PreviousOf(This, kDrawIndexed))
-        previous(This, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation,
-                 StartInstanceLocation);
-}
-
-void STDMETHODCALLTYPE hkTableRSSetViewports(ID3D12GraphicsCommandList* This, UINT NumViewports,
-                                             const D3D12_VIEWPORT* pViewports)
-{
-    OnViewports(This, NumViewports, pViewports);
-
-    if (auto previous = (PFN_RSSetViewports) PreviousOf(This, kViewports))
-        previous(This, NumViewports, pViewports);
-}
-
-void STDMETHODCALLTYPE hkTableClearDepthStencilView(ID3D12GraphicsCommandList* This,
-                                                    D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView,
-                                                    D3D12_CLEAR_FLAGS ClearFlags, FLOAT Depth, UINT8 Stencil,
-                                                    UINT NumRects, const D3D12_RECT* pRects)
-{
-    if (g_core.Active())
-        OnClear(This, DepthStencilView, ClearFlags, Depth);
-
-    if (auto previous = (PFN_ClearDepthStencilView) PreviousOf(This, kClear))
-        previous(This, DepthStencilView, ClearFlags, Depth, Stencil, NumRects, pRects);
-}
-
-void STDMETHODCALLTYPE hkTableExecuteIndirect(ID3D12GraphicsCommandList* This, ID3D12CommandSignature* pCommandSignature,
-                                              UINT MaxCommandCount, ID3D12Resource* pArgumentBuffer,
-                                              UINT64 ArgumentBufferOffset, ID3D12Resource* pCountBuffer,
-                                              UINT64 CountBufferOffset)
-{
-    if (g_core.Active())
-        OnIndirect(This, MaxCommandCount);
-
-    if (auto previous = (PFN_ExecuteIndirect) PreviousOf(This, kIndirect))
-        previous(This, pCommandSignature, MaxCommandCount, pArgumentBuffer, ArgumentBufferOffset, pCountBuffer,
-                 CountBufferOffset);
-}
-
-HRESULT STDMETHODCALLTYPE hkTableClose(ID3D12GraphicsCommandList* This)
-{
-    OnClose(This);
-
-    if (auto previous = (PFN_Close) PreviousOf(This, kClose))
-        return previous(This);
-
-    return E_FAIL;
-}
-
-const PVOID kTableHooks[kSlots] = { (PVOID) hkTableDrawInstanced, (PVOID) hkTableDrawIndexedInstanced,
-                                    (PVOID) hkTableRSSetViewports, (PVOID) hkTableClearDepthStencilView,
-                                    (PVOID) hkTableExecuteIndirect, (PVOID) hkTableClose };
-
-void PatchListTable(ID3D12GraphicsCommandList* list)
-{
-    PVOID* table = *(PVOID**) list;
-
-    if (table == nullptr || table == g_installTable)
-        return;
-
+    for (auto& slot : g_slots)
     {
-        std::lock_guard lock(g_mutex);
-
-        if (!g_examined.emplace(table, true).second)
-            return;
-    }
-
-    TablePatch patch;
-    bool any = false;
-
-    for (int slot = 0; slot < kSlots; ++slot)
-    {
-        PVOID entry = table[kSlotIndex[slot]];
-
-        if (g_installTable != nullptr && entry != g_installTable[kSlotIndex[slot]] && entry != kTableHooks[slot])
-        {
-            patch.previous[slot] = entry;
-            any = true;
-        }
-    }
-
-    if (!any)
-        return;
-
-    {
-        std::lock_guard lock(g_mutex);
-        g_patched[table] = patch; // before the entries change, so a thunk that runs at once finds what to call
-    }
-
-    int patched = 0;
-
-    for (int slot = 0; slot < kSlots; ++slot)
-    {
-        if (patch.previous[slot] == nullptr)
-            continue;
-
-        PVOID* entry = &table[kSlotIndex[slot]];
-        DWORD old = 0;
-
-        if (VirtualProtect(entry, sizeof(PVOID), PAGE_READWRITE, &old))
-        {
-            InterlockedExchangePointer(entry, kTableHooks[slot]);
-            DWORD ignored = 0;
-            VirtualProtect(entry, sizeof(PVOID), old, &ignored);
-            ++patched;
-        }
-    }
-
-    if (g_patchLogs++ < 6)
-    {
-        std::string which;
-
-        for (int slot = 0; slot < kSlots; ++slot)
-            if (patch.previous[slot] != nullptr)
-                which += std::format(" {}={:X}", kSlotName[slot], (size_t) patch.previous[slot]);
-
-        LOG_INFO("Depth finder: a game command list has a vtable of its own ({:X}); {} entries now count through us, they "
-                 "pointed at:{}",
-                 (size_t) table, patched, which);
+        auto* expected = This;
+        slot.list.compare_exchange_strong(expected, nullptr);
     }
 }
 
-void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D12GraphicsCommandList* This, UINT NumRenderTargetDescriptors,
-                                            const D3D12_CPU_DESCRIPTOR_HANDLE* pRenderTargetDescriptors,
-                                            BOOL RTsSingleHandleToDescriptorRange,
-                                            const D3D12_CPU_DESCRIPTOR_HANDLE* pDepthStencilDescriptor)
+void OnTargets(ID3D12GraphicsCommandList* This, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL,
+               const D3D12_CPU_DESCRIPTOR_HANDLE* pDepthStencilDescriptor)
 {
-    static std::atomic<int> logged { 0 };
-
-    if (logged.load(std::memory_order_relaxed) < 4 && logged.fetch_add(1) < 4)
-    {
-        PVOID* table = *(PVOID**) This;
-        LOG_INFO("Depth finder: a game command list {:X} uses vtable {:X} (hooks were read from {:X}, {}); DrawInstanced {:X} "
-                 "(read {:X}), DrawIndexedInstanced {:X} (read {:X}), OMSetRenderTargets {:X} (read {:X})",
-                 (size_t) This, (size_t) table, (size_t) g_installTable, table == g_installTable ? "the same" : "a DIFFERENT one",
-                 (size_t) table[12], g_installTable ? (size_t) g_installTable[12] : 0, (size_t) table[13],
-                 g_installTable ? (size_t) g_installTable[13] : 0, (size_t) table[46],
-                 g_installTable ? (size_t) g_installTable[46] : 0);
-    }
-
-    if (g_core.Active())
-        PatchListTable(This);
-
     if (g_core.Active())
     {
         native::DepthBuffer buffer;
@@ -909,83 +706,32 @@ void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D12GraphicsCommandList* This, UIN
         // The core says whether leaving the buffer this list was bound to is the moment to copy it.
         TakeSnapshot(This, g_core.OnDepthBound((uint64_t) (size_t) This, pDepthStencilDescriptor != nullptr, bound));
     }
-
-    o_OMSetRenderTargets(This, NumRenderTargetDescriptors, pRenderTargetDescriptors, RTsSingleHandleToDescriptorRange,
-                         pDepthStencilDescriptor);
 }
 
-void STDMETHODCALLTYPE hkRSSetViewports(ID3D12GraphicsCommandList* This, UINT NumViewports,
-                                        const D3D12_VIEWPORT* pViewports)
+void ObserveDepth()
 {
-    OnViewports(This, NumViewports, pViewports);
-
-    o_RSSetViewports(This, NumViewports, pViewports);
+    using namespace ListHooks;
+    Close::depth = OnClose;
+    Draw::depth = [](List* list, UINT count, UINT instances, UINT, UINT) { OnDraw(list, count, instances); };
+    DrawIndexed::depth = [](List* list, UINT count, UINT instances, UINT, INT, UINT)
+    { OnDraw(list, count, instances); };
+    Viewports::depth = OnViewports;
+    Targets::depth = OnTargets;
+    ClearDepth::depth = [](List* list, D3D12_CPU_DESCRIPTOR_HANDLE dsv, D3D12_CLEAR_FLAGS flags, FLOAT value, UINT8,
+                           UINT, const D3D12_RECT*) { OnClear(list, dsv, flags, value); };
+    Indirect::depth = [](List* list, ID3D12CommandSignature*, UINT count, ID3D12Resource*, UINT64, ID3D12Resource*,
+                         UINT64) { OnIndirect(list, count); };
+    Dispatch::depth = [](List*, UINT, UINT, UINT)
+    {
+        if (g_core.Active())
+            g_core.Counters().dispatches.fetch_add(1, std::memory_order_relaxed);
+    };
+    Bundle::depth = [](List*, List*)
+    {
+        if (g_core.Active())
+            g_core.Counters().bundles.fetch_add(1, std::memory_order_relaxed);
+    };
 }
-
-void STDMETHODCALLTYPE hkClearDepthStencilView(ID3D12GraphicsCommandList* This,
-                                               D3D12_CPU_DESCRIPTOR_HANDLE DepthStencilView,
-                                               D3D12_CLEAR_FLAGS ClearFlags, FLOAT Depth, UINT8 Stencil,
-                                               UINT NumRects, const D3D12_RECT* pRects)
-{
-    OnClear(This, DepthStencilView, ClearFlags, Depth);
-
-    o_ClearDepthStencilView(This, DepthStencilView, ClearFlags, Depth, Stencil, NumRects, pRects);
-}
-
-void STDMETHODCALLTYPE hkDrawInstanced(ID3D12GraphicsCommandList* This, UINT VertexCountPerInstance,
-                                       UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation)
-{
-    OnDraw(This, VertexCountPerInstance, InstanceCount);
-    o_DrawInstanced(This, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
-}
-
-void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D12GraphicsCommandList* This, UINT IndexCountPerInstance,
-                                              UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation,
-                                              UINT StartInstanceLocation)
-{
-    OnDraw(This, IndexCountPerInstance, InstanceCount);
-    o_DrawIndexedInstanced(This, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation,
-                           StartInstanceLocation);
-}
-
-// ExecuteIndirect carries draws, dispatches and mesh dispatches alike, and the command signature that says which is not
-// followed here: with a depth buffer bound it is counted as indirect draws (up to MaxCommandCount), which is a guess for a
-// dispatch issued while one happens to be bound. ReShade's add-on tells them apart through the API's own indirect type.
-void STDMETHODCALLTYPE hkExecuteIndirect(ID3D12GraphicsCommandList* This, ID3D12CommandSignature* pCommandSignature,
-                                         UINT MaxCommandCount, ID3D12Resource* pArgumentBuffer,
-                                         UINT64 ArgumentBufferOffset, ID3D12Resource* pCountBuffer,
-                                         UINT64 CountBufferOffset)
-{
-    OnIndirect(This, MaxCommandCount);
-
-    o_ExecuteIndirect(This, pCommandSignature, MaxCommandCount, pArgumentBuffer, ArgumentBufferOffset, pCountBuffer,
-                      CountBufferOffset);
-}
-
-HRESULT STDMETHODCALLTYPE hkClose(ID3D12GraphicsCommandList* This)
-{
-    OnClose(This);
-
-    return o_Close(This);
-}
-
-void STDMETHODCALLTYPE hkDispatch(ID3D12GraphicsCommandList* This, UINT ThreadGroupCountX, UINT ThreadGroupCountY,
-                                    UINT ThreadGroupCountZ)
-{
-    if (g_core.Active())
-        g_core.Counters().dispatches.fetch_add(1, std::memory_order_relaxed);
-
-    o_Dispatch(This, ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
-}
-
-void STDMETHODCALLTYPE hkExecuteBundle(ID3D12GraphicsCommandList* This, ID3D12GraphicsCommandList* pCommandList)
-{
-    if (g_core.Active())
-        g_core.Counters().bundles.fetch_add(1, std::memory_order_relaxed);
-
-    o_ExecuteBundle(This, pCommandList);
-}
-
 } // namespace
 
 namespace GenericDepthDx12
@@ -995,7 +741,10 @@ bool InstallFailed() { return g_installFailed; }
 
 void Install(ID3D12Device* device)
 {
-    if (device == nullptr || g_installed || !Config::Instance()->DlssNrNativeDepthFinder.value_or_default())
+    if (device == nullptr || g_installed || ThreadHasNoTls())
+        return;
+    g_spatial = Config::Instance()->ReplaceGameFsr1.value_or_default();
+    if (!g_spatial && !Config::Instance()->DlssNrNativeDepthFinder.value_or_default())
         return;
 
     ID3D12CommandAllocator* allocator = nullptr;
@@ -1033,18 +782,7 @@ void Install(ID3D12Device* device)
     o_CopyDescriptors = (PFN_CopyDescriptors) deviceTable[23];
     o_CopyDescriptorsSimple = (PFN_CopyDescriptorsSimple) deviceTable[24];
 
-    // ID3D12GraphicsCommandList vtable: DrawInstanced 12, DrawIndexedInstanced 13, RSSetViewports 21,
-    // OMSetRenderTargets 46, ClearDepthStencilView 47, ExecuteIndirect 59 (checked against the SDK header with offsetof).
-    o_DrawInstanced = (PFN_DrawInstanced) listTable[12];
-    o_DrawIndexedInstanced = (PFN_DrawIndexedInstanced) listTable[13];
-    o_RSSetViewports = (PFN_RSSetViewports) listTable[21];
-    o_OMSetRenderTargets = (PFN_OMSetRenderTargets) listTable[46];
-    o_ClearDepthStencilView = (PFN_ClearDepthStencilView) listTable[47];
-    o_ExecuteIndirect = (PFN_ExecuteIndirect) listTable[59];
-    o_ExecuteBundle = (PFN_ExecuteBundle) listTable[27];
-    o_Dispatch = (PFN_Dispatch) listTable[14];
-    o_Close = (PFN_Close) listTable[9];
-    g_installTable = listTable;
+    ObserveDepth();
 
     // Is a bundle's DrawInstanced the same code as the direct list's? If not, draws recorded in bundles are invisible to the
     // draw hooks (a bundle inherits the caller's depth buffer, so they would have to be counted at ExecuteBundle).
@@ -1062,7 +800,11 @@ void Install(ID3D12Device* device)
                 realBundle = bundle;
 
             PVOID* bundleTable = *(PVOID**) realBundle;
-            g_core.Counters().bundleSameDraw = (bundleTable[12] == listTable[12] && bundleTable[13] == listTable[13]) ? 1 : 0;
+            g_core.Counters().bundleSameDraw =
+                (bundleTable[ListHooks::Draw::kSlot] == listTable[ListHooks::Draw::kSlot] &&
+                 bundleTable[ListHooks::DrawIndexed::kSlot] == listTable[ListHooks::DrawIndexed::kSlot])
+                    ? 1
+                    : 0;
             bundle->Close();
         }
 
@@ -1074,23 +816,28 @@ void Install(ID3D12Device* device)
 
     g_dsvIncrement = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
 
-    DetourTransactionBegin();
-    DetourUpdateThread(GetCurrentThread());
-
-    DetourAttach(&(PVOID&) o_CreateDepthStencilView, hkCreateDepthStencilView);
-    DetourAttach(&(PVOID&) o_CopyDescriptors, hkCopyDescriptors);
-    DetourAttach(&(PVOID&) o_CopyDescriptorsSimple, hkCopyDescriptorsSimple);
-    DetourAttach(&(PVOID&) o_DrawInstanced, hkDrawInstanced);
-    DetourAttach(&(PVOID&) o_DrawIndexedInstanced, hkDrawIndexedInstanced);
-    DetourAttach(&(PVOID&) o_RSSetViewports, hkRSSetViewports);
-    DetourAttach(&(PVOID&) o_OMSetRenderTargets, hkOMSetRenderTargets);
-    DetourAttach(&(PVOID&) o_ClearDepthStencilView, hkClearDepthStencilView);
-    DetourAttach(&(PVOID&) o_ExecuteIndirect, hkExecuteIndirect);
-    DetourAttach(&(PVOID&) o_ExecuteBundle, hkExecuteBundle);
-    DetourAttach(&(PVOID&) o_Dispatch, hkDispatch);
-    DetourAttach(&(PVOID&) o_Close, hkClose);
-
-    const auto result = DetourTransactionCommit();
+    LONG result = DetourTransactionBegin();
+    if (result == NO_ERROR)
+    {
+        result = DetourUpdateThread(GetCurrentThread());
+        if (result == NO_ERROR)
+            result = DetourAttach(&(PVOID&) o_CreateDepthStencilView, hkCreateDepthStencilView);
+        if (result == NO_ERROR)
+            result = DetourAttach(&(PVOID&) o_CopyDescriptors, hkCopyDescriptors);
+        if (result == NO_ERROR)
+            result = DetourAttach(&(PVOID&) o_CopyDescriptorsSimple, hkCopyDescriptorsSimple);
+        // Spatial registers private slots immediately, but selects shared consumers before AttachShared.
+        if (result == NO_ERROR)
+            ListHooks::tables.Install(listTable);
+        if (result == NO_ERROR && g_spatial)
+            result = SpatialPassDx12::Attach(realDevice, realList);
+        if (result == NO_ERROR)
+            result = ListHooks::AttachShared(listTable);
+        if (result == NO_ERROR)
+            result = DetourTransactionCommit();
+        else
+            DetourTransactionAbort();
+    }
 
     list->Close();
     list->Release();
@@ -1102,15 +849,6 @@ void Install(ID3D12Device* device)
         o_CreateDepthStencilView = nullptr;
         o_CopyDescriptors = nullptr;
         o_CopyDescriptorsSimple = nullptr;
-        o_DrawInstanced = nullptr;
-        o_DrawIndexedInstanced = nullptr;
-        o_RSSetViewports = nullptr;
-        o_OMSetRenderTargets = nullptr;
-        o_ClearDepthStencilView = nullptr;
-        o_ExecuteIndirect = nullptr;
-        o_ExecuteBundle = nullptr;
-        o_Dispatch = nullptr;
-        o_Close = nullptr;
         g_installFailed = true;
         return;
     }
@@ -1120,6 +858,8 @@ void Install(ID3D12Device* device)
                   Config::Instance()->DlssNrNativeDebugView.value_or_default();
     g_core.Start([](const std::string& line) { LOG_INFO("{}", line); });
     g_installed = true;
+    if (g_spatial)
+        LOG_INFO("FSR1: D3D12 replacement hooks installed, waiting for a compatible EASU pass");
     LOG_INFO("Depth finder: observing the game's depth buffers{}, after {} frames of warm-up; it stands down if the game "
              "makes an upscaler call",
              g_overlayOn.load() ? " (the overlay's copy is recorded into the game's command list)"
@@ -1185,7 +925,8 @@ void OnPresent(IDXGISwapChain* swapChain)
         }
 
         g_slotsUsed = 0;
-        g_core.SetSnapshotsWanted(g_overlayOn.load() || Config::Instance()->DlssNrNativeMotion.value_or_default());
+        g_core.SetSnapshotsWanted(g_overlayOn.load() || Config::Instance()->DlssNrNativeMotion.value_or_default() ||
+                                  (g_spatial && Config::Instance()->ReplaceGameFsr1.value_or_default()));
     }
 
     // Part two in the core: counts the present, stands down or wakes, and picks once the warm-up is over.
@@ -1213,6 +954,34 @@ void OnPresent(IDXGISwapChain* swapChain)
         if (stoodDown)
             g_best = GenericDepthDx12::Snapshot {};
     }
+}
+
+CopyNow CopyThisFrame(ID3D12GraphicsCommandList* list)
+{
+    if (!list || !g_installed || !g_core.Armed())
+        return {};
+    const auto pick = g_core.CurrentPick();
+    if (!pick.valid)
+        return {};
+    ID3D12Device* device = nullptr;
+    if (FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+        return {};
+    device->Release(); // The recording list keeps its device alive.
+    std::unique_lock lock(g_mutex, std::try_to_lock);
+    if (!lock || g_backup.device != device)
+        return {};
+    const SnapshotSlot* best = nullptr;
+    for (const auto& slot : g_slots)
+    {
+        if (slot.list != list || slot.multisampled || uintptr_t(slot.source) != pick.id)
+            continue;
+        if (!best || slot.vertices > best->vertices || (slot.vertices == best->vertices && slot.frame >= best->frame))
+            best = &slot;
+    }
+    if (!best || !best->resource)
+        return {};
+    best->resource->AddRef();
+    return { best->resource, g_backup.view, kSlotRest, g_backup.width, g_backup.height, best->reversed };
 }
 
 Snapshot BestSnapshot()

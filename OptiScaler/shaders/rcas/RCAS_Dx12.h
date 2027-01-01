@@ -6,12 +6,10 @@
 #include <shaders/Shader_Dx12Utils.h>
 #include <shaders/Shader_Dx12.h>
 
-#define RCAS_NUM_OF_HEAPS 3
-
 class RCAS_Dx12 : public Shader_Dx12, public RCAS_Common
 {
   private:
-    FrameDescriptorHeap _frameHeaps[RCAS_NUM_OF_HEAPS];
+    std::vector<FrameDescriptorHeap> _frameHeaps { _inList ? 32u : 3u };
 
     ID3D12Resource* _buffer = nullptr;
     D3D12_RESOURCE_STATES _bufferState = D3D12_RESOURCE_STATE_COMMON;

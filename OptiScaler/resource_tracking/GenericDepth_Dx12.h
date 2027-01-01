@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pch.h"
+#include <d3d12.h>
 
 #include "GenericDepth_Select.h"
 
@@ -49,6 +49,18 @@ Snapshot BestSnapshot();
 // which must be the queue the copies are read on, so that its order puts the resolve before their reader. What the
 // producer reads.
 Snapshot ResolvedSnapshot(ID3D12CommandQueue* queue);
+
+struct CopyNow
+{
+    ID3D12Resource* resource = nullptr;
+    DXGI_FORMAT viewFormat = DXGI_FORMAT_UNKNOWN;
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    uint32_t width = 0, height = 0;
+    bool reversed = false;
+};
+
+// Owns one reference on success. A deferred multisample resolve is not readable in the recording list.
+CopyNow CopyThisFrame(ID3D12GraphicsCommandList* list);
 
 // Records the copy the menu's preview shows onto the menu's own list (call after it is reset, before it is submitted). Does
 // nothing unless the overlay is on.

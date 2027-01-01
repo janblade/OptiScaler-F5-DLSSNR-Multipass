@@ -2,12 +2,15 @@
 #include "Shader_Dx12.h"
 #include <d3dx/d3dx12.h>
 #include <misc/DeferredRelease.h>
+#include <native/ScaledCreation.h>
 
 using Microsoft::WRL::ComPtr;
 
 Shader_Dx12::Shader_Dx12(std::string InName, ID3D12Device* InDevice) : _name(InName), _device(InDevice)
 {
-    GpuTime = std::make_unique<GpuTime_Dx12>(InDevice);
+    _inList = native::ScaledCreation::Active();
+    if (!_inList)
+        GpuTime = std::make_unique<GpuTime_Dx12>(InDevice);
 }
 
 Shader_Dx12::~Shader_Dx12()
@@ -457,6 +460,9 @@ bool Shader_Dx12::SetupRootSignature(ID3D12Device* InDevice, uint32_t srcCount, 
         _descriptorRanges.emplace_back(D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, _samplerCount, 0);
 
     CD3DX12_ROOT_PARAMETER1 rootParameter {};
+    if (_inList)
+        for (auto& range : _descriptorRanges)
+            range.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
     rootParameter.InitAsDescriptorTable(static_cast<UINT>(_descriptorRanges.size()), _descriptorRanges.data());
 
     CD3DX12_VERSIONED_ROOT_SIGNATURE_DESC rootSigDesc {};
@@ -501,7 +507,9 @@ bool Shader_Dx12::InitHeaps(ID3D12Device* InDevice, FrameDescriptorHeap* pHeaps,
 
     for (size_t i = 0; i < numOFHeaps; i++)
     {
-        if (!pHeaps[i].Initialize(InDevice, _srcCount, _uavCount, _cbvCount, _rtvCount))
+        if (!pHeaps[i].Initialize(InDevice, _srcCount, _uavCount, _cbvCount, _rtvCount) ||
+            (_inList && _cbvCount &&
+             !pHeaps[i].GetConstantBuffer(InDevice, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)))
         {
             LOG_ERROR("[{0}] Failed to init heap", _name);
             return false;

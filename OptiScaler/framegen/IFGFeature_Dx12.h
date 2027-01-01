@@ -10,6 +10,12 @@
 
 #include <dxgi1_6.h>
 #include <d3d12.h>
+#include <wrl/client.h>
+
+namespace native::fsr1
+{
+struct Work;
+}
 
 struct Dx12Resource
 {
@@ -81,6 +87,7 @@ class IFGFeature_Dx12 : public virtual IFGFeature
     std::mutex _scFenceMutex; // FG dispatch and present signal it from different threads
 
     ID3D12GraphicsCommandList* _uiCommandList[BUFFER_COUNT] {};
+    native::fsr1::Work* _uiHudless[BUFFER_COUNT] {};
     ID3D12CommandAllocator* _uiCommandAllocator[BUFFER_COUNT] {};
     bool _uiCommandListResetted[BUFFER_COUNT] { false, false, false, false };
     UINT64 _uiAllocatorFenceValues[BUFFER_COUNT] {};
@@ -91,6 +98,7 @@ class IFGFeature_Dx12 : public virtual IFGFeature
     std::unordered_map<FG_ResourceType, Dx12Resource> _frameResources[BUFFER_COUNT] {};
     std::unordered_map<FG_ResourceType, ID3D12Resource*> _resourceCopy[BUFFER_COUNT] {};
     std::shared_mutex _resourceMutex[BUFFER_COUNT];
+    std::shared_ptr<void> _inputOwner[BUFFER_COUNT];
 
     std::unique_ptr<RF_Dx12> _mvFlip;
     std::unique_ptr<RF_Dx12> _depthFlip;
@@ -120,6 +128,7 @@ class IFGFeature_Dx12 : public virtual IFGFeature
     void ReleaseFences();
     bool WaitForFenceValue(ID3D12Fence* fence, HANDLE event, UINT64 value);
     UINT64 SignalSCFence();
+    bool CloseAndExecuteUICommandList(UINT index);
     void SubmitSCCommandList(UINT index);
     virtual void CreateObjects(ID3D12Device* InDevice) = 0;
 
@@ -136,11 +145,36 @@ class IFGFeature_Dx12 : public virtual IFGFeature
 
     virtual void CreateContext(ID3D12Device* device, FG_Constants& fgConstants) = 0;
     virtual void EvaluateState(ID3D12Device* device, FG_Constants& fgConstants) = 0;
+    // No new evaluate follows a lost scene or a disabled replacement. Drop its slot owners as well as pausing FG.
+    void EndSpatialInput(ID3D12Device* device, bool enabled)
+    {
+        if (!enabled)
+            return EvaluateState(device, _constants);
+        OwnedLockGuard lock(Mutex, 555);
+        Disable();
+        if (!IsActive())
+            ReleaseResourceCopies();
+    }
 
     virtual bool SetResource(Dx12Resource* inputResource) = 0;
+    void PinInput(const std::shared_ptr<void>& owner)
+    {
+        const auto i = GetIndex();
+        std::unique_lock lock(_resourceMutex[i]);
+        _inputOwner[i] = owner;
+    }
     virtual void SetCommandQueue(FG_ResourceType type, ID3D12CommandQueue* queue) = 0;
 
     ID3D12GraphicsCommandList* GetUICommandList(int index = -1);
+    // The D3D11 bridge lends its output until the format conversion, not until the next upscaler submission.
+    bool SubmitHudless(UINT index, Microsoft::WRL::ComPtr<ID3D12Fence>& fence, UINT64& value)
+    {
+        if (index >= BUFFER_COUNT || !_uiCommandListResetted[index])
+            return false;
+        fence = _uiFence;
+        value = _uiAllocatorFenceValues[index];
+        return SubmitUICommandList(index);
+    }
     ID3D12GraphicsCommandList* GetSCCommandList(int index = -1);
 
     LockedDx12Resource GetResource(FG_ResourceType type, int index = -1);

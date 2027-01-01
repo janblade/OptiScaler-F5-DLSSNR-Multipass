@@ -148,14 +148,18 @@ namespace AntiLag2DX11 {
         return refCount;
     }
 
-    inline HRESULT Update( Context* context, bool enabled, unsigned int maxFPS )
+    // OptiScaler: observe the state request before the delay, without issuing it twice.
+    template <typename BeforeDelay>
+    inline HRESULT UpdateInternal( Context* context, bool enabled, unsigned int maxFPS, BeforeDelay beforeDelay )
     {
         // This function needs to be called once per frame, before the user input
         // is sampled - or optionally also when the UI settings are modified.
         if ( context && context->m_pAntiLagAPI )
         {
             // Update the Anti-Lag 2.0 internal state only when necessary:
-            if ( context->m_enabled != enabled || context->m_maxFPS != maxFPS )
+            const bool changed = context->m_enabled != enabled || context->m_maxFPS != maxFPS;
+            HRESULT stateResult = S_FALSE;
+            if ( changed )
             {
                 context->m_enabled = enabled;
                 context->m_maxFPS = maxFPS;
@@ -171,8 +175,9 @@ namespace AntiLag2DX11 {
 
                 // Only call the function with non-null arguments when setting state.
                 // Make sure not to set the state every frame.
-                context->m_pAntiLagAPI->UpdateAntiLagStateDx11( &data );
+                stateResult = context->m_pAntiLagAPI->UpdateAntiLagStateDx11( &data );
             }
+            beforeDelay( changed ? &stateResult : nullptr );
 
             // Call the function with a nullptr to insert the latency-reducing delay.
             // (if the state has not been set to 'enabled' this call will have no effect)
@@ -190,6 +195,11 @@ namespace AntiLag2DX11 {
         {
             return E_NOINTERFACE;
         }
+    }
+
+    inline HRESULT Update( Context* context, bool enabled, unsigned int maxFPS )
+    {
+        return UpdateInternal( context, enabled, maxFPS, []( const HRESULT* ) {} );
     }
 
 } // namespace AntiLag2DX11

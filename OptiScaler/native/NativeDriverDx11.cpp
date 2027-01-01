@@ -298,13 +298,18 @@ void OnPresent(IDXGISwapChain* swapChain, ID3D11Device* device)
     RunFrame(swapChain, device, true);
 }
 
-ID3D12Resource* OnFGPresent(IDXGISwapChain* real, ID3D11Device* device)
+void CloseFrame(IDXGISwapChain* real)
 {
     // The one call site that closes the D3D11 depth finder's frame on this path; MenuOverlayDx::Present, which frame
     // generation's present still reaches, skips its own close under Dx11wDx12SC so this frame is not closed twice.
     GenericDepthDx11::OnPresent(real);
     DlssNr::ExposureScanDx11::OnPresent(real);
     LetGoWhenIdle(State::Instance().frameCount);
+}
+
+ID3D12Resource* OnFGPresent(IDXGISwapChain* real, ID3D11Device* device)
+{
+    CloseFrame(real);
 
     // Finished Picture while the game calls its own upscaler: NR on the game's picture with its guides, before frame
     // generation takes it (as on native D3D12). Handled but not run (nothing captured for this picture, a failed step):

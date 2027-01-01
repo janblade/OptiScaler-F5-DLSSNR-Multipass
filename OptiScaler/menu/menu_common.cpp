@@ -21,6 +21,8 @@
 #include <dlssnr/DlssNr.h>
 #include <dlssnr/DlssNr_VulkanRoute.h>
 #include <native/VirtualUpscalerDriver.h>
+#include <resource_tracking/SpatialPass_Dx11.h>
+#include <resource_tracking/SpatialPass_Dx12.h>
 #include <native/NativeLowLatency.h>
 #include <native/NativeDriverDx11.h>
 #include <native/NativeDriverDx12.h>
@@ -3551,6 +3553,39 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
     auto& currentFeature = ctx.currentFeature;
     auto& menuResScale = ctx.menuResScale;
     auto& primaryGpu = *ctx.primaryGpu;
+
+    if (((state.swapchainApi == DX11 && state.swapchainInteropApi == SwapchainInteropApi::None) ||
+         SpatialPassDx11::BridgeRoute()) &&
+        !primaryGpu.usesDxvk)
+    {
+        bool replace = config->ReplaceGameFsr1.value_or_default();
+        if (Ui::Checkbox("Replace Game's FSR1", &replace))
+            config->ReplaceGameFsr1 = replace;
+        if (replace)
+            ImGui::TextDisabled("FSR1: %s", SpatialPassDx11::Status());
+    }
+    else if (state.api == DX12 || state.swapchainApi == DX12)
+    {
+        bool replace = config->ReplaceGameFsr1.value_or_default();
+        if (Ui::Checkbox("Replace Game's FSR1", &replace))
+            config->ReplaceGameFsr1 = replace;
+        ShowHelpMarker("Use the game's FSR1 at a render scale below 100%. Requires SDR and Output Scaling off. "
+                       "Restart the game after enabling to install the D3D12 hooks.");
+        if (replace)
+        {
+            ImGui::TextDisabled("FSR1: %s", SpatialPassDx12::Status());
+            if (!currentFeature)
+            {
+                const auto selected = config->Dx12Upscaler.value_or_default();
+                ImGui::PushItemWidth(180.f * menuResScale);
+                AddDx12Backends(selected);
+                ImGui::PopItemWidth();
+                ImGui::SameLine(0.f, 6.f);
+                if (Ui::Button("Change Upscaler##2") && state.newBackend != Upscaler::Reset)
+                    config->Dx12Upscaler = state.newBackend;
+            }
+        }
+    }
 
     if (currentFeature != nullptr && !currentFeature->IsFrozen())
     {
@@ -11763,6 +11798,9 @@ bool MenuCommon::RenderMenu()
     RenderMenuContext ctx { State::Instance(), Config::Instance(), ImGui::GetIO() };
     ctx.now = Util::MillisecondsNow();
     ctx.currentFeature = ctx.state.currentFeature;
+    // The FSR1 owner may retire between the header and the settings page. Read its present snapshot instead.
+    if (SpatialPassDx12::Owns(ctx.currentFeature) || SpatialPassDx11::Owns(ctx.currentFeature))
+        ctx.currentFeature = nullptr;
 
     // Applied here, the feature isn't safe to read from the plugin's thread, kept until there is one
     if (ctx.currentFeature != nullptr && PluginApi::TakeReInitRequest())

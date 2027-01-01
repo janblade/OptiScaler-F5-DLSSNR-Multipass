@@ -11,7 +11,7 @@ namespace
 constexpr uint32_t kDescriptorsPerPass = 4; // the source (t0), and the state or luma, the flag, the distrust (u0..u2)
 constexpr uint32_t kPassesPerFrame = 3;     // luma, histograms, divergence
 constexpr uint32_t kFramesInFlight = 16;
-constexpr uint32_t kHeapSize = kDescriptorsPerPass * kPassesPerFrame * kFramesInFlight;
+constexpr uint32_t kFrameSpan = kDescriptorsPerPass * kPassesPerFrame;
 constexpr DXGI_FORMAT kLumaFormat = DXGI_FORMAT_R32_FLOAT;
 constexpr DXGI_FORMAT kStateFormat = DXGI_FORMAT_R32_UINT;     // typed atomics on this are required of every device
 constexpr DXGI_FORMAT kDistrustFormat = DXGI_FORMAT_R8_UNORM; // typed UAV stores of this are required too
@@ -54,8 +54,9 @@ void SceneCutDx12::Release()
     _prevValid = false;
 }
 
-bool SceneCutDx12::Init(ID3D12Device* device)
+bool SceneCutDx12::Init(ID3D12Device* device, bool inList)
 {
+    _inList = inList;
     if (device == nullptr)
     {
         _error = "no device";
@@ -146,7 +147,7 @@ bool SceneCutDx12::Init(ID3D12Device* device)
 
     D3D12_DESCRIPTOR_HEAP_DESC heap {};
     heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heap.NumDescriptors = kHeapSize;
+    heap.NumDescriptors = kFrameSpan * (_inList ? 32 : kFramesInFlight);
     heap.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
 
     if (FAILED(device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&_heap))))
@@ -223,7 +224,7 @@ void SceneCutDx12::Pass(ID3D12GraphicsCommandList* list, ID3D12PipelineState* ps
     Transition(list, _distrust, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     const UINT first = _heapCursor;
-    _heapCursor = (_heapCursor + kDescriptorsPerPass) % kHeapSize;
+    _heapCursor = (_heapCursor + kDescriptorsPerPass) % (kFrameSpan * (_inList ? 32 : kFramesInFlight));
 
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = _heap->GetCPUDescriptorHandleForHeapStart();
     D3D12_GPU_DESCRIPTOR_HANDLE gpu = _heap->GetGPUDescriptorHandleForHeapStart();
@@ -272,6 +273,8 @@ void SceneCutDx12::Pass(ID3D12GraphicsCommandList* list, ID3D12PipelineState* ps
     barriers[2].UAV.pResource = _distrust.resource;
     list->ResourceBarrier(3, barriers);
 }
+
+void SceneCutDx12::SelectSlot(UINT slot) { _heapCursor = kFrameSpan * slot; }
 
 bool SceneCutDx12::Detect(ID3D12GraphicsCommandList* list, ID3D12Resource* luma, float threshold)
 {

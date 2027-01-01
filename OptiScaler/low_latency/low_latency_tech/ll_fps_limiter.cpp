@@ -2,16 +2,16 @@
 #include "ll_fps_limiter.h"
 #include "SleepRecord.h"
 
-void FpsLimiter::limit()
+void FpsTimer::limit(uint32_t interval_us, bool recordSleep)
 {
-    uint64_t interval_ns = 1000ULL * minimum_interval_us;
-    uint64_t now = Util::GetTimestamp();
-
-    if (interval_ns == 0 || !is_limiting())
+    if (interval_us == 0)
     {
         next_frame_timestamp = 0;
         return;
     }
+
+    const uint64_t interval_ns = 1000ULL * interval_us;
+    const uint64_t now = Util::GetTimestamp();
 
     // Behind schedule (or way ahead after a change), start pacing from now instead of catching up
     if (next_frame_timestamp <= now || next_frame_timestamp - now > interval_ns)
@@ -21,7 +21,9 @@ void FpsLimiter::limit()
     }
 
     {
-        native::lowlatency::SleepRan ran;
+        std::optional<native::lowlatency::SleepRan> ran;
+        if (recordSleep)
+            ran.emplace();
 
         if (auto res = eepy(next_frame_timestamp - now); res)
             LOG_ERROR("Sleep command failed: {}", res);

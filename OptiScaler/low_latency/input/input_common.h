@@ -217,6 +217,7 @@ class InputCommon
     static InputResult get_frame_reports(const InputContext& inputContext, IUnknown* pDev, FrameReport* reports);
     static bool get_timing_data(TimingData& timingDataOut);
     static uint64_t get_last_present_start_frame_id() { return last_present_start_frame_id; };
+    static LowLatencyInput active_input() { return activeInput; }
     static LowLatencyMode active_output() { return activeOutput; }
 
     // The active input's API, the swapchain's without one
@@ -256,6 +257,11 @@ class InputCommon
 
     // The input whose calls get through (OutputRule.h ChooseInput)
     static LowLatencyInput default_input();
+    static bool optiscaler_output(const LowLatencyTech* output, API api)
+    {
+        return activeInput == LowLatencyInput::OptiScaler && output_api == api &&
+               currently_active_tech.load().get() == output;
+    }
 
     // OptiScaler's own low latency starts or stops being an input (native::lowlatency)
     static void set_optiscaler_running(bool running);
@@ -264,8 +270,8 @@ class InputCommon
     // VkDevice before vkDestroyDevice: the output's own objects on it go first)
     static void device_released(IUnknown* pDevice, bool alive = false);
 
-    // The output's own context (an Anti-Lag 2 context for FSR FG, the XeLL one), null without one
-    static void* output_context();
+    // Keep the output alive while FSR FG checks and publishes its D3D12 context.
+    static std::shared_ptr<LowLatencyTech> fg_output() { return currently_active_tech.load(); }
     // The output lowers latency now (Force State included)
     static bool output_enabled();
     // What lowers latency for the menu and the logs: InputCommon's output (None without one)

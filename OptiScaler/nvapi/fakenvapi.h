@@ -8,21 +8,17 @@
 
 class fakenvapi
 {
-    inline static struct AntiLag2Data
+    struct AntiLag2Data
     {
         void* context;
         bool enabled;
-    } antilag2_data;
+    };
 
     inline static bool _usingFakenvapiAsMainNvapi = false;
     inline static bool _usingOnNvidia = false;
-    inline static void* _lowLatencyTechContext = nullptr;
-    inline static LowLatencyMode _lowLatencyMode = LowLatencyMode::LatencyFlex;
     inline static HMODULE _dllForNvidia = nullptr;
 
     static std::unordered_map<NvU32, void*> idToFuncMapping;
-
-    static bool updateModeAndContext();
 
     static NvAPI_Status __cdecl placeholder()
     {

@@ -1,6 +1,7 @@
 #pragma once
 #include <pch.h>
 #include "XeSSFeature.h"
+#include <native/ScaledCreation.h>
 #include <Config.h>
 #include <Util.h>
 
@@ -66,6 +67,8 @@ bool XeSSFeature::InitXeSS(ID3D12Device* device, const NVSDK_NGX_Parameter* InPa
         xess_d3d12_init_params_t xessParams {};
 
         xessParams.initFlags = XESS_INIT_FLAG_NONE;
+        if (_inList)
+            xessParams.initFlags |= XESS_INIT_FLAG_EXTERNAL_DESCRIPTOR_HEAP;
 
         const bool isUE = State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
                           State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine;
@@ -94,7 +97,7 @@ bool XeSSFeature::InitXeSS(ID3D12Device* device, const NVSDK_NGX_Parameter* InPa
             responsiveMask > 0)
             xessParams.initFlags |= XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK;
 
-        if (!Config::Instance()->DisableReactiveMask.value_or(true))
+        if (!_inList && !Config::Instance()->DisableReactiveMask.value_or(true))
         {
             xessParams.initFlags |= XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK;
             LOG_DEBUG("xessParams.initFlags (ReactiveMaskActive) {0:b}", xessParams.initFlags);
@@ -200,6 +203,34 @@ bool XeSSFeature::InitXeSS(ID3D12Device* device, const NVSDK_NGX_Parameter* InPa
         xessParams.outputResolution.x = TargetWidth();
         xessParams.outputResolution.y = TargetHeight();
 
+        if (auto* creation = native::ScaledCreation::Current())
+        {
+            xess_properties_t properties {};
+            if (!XeSSProxy::GetProperties() ||
+                XeSSProxy::GetProperties()(_xessContext, &xessParams.outputResolution, &properties) !=
+                    XESS_RESULT_SUCCESS ||
+                !properties.requiredDescriptorCount)
+                return false;
+            creation->descriptors = properties.requiredDescriptorCount;
+
+            xess_2d_t optimal {}, low {}, high {};
+            const auto query = XeSSProxy::GetOptimalInputResolution();
+            if (query && query(_xessContext, &xessParams.outputResolution, xessParams.qualitySetting, &optimal, &low,
+                               &high) == XESS_RESULT_SUCCESS)
+            {
+                creation->minWidth = low.x;
+                creation->minHeight = low.y;
+                creation->maxWidth = high.x;
+                creation->maxHeight = high.y;
+            }
+            else
+            {
+                LOG_WARN("FSR1: XeSS did not report a dynamic input range; using the prepared size only");
+                creation->minWidth = RenderWidth();
+                creation->minHeight = RenderHeight();
+            }
+        }
+
         // create heaps to prevent create heap errors of xess
         if (Config::Instance()->CreateHeaps.value_or_default())
         {
@@ -232,7 +263,8 @@ bool XeSSFeature::InitXeSS(ID3D12Device* device, const NVSDK_NGX_Parameter* InPa
 
                     if (SUCCEEDED(hr))
                     {
-                        Config::Instance()->CreateHeaps = true;
+                        if (!_inList)
+                            Config::Instance()->CreateHeaps = true;
 
                         LOG_DEBUG("using _localBufferHeap & _localTextureHeap!");
 

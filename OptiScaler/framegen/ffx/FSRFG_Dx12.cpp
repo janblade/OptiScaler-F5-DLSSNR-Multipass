@@ -6,6 +6,7 @@
 #include <hudfix/Hudfix_Dx12.h>
 #include <menu/menu_overlay_dx.h>
 #include <misc/DeferredRelease.h>
+#include <native/SpatialSession.h>
 
 #include <magic_enum.hpp>
 
@@ -151,24 +152,25 @@ static inline void ResourceBarrier(ID3D12GraphicsCommandList* InCommandList, ID3
 bool FSRFG_Dx12::HudlessFormatTransfer(int index, ID3D12Device* device, DXGI_FORMAT targetFormat,
                                        Dx12Resource* resource)
 {
-    if (_hudlessTransfer[index].get() == nullptr || !_hudlessTransfer[index].get()->IsFormatCompatible(targetFormat))
+    auto& transfer = _hudlessTransfer[index];
+    if (!transfer || !transfer->IsFormatCompatible(targetFormat))
     {
         LOG_DEBUG("Format change, recreate the FormatTransfer");
-
-        if (_hudlessTransfer[index].get() != nullptr)
-            _hudlessTransfer[index].reset();
-
-        _hudlessTransfer[index] = std::make_unique<FT_Dx12>("FormatTransfer", device, targetFormat);
-
-        return false;
+        transfer = std::make_unique<FT_Dx12>("FormatTransfer", device, targetFormat);
     }
 
-    if (_hudlessTransfer[index].get() != nullptr &&
-        _hudlessTransfer[index].get()->CreateBufferResource(device, resource->GetResource(),
-                                                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS) &&
-        (resource->cmdList == nullptr ||
-         CreateBufferResource(device, resource->GetResource(), D3D12_RESOURCE_STATE_COPY_DEST,
-                              &_hudlessCopyResource[index])))
+    auto* spatial = resource->cmdList && targetFormat == DXGI_FORMAT_B8G8R8A8_UNORM && !resource->copy
+                        ? native::fsr1::lists.Find(resource->cmdList)
+                        : nullptr;
+    const bool narrow = spatial && spatial->hudless && spatial->device == device && !WillFlip(resource);
+    auto prepareCopy = [&]
+    {
+        return CreateBufferResource(device, resource->GetResource(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                    &_hudlessCopyResource[index]);
+    };
+    if (transfer->IsInit() &&
+        transfer->CreateBufferResource(device, resource->GetResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS) &&
+        (resource->cmdList == nullptr || narrow || prepareCopy()))
     {
         auto cmdList = GetUICommandList(index);
 
@@ -178,8 +180,13 @@ bool FSRFG_Dx12::HudlessFormatTransfer(int index, ID3D12Device* device, DXGI_FOR
             return false;
         }
 
-        if (resource->cmdList != nullptr && _hudlessCopyResource[index] != nullptr)
+        bool converted = narrow && native::fsr1::RecordHudless(*spatial, resource->cmdList, resource->GetResource(),
+                                                               cmdList, *transfer, _uiHudless[index]);
+        if (!converted && resource->cmdList != nullptr)
         {
+            if (narrow && !prepareCopy())
+                return false;
+
             ResourceBarrier(resource->cmdList, resource->GetResource(), resource->state,
                             D3D12_RESOURCE_STATE_COPY_SOURCE);
 
@@ -191,25 +198,26 @@ bool FSRFG_Dx12::HudlessFormatTransfer(int index, ID3D12Device* device, DXGI_FOR
             ResourceBarrier(resource->cmdList, _hudlessCopyResource[index], D3D12_RESOURCE_STATE_COPY_DEST,
                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-            _hudlessTransfer[index].get()->Dispatch(cmdList, _hudlessCopyResource[index],
-                                                    _hudlessTransfer[index].get()->Buffer());
+            converted = transfer->Dispatch(cmdList, _hudlessCopyResource[index], transfer->Buffer());
 
             ResourceBarrier(cmdList, _hudlessCopyResource[index], D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                             D3D12_RESOURCE_STATE_COPY_DEST);
         }
-        else
+        else if (!converted)
         {
             ResourceBarrier(cmdList, resource->GetResource(), resource->state,
                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 
-            _hudlessTransfer[index].get()->Dispatch(cmdList, resource->GetResource(),
-                                                    _hudlessTransfer[index].get()->Buffer());
+            converted = transfer->Dispatch(cmdList, resource->GetResource(), transfer->Buffer());
 
             ResourceBarrier(cmdList, resource->GetResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                             resource->state);
         }
 
-        resource->copy = _hudlessTransfer[index].get()->Buffer();
+        if (!converted)
+            return false;
+
+        resource->copy = transfer->Buffer();
         resource->state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
         return true;
@@ -1274,12 +1282,7 @@ void FSRFG_Dx12::Deactivate()
         if (_uiCommandListResetted[fIndex])
         {
             LOG_DEBUG("Executing _uiCommandList[fIndex][{}]: {:X}", fIndex, (size_t) _uiCommandList[fIndex]);
-            auto closeResult = _uiCommandList[fIndex]->Close();
-
-            if (closeResult == S_OK)
-                _gameCommandQueue->ExecuteCommandLists(1, (ID3D12CommandList**) &_uiCommandList[fIndex]);
-            else
-                LOG_ERROR("_uiCommandList[{}]->Close() error: {:X}", fIndex, (UINT) closeResult);
+            CloseAndExecuteUICommandList(fIndex);
 
             _gameCommandQueue->Signal(_uiFence, _uiAllocatorFenceValues[fIndex]);
 
@@ -1441,6 +1444,7 @@ void FSRFG_Dx12::ReleaseObjects()
         DeferredRelease::Release(_fgCommandList[i]);
         DeferredRelease::Release(_uiCommandAllocator[i]);
         DeferredRelease::Release(_uiCommandList[i]);
+        native::fsr1::RetireHudless(std::exchange(_uiHudless[i], nullptr), nullptr);
         DeferredRelease::Release(_scCommandAllocator[i]);
         DeferredRelease::Release(_scCommandList[i]);
 
@@ -1606,6 +1610,8 @@ bool FSRFG_Dx12::SetResource(Dx12Resource* inputResource)
 
                 _lastHudlessFormat = FFX_API_SURFACE_FORMAT_UNKNOWN;
                 _frameResources[fIndex][type] = {};
+                _resourceReady[fIndex].erase(type);
+                _noHudless[fIndex] = true;
                 return false;
             }
             else
@@ -1851,12 +1857,7 @@ bool FSRFG_Dx12::Present()
         if (_uiCommandListResetted[fIndex])
         {
             LOG_DEBUG("Executing _uiCommandList[{}]: {:X}", fIndex, (size_t) _uiCommandList[fIndex]);
-            auto closeResult = _uiCommandList[fIndex]->Close();
-
-            if (closeResult == S_OK)
-                _gameCommandQueue->ExecuteCommandLists(1, (ID3D12CommandList**) &_uiCommandList[fIndex]);
-            else
-                LOG_ERROR("_uiCommandList[{}]->Close() error: {:X}", fIndex, (UINT) closeResult);
+            CloseAndExecuteUICommandList(fIndex);
 
             _gameCommandQueue->Signal(_uiFence, _uiAllocatorFenceValues[fIndex]);
 

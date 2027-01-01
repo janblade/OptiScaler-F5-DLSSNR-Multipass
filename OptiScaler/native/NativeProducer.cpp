@@ -15,6 +15,8 @@ NativeProducer::~NativeProducer()
         if (allocator != nullptr)
             allocator->Release();
 
+    if (_listCuts)
+        _listCuts->Release();
     for (auto& readback : _cutReadback)
         if (readback != nullptr)
             readback->Release();
@@ -56,12 +58,12 @@ bool NativeProducer::WaitFor(UINT64 value)
     return after != UINT64_MAX && after >= value;
 }
 
-bool NativeProducer::Init(ID3D12Device* device)
+bool NativeProducer::InitSteps(ID3D12Device* device, bool inList, bool compact)
 {
     _flow = std::make_unique<OpticalFlowDx12>();
     _trust = std::make_unique<TrustMaskDx12>();
 
-    if (!_flow->Init(device))
+    if (!_flow->Init(device, inList))
     {
         _error = _flow->Error();
         _flow.reset();
@@ -69,12 +71,37 @@ bool NativeProducer::Init(ID3D12Device* device)
         return false;
     }
 
-    if (!_trust->Init(device))
+    if (!_trust->Init(device, inList, compact))
     {
         _error = _trust->Error();
         _flow.reset();
         _trust.reset();
         return false;
+    }
+
+    // One row of the scene-cut flag per ring slot (a texture copy's rows are 256 bytes apart).
+    D3D12_HEAP_PROPERTIES readbackHeap {};
+    readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC readbackDesc {};
+    readbackDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    readbackDesc.Width = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
+    readbackDesc.Height = 1;
+    readbackDesc.DepthOrArraySize = 1;
+    readbackDesc.MipLevels = 1;
+    readbackDesc.SampleDesc.Count = 1;
+    readbackDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    if (inList)
+    {
+        readbackDesc.Width = kBanks * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+        if (FAILED(device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&_listCuts))))
+        {
+            _error = "creating the in-list cut readback";
+            return false;
+        }
+        _device = device;
+        return true;
     }
 
     for (auto& allocator : _allocators)
@@ -99,18 +126,6 @@ bool NativeProducer::Init(ID3D12Device* device)
         _error = "creating the fence";
         return false;
     }
-
-    // One row of the scene-cut flag per ring slot (a texture copy's rows are 256 bytes apart).
-    D3D12_HEAP_PROPERTIES readbackHeap {};
-    readbackHeap.Type = D3D12_HEAP_TYPE_READBACK;
-    D3D12_RESOURCE_DESC readbackDesc {};
-    readbackDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    readbackDesc.Width = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
-    readbackDesc.Height = 1;
-    readbackDesc.DepthOrArraySize = 1;
-    readbackDesc.MipLevels = 1;
-    readbackDesc.SampleDesc.Count = 1;
-    readbackDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
 
     for (auto& readback : _cutReadback)
         if (FAILED(device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
@@ -159,6 +174,73 @@ bool NativeProducer::Init(ID3D12Device* device)
 
     _device = device;
     return true;
+}
+
+bool NativeProducer::Init(ID3D12Device* device) { return InitSteps(device, false); }
+
+bool NativeProducer::PrepareInList(ID3D12Device* device, UINT width, UINT height, int finestLevel, int smoothRadius,
+                                   InListMode mode)
+{
+    const bool compact = mode == InListMode::Compact;
+    if (!device || Ready() || !InitSteps(device, true, compact))
+        return false;
+    if (!_flow->Prepare(width, height, finestLevel, smoothRadius, compact) ||
+        !_trust->Prepare(_flow->FlowWidth(), _flow->FlowHeight(), width, height))
+    {
+        _error = "preparing the flow pyramid and guides";
+        return false;
+    }
+    _width = width;
+    _height = height;
+    return true;
+}
+
+void NativeProducer::FinishCut(UINT bank, bool executed)
+{
+    if (bank >= kBanks || !_pending[bank])
+        return;
+    _pending[bank] = false;
+    if (!executed)
+        return;
+    const SIZE_T offset = SIZE_T(bank) * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+    const D3D12_RANGE read { offset, offset + sizeof(UINT) }, none { 0, 0 };
+    uint8_t* data = nullptr;
+    if (SUCCEEDED(_listCuts->Map(0, &read, reinterpret_cast<void**>(&data))))
+    {
+        if (data && *reinterpret_cast<UINT*>(data + offset) && _frame >= _cutQuietUntil)
+        {
+            _consumerResetPending = true;
+            _cutQuietUntil = _frame + kRing + 2;
+        }
+        _listCuts->Unmap(0, &none);
+    }
+}
+
+NativeProducer::Result NativeProducer::RecordInList(ID3D12GraphicsCommandList* list, const FrameInput& input,
+                                                    const OpticalFlowDx12::Region& region, const ApplyFn& apply)
+{
+    Result result;
+    if (!list || !_listCuts || !input.picture || region.slot >= kBanks || !input.width || !input.height ||
+        input.width > _width || input.height > _height || region.width != input.width || region.height != input.height)
+    {
+        result.stoppedAt = "unprepared in-list input";
+        return result;
+    }
+    auto desc = input.picture->GetDesc();
+    if (UINT64(region.x) + input.width > desc.Width || UINT64(region.y) + input.height > desc.Height)
+    {
+        result.stoppedAt = "invalid in-list rectangle";
+        return result;
+    }
+    _consumerResetPending |= input.cutHint;
+    Options options;
+    options.apply = true;
+    if (RecordSteps(list, input, options, apply, region.slot, result, &region))
+        _pending[region.slot] = true;
+    if (!result.nativeRan && !result.stoppedAt)
+        result.stoppedAt = !result.flowValid ? "flow history" : "consumer";
+    ++_frame;
+    return result;
 }
 
 void NativeProducer::Reset()
@@ -322,7 +404,66 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
 
     ID3D12GraphicsCommandList* list = _list;
 
+    const bool cutCopied = RecordSteps(list, input, options, apply, slot, result, nullptr);
     const bool timed = _timeHeap != nullptr && _timeFrequency != 0;
+    const HRESULT closeHr = list->Close();
+
+    if (SUCCEEDED(closeHr))
+    {
+        if (input.ready.fence != nullptr)
+            queue->Wait(input.ready.fence, input.ready.value);
+
+        if (queue != _lastQueue)
+        {
+            queue->AddRef();
+            if (_lastQueue != nullptr)
+                _lastQueue->Release();
+            _lastQueue = queue;
+        }
+
+        ID3D12CommandList* lists[] = { list };
+        queue->ExecuteCommandLists(1, lists);
+        queue->Signal(_fence, ++_signalled);
+        _values[slot] = _signalled;
+        _cutPending[slot] = cutCopied;
+        _timePending[slot] = timed;
+        _timeConsumerRan[slot] = result.nativeRan;
+        ++_frame;
+
+        output.done = SyncPoint { _fence, _signalled };
+        output.processed = result.nativeRan;
+        result.submitted = true;
+
+        if (result.guidesBuilt)
+            _consumerResetPending = false;
+    }
+
+    if (!result.submitted && result.stoppedAt == nullptr)
+    {
+        result.stoppedAt = "close";
+        result.stoppedHr = (long) closeHr;
+        result.deviceRemoved = _device != nullptr ? (long) _device->GetDeviceRemovedReason() : 0;
+
+        // A list whose recording failed stays open, and every later Reset of it fails: make a fresh one so the next
+        // frame can try again.
+        _list->Release();
+        _list = nullptr;
+
+        const HRESULT freshHr = _device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, _allocators[slot],
+                                                           nullptr, IID_PPV_ARGS(&_list));
+
+        if (SUCCEEDED(freshHr))
+            _list->Close();
+    }
+
+    return result;
+}
+
+bool NativeProducer::RecordSteps(ID3D12GraphicsCommandList* list, const FrameInput& sourceInput, const Options& options,
+                                 const ApplyFn& apply, UINT slot, Result& result, const OpticalFlowDx12::Region* region)
+{
+    FrameInput input = sourceInput;
+    const bool timed = !region && _timeHeap != nullptr && _timeFrequency != 0;
     const UINT timeBase = slot * gputiming::kStamps;
     const auto stamp = [&](UINT index)
     {
@@ -395,13 +536,13 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
     GpuMarkers::Mark(list, L"F5Low: optical flow");
     const bool recorded =
         _flow->Dispatch(list, input.picture, input.pictureFormat, flowDepth ? input.depth[0] : nullptr,
-                        flowDepth ? input.depthView : DXGI_FORMAT_UNKNOWN, input.depthReversed, encoding);
+                        flowDepth ? input.depthView : DXGI_FORMAT_UNKNOWN, input.depthReversed, encoding, region);
     stamp(1);
 
     // This frame's cut flag out to the readback, read once the GPU is done with the frame.
     bool cutCopied = false;
 
-    if (ID3D12Resource* flag = recorded ? _flow->SceneCutFlag() : nullptr)
+    if (ID3D12Resource* flag = recorded && (!region || !_pending[slot]) ? _flow->SceneCutFlag() : nullptr)
     {
         D3D12_RESOURCE_BARRIER toCopy {};
         toCopy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -412,7 +553,9 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
         list->ResourceBarrier(1, &toCopy);
 
         D3D12_TEXTURE_COPY_LOCATION dst {};
-        dst.pResource = _cutReadback[slot];
+        dst.pResource = region ? _listCuts : _cutReadback[slot];
+        if (region)
+            dst.PlacedFootprint.Offset = UINT64(slot) * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
         dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         dst.PlacedFootprint.Footprint = { DXGI_FORMAT_R32_UINT, 1, 1, 1, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT };
         D3D12_TEXTURE_COPY_LOCATION src {};
@@ -440,7 +583,7 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
         in.flow = _flow->Flow();
         in.flowWidth = _flow->FlowWidth();
         in.flowHeight = _flow->FlowHeight();
-        in.fullPerFlow = (float) input.width / (float) _flow->FlowWidth();
+        in.fullPerFlow = float(_width) / float(_flow->FlowWidth());
         in.lumaNow = _flow->LumaOfLastFrame();
         in.lumaBefore = _flow->LumaOfFrameBefore();
         in.sceneCut = _flow->SceneCutFlag();
@@ -459,16 +602,18 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
         }
 
         GpuMarkers::Mark(list, L"F5Low: trust mask");
-        result.trustRan = _trust->Dispatch(list, in);
+        nativeReady = _trust->Dispatch(list, in, slot);
+        result.trustRan = nativeReady && _trust->Mask();
+        if (region && !nativeReady)
+            result.stoppedAt = _trust->Mask() ? "trust" : "depth proxy";
         nativeInputs = in;
-        nativeReady = result.trustRan;
 
         // A hard cut seen by the trust mask's count, a few frames after it: the consumer's history is reset, unless the
         // flow's own flag already asked for that for this cut. With the flow's detector on, the flow and the mask carry
         // on (the cut frame had no motion, and the frames since match the new scene) and the consumer runs on this
         // frame too: skipping it showed one frame without it, a flash over the whole picture. Without the detector, as
         // before: the flow and the mask start over.
-        if (_trust->SceneCutSeen() && _frame >= _cutQuietUntil)
+        if (!region && _trust->SceneCutSeen() && _frame >= _cutQuietUntil)
         {
             result.sceneCut = true;
             result.distrustedShare = _trust->DistrustedShare();
@@ -530,7 +675,7 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
     }
 
     // Back to the state the adapter expects the picture in, then the consumer on it with the guides, on this same list.
-    if (needsBarrier)
+    if (needsBarrier && !region)
     {
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         list->ResourceBarrier(1, &barrier);
@@ -549,7 +694,7 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
             NativeFrame frame;
             frame.color = input.picture;
             frame.colorFormat = input.pictureFormat;
-            frame.pictureState = input.pictureState;
+            frame.pictureState = region ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : input.pictureState;
             frame.space = input.colorSpace;
             frame.depth = _trust->GuideDepth();
             frame.motion = _trust->GuideMotion();
@@ -565,6 +710,11 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
         }
     }
 
+    if (region && needsBarrier)
+    {
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        list->ResourceBarrier(1, &barrier);
+    }
     moveDepth(true);
     stamp(3);
 
@@ -572,57 +722,7 @@ NativeProducer::Result NativeProducer::Run(ID3D12CommandQueue* queue, const Fram
         list->ResolveQueryData(_timeHeap, D3D12_QUERY_TYPE_TIMESTAMP, timeBase, gputiming::kStamps, _timeReadback[slot],
                                0);
 
-    const HRESULT closeHr = list->Close();
-
-    if (SUCCEEDED(closeHr))
-    {
-        if (input.ready.fence != nullptr)
-            queue->Wait(input.ready.fence, input.ready.value);
-
-        if (queue != _lastQueue)
-        {
-            queue->AddRef();
-            if (_lastQueue != nullptr)
-                _lastQueue->Release();
-            _lastQueue = queue;
-        }
-
-        ID3D12CommandList* lists[] = { list };
-        queue->ExecuteCommandLists(1, lists);
-        queue->Signal(_fence, ++_signalled);
-        _values[slot] = _signalled;
-        _cutPending[slot] = cutCopied;
-        _timePending[slot] = timed;
-        _timeConsumerRan[slot] = result.nativeRan;
-        ++_frame;
-
-        output.done = SyncPoint { _fence, _signalled };
-        output.processed = result.nativeRan;
-        result.submitted = true;
-
-        if (result.guidesBuilt)
-            _consumerResetPending = false;
-    }
-
-    if (!result.submitted && result.stoppedAt == nullptr)
-    {
-        result.stoppedAt = "close";
-        result.stoppedHr = (long) closeHr;
-        result.deviceRemoved = _device != nullptr ? (long) _device->GetDeviceRemovedReason() : 0;
-
-        // A list whose recording failed stays open, and every later Reset of it fails: make a fresh one so the next
-        // frame can try again.
-        _list->Release();
-        _list = nullptr;
-
-        const HRESULT freshHr = _device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, _allocators[slot],
-                                                           nullptr, IID_PPV_ARGS(&_list));
-
-        if (SUCCEEDED(freshHr))
-            _list->Close();
-    }
-
-    return result;
+    return cutCopied;
 }
 
 } // namespace native

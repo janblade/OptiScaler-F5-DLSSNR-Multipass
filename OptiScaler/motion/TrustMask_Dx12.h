@@ -34,7 +34,7 @@ class TrustMaskDx12
     TrustMaskDx12(const TrustMaskDx12&) = delete;
     TrustMaskDx12& operator=(const TrustMaskDx12&) = delete;
 
-    bool Init(ID3D12Device* device);
+    bool Init(ID3D12Device* device, bool inList = false, bool compact = false);
 
     struct Inputs
     {
@@ -57,7 +57,8 @@ class TrustMaskDx12
 
     // Records the mask for this frame; every input must be in the NON_PIXEL_SHADER_RESOURCE state and stays so. The first
     // call after Reset() (and the first with a valid flow) has no history and returns a mask of ones.
-    bool Dispatch(ID3D12GraphicsCommandList* list, const Inputs& in);
+    bool Prepare(UINT flowWidth, UINT flowHeight, UINT width, UINT height);
+    bool Dispatch(ID3D12GraphicsCommandList* list, const Inputs& in, UINT bank = 0);
 
     // The guides the DLSS-NR seam takes (Story 4), at the picture's size: the depth (the nearest over the copies,
     // always reversed-Z: near is 1.0, whatever the copies' convention) as R32_FLOAT, and the flow enlarged as RGBA16F
@@ -79,7 +80,7 @@ class TrustMaskDx12
             frame = 0;
     }
 
-    // R8_UNORM at the flow's size, NON_PIXEL_SHADER_RESOURCE | PIXEL_SHADER_RESOURCE between Dispatches (a menu can show it).
+    // R8_UNORM at the flow's size, readable between dispatches. Null in compact mode.
     ID3D12Resource* Mask() const { return _mask[_maskIndex].resource; }
 
     // The share of pixels distrusted almost fully in a recent frame (a few frames old; -1 until there is one), and whether
@@ -130,7 +131,7 @@ class TrustMaskDx12
         uint32_t depthCount, debugView, depthBoth, sceneCutEnabled;
         uint32_t guideSurface; // GuideMotion: enlarge by surface (Settings::guideSurface, with depth)
         float uncoverReach;    // Uncover: how far the surface's motion is gathered from, in flow pixels
-        uint32_t padding[2];
+        float motionScaleX, motionScaleY;
     };
 
     bool CreateTexture(Tex& tex, uint32_t width, uint32_t height, DXGI_FORMAT format, const wchar_t* name);
@@ -156,6 +157,8 @@ class TrustMaskDx12
     Tex _guideMotion;
     ID3D12DescriptorHeap* _heap = nullptr;
     UINT _descriptorSize = 0;
+    bool _inList = false;
+    bool _compact = false;
     UINT _heapCursor = 0;
 
     Tex _depth[2];  // a depth proxy at the flow's size: larger is farther

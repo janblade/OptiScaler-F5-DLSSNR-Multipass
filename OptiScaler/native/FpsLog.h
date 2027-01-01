@@ -7,7 +7,7 @@
 // (native::LogFpsAfterChange, native/NativeDriver.cpp). D3D12 and native Vulkan games: it is fed once per game present
 // from their present steps (native/NativeDriverDx12.cpp, NativeDriverVk.cpp).
 //
-// What is compared is what the player set (Settings), never what runs at the moment (Live): frame generation's own
+// Compare settings and the published spatial session and latency route, not per-frame activity: frame generation's own
 // pauses, toggles and Dynamic MFG's count, or Auto model resolution's ratio, would otherwise restart the measurement
 // before it could finish. What runs goes into the measurement line.
 
@@ -34,12 +34,15 @@ struct Settings
     uint32_t fgCount = 1;    // the multiplier asked for (interpolations + 1)
     bool dynamicMfg = false; // XeFG's Dynamic MFG picks the count per frame, up to fgCount
     float capFps = 0.0f;     // FramerateLimit, 0 none
+    std::string_view fsr1, latencySetting, latencyInput, latencyOutput; // D3D12 spatial replacement only
 
     bool operator==(const Settings& o) const
     {
         return nr == o.nr && modelScale == o.modelScale && modelAuto == o.modelAuto && upscalerPass == o.upscalerPass &&
                std::string_view(mode) == o.mode && std::string_view(fgOutput) == o.fgOutput &&
-               fgEnabled == o.fgEnabled && fgCount == o.fgCount && dynamicMfg == o.dynamicMfg && capFps == o.capFps;
+               fgEnabled == o.fgEnabled && fgCount == o.fgCount && dynamicMfg == o.dynamicMfg && capFps == o.capFps &&
+               fsr1 == o.fsr1 && latencySetting == o.latencySetting && latencyInput == o.latencyInput &&
+               latencyOutput == o.latencyOutput;
     }
 
     // A value the ini cannot give as a number would never compare equal (a NaN), and log a change every present
@@ -57,9 +60,12 @@ struct Settings
         const std::string fg = !fgEnabled   ? std::string(" off")
                                : dynamicMfg ? std::format(" up to x{} (Dynamic MFG)", fgCount)
                                             : std::format(" x{}", fgCount);
-        return std::format("NR {}, model {}, upscaler pass {}, Optical F5Low {}, frame generation {}{}, cap {}",
+        const auto spatial = fsr1.empty() ? std::string()
+                                          : std::format(", FSR1 replacement {}, latency setting {}, route {} -> {}",
+                                                        fsr1, latencySetting, latencyInput, latencyOutput);
+        return std::format("NR {}, model {}, upscaler pass {}, Optical F5Low {}, frame generation {}{}, cap {}{}",
                            nr ? "on" : "off", model, upscalerPass ? "on" : "off", mode, fgOutput, fg,
-                           capFps > 0.0f ? std::format("{:.0f} fps", capFps) : std::string("none"));
+                           capFps > 0.0f ? std::format("{:.0f} fps", capFps) : std::string("none"), spatial);
     }
 };
 
@@ -81,13 +87,16 @@ class Tracker
     static constexpr double kRepeatMs = 30000.0; // then one line this often while nothing changes
 
     // One game present. A line to log when a change is seen or a measurement closes.
-    std::optional<std::string> OnPresent(double nowMs, const Settings& rawSettings, const Live& live)
+    std::optional<std::string> OnPresent(double nowMs, const Settings& rawSettings, const Live& live,
+                                         bool* resetWait = nullptr)
     {
         const Settings settings = rawSettings.Finite();
 
         if (!_have || !(settings == _settings))
         {
             const bool first = !_have;
+            if (resetWait)
+                *resetWait = !settings.fsr1.empty() || !_settings.fsr1.empty();
             _have = true;
             _settings = settings;
             _logged = false;

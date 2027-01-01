@@ -4,6 +4,7 @@
 #include <Config.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <upscalers/dlss/DlssInitParamsGuard.h>
+#include <native/ScaledCreation.h>
 
 PFN_D3D12_CreateFeature DLSSFeatureDx12::CreateFeature() const
 {
@@ -110,6 +111,40 @@ bool DLSSFeatureDx12::InitDLSS(ID3D12GraphicsCommandList* InCommandList, NVSDK_N
     }
 
     ReadVersion(_custom != nullptr ? _custom->module.filePath : L"");
+
+    if (auto* creation = native::ScaledCreation::Current())
+    {
+        const auto get =
+            _custom ? _custom->module.D3D12_GetCapabilityParameters : NVNGXProxy::D3D12_GetCapabilityParameters();
+        const auto destroy = _custom ? _custom->module.D3D12_DestroyParameters : NVNGXProxy::D3D12_DestroyParameters();
+        NVSDK_NGX_Parameter* caps = nullptr;
+        // An older runtime may not expose dynamic limits. Never assume a different input size will work.
+        creation->minWidth = RenderWidth();
+        creation->minHeight = RenderHeight();
+        if (get && destroy && get(&caps) == NVSDK_NGX_Result_Success && caps)
+        {
+            std::unique_ptr<NVSDK_NGX_Parameter, PFN_D3D12_DestroyParameters> owned(caps, destroy);
+            caps->Set(NVSDK_NGX_Parameter_Width, DisplayWidth());
+            caps->Set(NVSDK_NGX_Parameter_Height, DisplayHeight());
+            caps->Set(NVSDK_NGX_Parameter_PerfQualityValue, static_cast<int>(PerfQualityValue()));
+            using Optimal = NVSDK_NGX_Result(NVSDK_CONV*)(NVSDK_NGX_Parameter*);
+            void* callback = nullptr;
+            UINT minW = 0, minH = 0, maxW = 0, maxH = 0;
+            if (caps->Get(NVSDK_NGX_Parameter_DLSSOptimalSettingsCallback, &callback) == NVSDK_NGX_Result_Success &&
+                callback && reinterpret_cast<Optimal>(callback)(caps) == NVSDK_NGX_Result_Success &&
+                caps->Get(NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Min_Render_Width, &minW) == NVSDK_NGX_Result_Success &&
+                caps->Get(NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Min_Render_Height, &minH) == NVSDK_NGX_Result_Success &&
+                caps->Get(NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Max_Render_Width, &maxW) == NVSDK_NGX_Result_Success &&
+                caps->Get(NVSDK_NGX_Parameter_DLSS_Get_Dynamic_Max_Render_Height, &maxH) == NVSDK_NGX_Result_Success &&
+                minW && minH && maxW && maxH)
+            {
+                creation->minWidth = minW;
+                creation->minHeight = minH;
+                creation->maxWidth = maxW;
+                creation->maxHeight = maxH;
+            }
+        }
+    }
 
     SetInit(true);
     return true;

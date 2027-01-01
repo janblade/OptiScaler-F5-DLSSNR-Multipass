@@ -3,43 +3,62 @@
 #include "SleepRecord.h"
 #include <nvapi/fakenvapi/log.h>
 #include <hooks/Amdxc64_Hooks.h>
+#include <low_latency/input/input_common.h>
+#include <native/NativeLowLatency.h>
+#include <native/SpatialSession.h>
+#include <resource_tracking/SpatialPass_Dx11.h>
 
 inline HRESULT AntiLag2::al2_sleep()
 {
-    int max_fps = 0;
-
-    // TODO: test more, config for this?
-
-    // if (effective_fg_state && minimum_interval_us != 0) {
-    //     static uint64_t previous_frame_time = 0;
-    //     uint64_t current_time = Util::GetTimestamp();
-    //     uint64_t frame_time = current_time - previous_frame_time;
-    //     if (frame_time < 1000 * minimum_interval_us) {
-    //         if (auto res = eepy(minimum_interval_us * 1000 - frame_time); res)
-    //             LOG_ERROR("Sleep command failed: {}", res);
-    //     }
-    //     previous_frame_time = Util::GetTimestamp();
-    // } else {
-    //     max_fps = minimum_interval_us > 0 ? (int) std::round(1000000.0f / minimum_interval_us) : 0;
-    // }
-    max_fps = minimum_interval_us > 0 ? (int) std::round(1000000.0f / minimum_interval_us) : 0;
+    const bool enabled = is_enabled();
+    const auto interval = minimum_interval_us;
+    const unsigned max_fps = interval ? static_cast<unsigned>(std::round(1000000.0f / interval)) : 0;
 
     HRESULT result = {};
-
-    // auto pre_sleep = Util::GetTimestamp();
 
     // Low latency off: the update only reports it, nothing waits
     std::optional<native::lowlatency::SleepRan> ran;
 
-    if (is_enabled())
+    if (enabled)
         ran.emplace();
 
-    if (dx12_ctx.m_pAntiLagAPI)
-        result = AMD::AntiLag2DX12::Update(&dx12_ctx, is_enabled(), max_fps);
-    else if (dx11_ctx.m_pAntiLagAPI)
-        result = AMD::AntiLag2DX11::Update(&dx11_ctx, is_enabled(), max_fps);
-
-    // log_event("al2_sleep", "{}", Util::GetTimestamp() - pre_sleep);
+    const bool dx12 = dx12_ctx.m_pAntiLagAPI != nullptr;
+    if (dx12 || dx11_ctx.m_pAntiLagAPI)
+    {
+        const auto& state = State::Instance();
+        const auto* config = Config::Instance();
+        const bool session =
+            dx12 ? native::fsr1::SessionActive() && state.swapchainInteropApi == SwapchainInteropApi::None &&
+                       state.activeFgInput == FGInput::Upscaler && state.activeFgOutput == FGOutput::FSRFG
+                 : SpatialPassDx11::FGPresenter() != nullptr;
+        const bool spatial = enabled && session && InputCommon::optiscaler_output(this, dx12 ? API::DX12 : API::DX11) &&
+                             config->ReplaceGameFsr1.value_or_default() && config->IsFGEnabled();
+        // Use the settled interval per rendered frame, but drop the wait immediately when the user removes the cap.
+        const auto software_us =
+            spatial && native::lowlatency::OwnsFrameCap() && config->FramerateLimit.value_or_default() > 0.0f ? interval
+                                                                                                              : 0u;
+        if (!spatial)
+            software_blocked = false;
+        const unsigned sdk_fps = !spatial || (software_blocked && software_us) ? max_fps : 0u;
+        const auto beforeDelay = [&](const HRESULT* change)
+        {
+            // The SDK caches requests even on failure. No state command is not an acknowledgement.
+            if (change)
+                sdk_cap_clear = sdk_fps ? E_PENDING : *change;
+            if (sdk_cap_clear == S_OK)
+                software_blocked = false;
+            else if (spatial && !software_blocked)
+            {
+                software_blocked = true;
+                LOG_WARN("FSR1: Anti-Lag 2 SDK cap state uncertain ({:X}); software cap disabled", UINT(sdk_cap_clear));
+            }
+            if (software_us && !software_blocked && !timer.next_frame_timestamp)
+                LOG_INFO("FSR1: Anti-Lag 2 latency, starting software cap at {} us per rendered frame", software_us);
+            timer.limit(software_blocked ? 0 : software_us, false); // SleepRan covers both waits.
+        };
+        result = dx12 ? AMD::AntiLag2DX12::UpdateInternal(&dx12_ctx, enabled, sdk_fps, beforeDelay)
+                      : AMD::AntiLag2DX11::UpdateInternal(&dx11_ctx, enabled, sdk_fps, beforeDelay);
+    }
 
     LOG_TRACE_LOWLATENCY("FSR Anti-Lag 2.0 Call Spot: {}",
                          current_call_spot == CallSpot::SimulationStart ? "SimulationStart" : "SleepCall");

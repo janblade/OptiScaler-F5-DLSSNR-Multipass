@@ -145,6 +145,10 @@ class IFeature_Dx12 : public virtual IFeature
     virtual bool EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters) = 0;
 
   public:
+    // The recording owns this region until its list is reset or released, not just until the next present.
+    ID3D12DescriptorHeap* recordingHeap = nullptr;
+    UINT recordingOffset = 0;
+    bool gameSharpens = false;
     bool Init(ID3D12Device* InDevice, ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters);
     bool Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters);
 

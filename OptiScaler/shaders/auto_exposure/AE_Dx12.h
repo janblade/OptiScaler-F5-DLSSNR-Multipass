@@ -4,8 +4,6 @@
 #include <shaders/Shader_Dx12Utils.h>
 #include <shaders/Shader_Dx12.h>
 
-#define AE_NUM_OF_HEAPS 3
-
 // Computes an FSR2 style auto exposure from the renderSize part of color into a 1x1 R32_FLOAT texture
 class AE_Dx12 : public Shader_Dx12
 {
@@ -22,7 +20,7 @@ class AE_Dx12 : public Shader_Dx12
         float PreExposure;
     };
 
-    FrameDescriptorHeap _frameHeaps[AE_NUM_OF_HEAPS];
+    std::vector<FrameDescriptorHeap> _frameHeaps { _inList ? 32u : 3u };
 
     // [0] smoothed log luma, [1..] per group sums
     ID3D12Resource* _data = nullptr;
@@ -37,6 +35,7 @@ class AE_Dx12 : public Shader_Dx12
     bool EnsureDataBuffer(uint32_t InElements);
 
   public:
+    bool Prepare(UINT width, UINT height);
     // Leaves Exposure() in NON_PIXEL_SHADER_RESOURCE
     bool Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InColor, uint32_t InRenderWidth,
                   uint32_t InRenderHeight, float InPreExposure, float InDeltaTimeSeconds, bool InReset);

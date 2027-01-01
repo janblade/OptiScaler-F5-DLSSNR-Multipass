@@ -62,8 +62,7 @@ bool OS_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InR
 
     ScopedGpuTime_Dx12 scopedGpuTime(GpuTime.get(), InCmdList);
 
-    _counter++;
-    _counter = _counter % OS_NUM_OF_HEAPS;
+    _counter = (_counter + 1) % static_cast<int>(_frameHeaps.size());
     FrameDescriptorHeap& currentHeap = _frameHeaps[_counter];
 
     CreateShaderResourceView(_device, InResource, currentHeap.GetSrvCPU(0));
@@ -258,7 +257,7 @@ OS_Dx12::OS_Dx12(std::string InName, ID3D12Device* InDevice, bool InUpsample, Sc
         return;
     }
 
-    _init = InitHeaps(InDevice, _frameHeaps, OS_NUM_OF_HEAPS);
+    _init = InitHeaps(InDevice, _frameHeaps.data(), _frameHeaps.size());
 }
 
 OS_Dx12::~OS_Dx12()
@@ -266,10 +265,8 @@ OS_Dx12::~OS_Dx12()
     if (State::Instance().isShuttingDown)
         return;
 
-    for (int i = 0; i < OS_NUM_OF_HEAPS; i++)
-    {
-        _frameHeaps[i].ReleaseHeaps();
-    }
+    for (auto& heap : _frameHeaps)
+        heap.ReleaseHeaps();
 
     DeferredRelease::Release(_buffer);
 }

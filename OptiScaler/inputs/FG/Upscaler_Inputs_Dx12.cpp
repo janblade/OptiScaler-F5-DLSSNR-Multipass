@@ -170,9 +170,11 @@ void UpscalerInputsDx12::Reset()
 }
 
 void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSDK_NGX_Parameter* InParameters,
-                                      IFeature_Dx12* feature)
+                                      IFeature_Dx12* feature, Source source)
 {
-    Hudfix_Dx12::SetSkipStatus(true);
+    const bool spatial = source == Source::Spatial;
+    if (!spatial)
+        Hudfix_Dx12::SetSkipStatus(true);
 
     // FSR Camera values
     float cameraNear = 0.0f;
@@ -241,7 +243,7 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
     if (fg == nullptr || State::Instance().activeFgInput != FGInput::Upscaler || _device == nullptr)
         return;
 
-    const MultiViewFeed multi = JudgeFgViews(InParameters);
+    const MultiViewFeed multi = spatial ? MultiViewFeed {} : JudgeFgViews(InParameters);
     ViewFeedSkipped = multi.skip;
     if (multi.skip)
         return;
@@ -253,7 +255,7 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
     // [FrameGen] MotionSource=optical (framegen/OpticalMotionFg_Dx12.h): this frame's motion for frame generation is
     // Optical F5Low's flow, tagged at the present. Described as the flow's (display-size, unjittered, scale 1, no
     // jitter) every frame it is on, so nothing toggles.
-    const bool opticalMotion = FGOpticalMotion::AtUpscaleCall(fg, feature, multi.active);
+    const bool opticalMotion = !spatial && FGOpticalMotion::AtUpscaleCall(fg, feature, multi.active);
 
     FG_Constants fgConstants {};
     fgConstants.displayWidth = pictureWidth;
@@ -302,7 +304,8 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
     fg->SetReset(reset);
     fg->SetInterpolationRect(pictureWidth, pictureHeight);
 
-    Hudfix_Dx12::UpscaleStart();
+    if (!spatial)
+        Hudfix_Dx12::UpscaleStart();
 
     // FG Prepare
     UINT frameIndex;
@@ -344,9 +347,10 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
             setResource.type = FG_ResourceType::Velocity;
             setResource.cmdList = commandList;
             setResource.resource = paramVelocity;
-            setResource.state = (D3D12_RESOURCE_STATES) Config::Instance()->MVResourceBarrier.value_or(
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            setResource.validity = FG_ResourceValidity::ValidNow;
+            setResource.state = spatial ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                                        : (D3D12_RESOURCE_STATES) Config::Instance()->MVResourceBarrier.value_or(
+                                              D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            setResource.validity = spatial ? FG_ResourceValidity::ValidButMakeCopy : FG_ResourceValidity::ValidNow;
 
             if (multi.active)
             {
@@ -378,7 +382,7 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
             auto done = false;
 
             // Depth Scale sizes its buffer by one view; with several views the game's depth goes as it is.
-            if (Config::Instance()->FGEnableDepthScale.value_or_default() && !multi.active)
+            if (!spatial && Config::Instance()->FGEnableDepthScale.value_or_default() && !multi.active)
             {
                 if (DepthScale == nullptr)
                     DepthScale = new DS_Dx12("Depth Scale", _device);
@@ -427,7 +431,10 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
                 // An input that made the depth itself says which state it is in (XeSS in Unreal Engine games)
                 unsigned int depthState = 0;
 
-                if (InParameters->Get(OptiKeys::DepthState, &depthState) == NVSDK_NGX_Result_Success && depthState != 0)
+                if (spatial)
+                    setResource.state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                else if (InParameters->Get(OptiKeys::DepthState, &depthState) == NVSDK_NGX_Result_Success &&
+                         depthState != 0)
                 {
                     setResource.state = (D3D12_RESOURCE_STATES) depthState;
                 }
@@ -437,7 +444,7 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                 }
 
-                setResource.validity = FG_ResourceValidity::ValidNow;
+                setResource.validity = spatial ? FG_ResourceValidity::ValidButMakeCopy : FG_ResourceValidity::ValidNow;
 
                 fg->SetResource(&setResource);
             }
@@ -448,9 +455,10 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
 }
 
 void UpscalerInputsDx12::UpscaleEnd(ID3D12GraphicsCommandList* InCmdList, NVSDK_NGX_Parameter* InParameters,
-                                    IFeature_Dx12* feature)
+                                    IFeature_Dx12* feature, Source source)
 {
-    Hudfix_Dx12::SetSkipStatus(false);
+    if (source == Source::Game)
+        Hudfix_Dx12::SetSkipStatus(false);
 
     auto fg = State::Instance().currentFG;
 
@@ -460,7 +468,7 @@ void UpscalerInputsDx12::UpscaleEnd(ID3D12GraphicsCommandList* InCmdList, NVSDK_
     // FG Dispatch
     if (fg->IsActive() && Config::Instance()->IsFGEnabled() && State::Instance().currentSwapchain != nullptr)
     {
-        if (SetGameHudless(InParameters, fg))
+        if (SetGameHudless(InParameters, fg) || source == Source::Spatial)
             return;
 
         if (Config::Instance()->FGHUDFix.value_or_default())

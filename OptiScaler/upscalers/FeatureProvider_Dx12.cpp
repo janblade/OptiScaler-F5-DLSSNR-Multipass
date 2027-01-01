@@ -4,6 +4,7 @@
 #include "Util.h"
 #include "Config.h"
 #include <resource_tracking/GenericDepth_Dx12.h>
+#include <native/ScaledCreation.h>
 
 #include "NVNGX_Parameter.h"
 
@@ -22,7 +23,9 @@ bool FeatureProvider_Dx12::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
                                       std::unique_ptr<IFeature_Dx12>* feature, bool rayReconstruction)
 {
     // A game that makes an upscaler call of its own needs no depth finder.
-    GenericDepthDx12::NoteUpscalerCall();
+    const bool scaled = native::ScaledCreation::Active();
+    if (!scaled)
+        GenericDepthDx12::NoteUpscalerCall();
 
     State& state = State::Instance();
     Config& cfg = *Config::Instance();
@@ -62,6 +65,8 @@ bool FeatureProvider_Dx12::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
         }
         else
         {
+            if (scaled)
+                return false;
             *feature = std::make_unique<FSR2FeatureDx12_212>(handleId, parameters);
             upscaler = Upscaler::FSR21;
             break;
@@ -95,6 +100,8 @@ bool FeatureProvider_Dx12::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
 
     if (!loaded)
     {
+        if (scaled)
+            return false;
         // Fail after the constructor
         ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
         *feature = std::make_unique<FSR2FeatureDx12_212>(handleId, parameters);
@@ -115,7 +122,8 @@ bool FeatureProvider_Dx12::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
         return loaded;
     }
 
-    cfg.Dx12Upscaler = upscaler;
+    if (!scaled)
+        cfg.Dx12Upscaler = upscaler;
 
     return loaded;
 }

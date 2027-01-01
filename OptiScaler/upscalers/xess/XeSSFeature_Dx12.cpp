@@ -25,7 +25,7 @@ bool XeSSFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
 
     xess_result_t xessResult;
 
-    if (State::Instance().xessDebug)
+    if (!_inList && State::Instance().xessDebug)
     {
         LOG_ERROR("xessDebug");
 
@@ -75,8 +75,8 @@ bool XeSSFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
             ForwardBarrier(InCommandList, paramColor, (D3D12_RESOURCE_STATES) barrier.value(),
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
-        else if (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
-                 State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine)
+        else if (!_inList && (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
+                              State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine))
         {
             Config::Instance()->ColorResourceBarrier.set_volatile_value(D3D12_RESOURCE_STATE_RENDER_TARGET);
             ForwardBarrier(InCommandList, paramColor, D3D12_RESOURCE_STATE_RENDER_TARGET,
@@ -104,8 +104,8 @@ bool XeSSFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
             ForwardBarrier(InCommandList, params.pVelocityTexture, (D3D12_RESOURCE_STATES) barrier.value(),
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
-        else if (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
-                 State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine)
+        else if (!_inList && (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
+                              State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine))
         {
             Config::Instance()->MVResourceBarrier.set_volatile_value(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             ForwardBarrier(InCommandList, params.pVelocityTexture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -290,6 +290,13 @@ bool XeSSFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
                       &params.inputResponsiveMaskBase.y);
 
     LOG_DEBUG("Executing!!");
+    if (_inList)
+    {
+        if (!recordingHeap)
+            return false;
+        params.pDescriptorHeap = recordingHeap;
+        params.descriptorHeapOffset = recordingOffset;
+    }
     xessResult = XeSSProxy::D3D12Execute()(_xessContext, InCommandList, &params);
 
     if (xessResult != XESS_RESULT_SUCCESS)

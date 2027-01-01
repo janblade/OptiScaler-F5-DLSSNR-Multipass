@@ -1,6 +1,7 @@
 #include "pch.h"
 
 #include "GenericDepth_Dx11.h"
+#include "SpatialPass_Dx11.h"
 
 #include <Config.h>
 #include <Util.h>
@@ -17,6 +18,7 @@
 #include <menu/rml/ThemedWidgets.h>
 
 #include <d3d11_4.h>
+#include <d3d11on12.h>
 
 #include <atomic>
 #include <mutex>
@@ -69,6 +71,7 @@ PFN_Dispatch o_Dispatch = nullptr;
 // not shipped): DrawIndexed 12, Draw 13, DrawIndexedInstanced 20, DrawInstanced 21, OMSetRenderTargets 33,
 // OMSetRenderTargetsAndUnorderedAccessViews 34, DrawAuto 38, DrawIndexedInstancedIndirect 39, DrawInstancedIndirect 40,
 // Dispatch 41, RSSetViewports 44, ClearDepthStencilView 53.
+constexpr int kCreatePixelShader = 15, kPSSetShader = 9;
 constexpr int kDrawIndexed = 12, kDraw = 13, kDrawIndexedInstanced = 20, kDrawInstanced = 21, kOMSetRenderTargets = 33,
              kOMSetRenderTargetsAndUAV = 34, kDrawAuto = 38, kDrawIndexedInstancedIndirect = 39,
              kDrawInstancedIndirect = 40, kDispatch = 41, kRSSetViewports = 44, kClearDepthStencilView = 53;
@@ -83,7 +86,8 @@ native::DepthFinderCore g_core;
 // on the present thread only.
 ID3D11DeviceContext* g_context = nullptr;
 std::atomic<uint64_t> g_contextId = 0; // g_context, as the core's id for it; read by the hooks on the game's threads
-PVOID g_hookedOMSetRenderTargets = nullptr; // the function hooked, to tell whether a context runs the hooks at all
+PVOID g_hooked[kClearDepthStencilView + 1] {};
+PVOID g_hookedCreatePS = nullptr;
 // The watched context set render targets since the last present (it is still the one the game draws through).
 std::atomic<bool> g_watchedBound = false;
 
@@ -101,12 +105,9 @@ thread_local bool t_copying = false;
 
 bool g_installed = false;
 bool g_installFailed = false;
+bool g_spatial = false;
 
-// Only the game's own context is watched (see g_context).
-bool Watched(ID3D11DeviceContext* context)
-{
-    return (uint64_t) (size_t) context == g_contextId.load(std::memory_order_relaxed);
-}
+using GenericDepthDx11::Watched;
 
 // Watches `context` (already unwrapped) from now on, and lets go of the copy made for the one before.
 void UseContext(ID3D11DeviceContext* context)
@@ -250,6 +251,8 @@ void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* This, UINT NumV
 
         if (g_core.Active())
             OnBound(This, pDepthStencilView);
+        if (g_spatial)
+            SpatialPassDx11::Bind(This, pDepthStencilView);
     }
 
     o_OMSetRenderTargets(This, NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -268,6 +271,8 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAV(ID3D11DeviceContext* This, UIN
         // KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL changes only the UAVs: the depth buffer bound stays bound.
         if (g_core.Active() && NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL)
             OnBound(This, pDepthStencilView);
+        if (g_spatial && NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL)
+            SpatialPassDx11::Bind(This, pDepthStencilView);
     }
 
     o_OMSetRenderTargetsAndUAV(This, NumRTVs, ppRenderTargetViews, pDepthStencilView, UAVStartSlot, NumUAVs,
@@ -293,6 +298,8 @@ void STDMETHODCALLTYPE hkClearDepthStencilView(ID3D11DeviceContext* This, ID3D11
         }
     }
 
+    if (g_spatial && (ClearFlags & D3D11_CLEAR_DEPTH) && Watched(This))
+        SpatialPassDx11::Clear(This, pView, Depth);
     o_ClearDepthStencilView(This, pView, ClearFlags, Depth, Stencil);
 }
 
@@ -301,7 +308,22 @@ void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext* This, UINT NumViewp
     if (g_core.Active() && NumViewports > 0 && pViewports != nullptr && Watched(This))
         g_core.OnViewport((uint64_t) (size_t) This, pViewports[0].Width);
 
+    if (g_spatial && Watched(This))
+        SpatialPassDx11::Viewport(NumViewports, pViewports);
     o_RSSetViewports(This, NumViewports, pViewports);
+}
+
+// Use the original setter so neither observer mistakes our offset for the game's viewport.
+template <typename Draw, typename... Args>
+void Geometry(Draw draw, ID3D11DeviceContext* context, SpatialPassDx11::DrawInfo info, Args... args)
+{
+    D3D11_VIEWPORT original, moved;
+    const bool jitter = g_spatial && Watched(context) && SpatialPassDx11::Geometry(context, info, original, moved);
+    if (jitter)
+        o_RSSetViewports(context, 1, &moved);
+    draw(context, args...);
+    if (jitter)
+        o_RSSetViewports(context, 1, &original);
 }
 
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* This, UINT VertexCount, UINT StartVertexLocation)
@@ -309,10 +331,13 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* This, UINT VertexCount, UINT 
     if (Watched(This))
     {
         g_core.OnDraw((uint64_t) (size_t) This, VertexCount, 1);
-        native::lowlatency::OnFirstSubmit();
+        if (g_installed)
+            native::lowlatency::OnFirstSubmit();
+        if (g_spatial && VertexCount == 3 && !StartVertexLocation && SpatialPassDx11::Replace(This, o_Draw))
+            return;
     }
 
-    o_Draw(This, VertexCount, StartVertexLocation);
+    Geometry(o_Draw, This, { VertexCount, 1, StartVertexLocation }, VertexCount, StartVertexLocation);
 }
 
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* This, UINT IndexCount, UINT StartIndexLocation,
@@ -321,10 +346,12 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* This, UINT IndexCount,
     if (Watched(This))
     {
         g_core.OnDraw((uint64_t) (size_t) This, IndexCount, 1);
-        native::lowlatency::OnFirstSubmit();
+        if (g_installed)
+            native::lowlatency::OnFirstSubmit();
     }
 
-    o_DrawIndexed(This, IndexCount, StartIndexLocation, BaseVertexLocation);
+    Geometry(o_DrawIndexed, This, { IndexCount, 1, StartIndexLocation, true }, IndexCount, StartIndexLocation,
+             BaseVertexLocation);
 }
 
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* This, UINT VertexCountPerInstance, UINT InstanceCount,
@@ -333,10 +360,12 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* This, UINT VertexCou
     if (Watched(This))
     {
         g_core.OnDraw((uint64_t) (size_t) This, VertexCountPerInstance, InstanceCount);
-        native::lowlatency::OnFirstSubmit();
+        if (g_installed)
+            native::lowlatency::OnFirstSubmit();
     }
 
-    o_DrawInstanced(This, VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    Geometry(o_DrawInstanced, This, { VertexCountPerInstance, InstanceCount, StartVertexLocation },
+             VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
 }
 
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* This, UINT IndexCountPerInstance,
@@ -346,11 +375,12 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* This, UINT In
     if (Watched(This))
     {
         g_core.OnDraw((uint64_t) (size_t) This, IndexCountPerInstance, InstanceCount);
-        native::lowlatency::OnFirstSubmit();
+        if (g_installed)
+            native::lowlatency::OnFirstSubmit();
     }
 
-    o_DrawIndexedInstanced(This, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation,
-                          StartInstanceLocation);
+    Geometry(o_DrawIndexedInstanced, This, { IndexCountPerInstance, InstanceCount, StartIndexLocation, true },
+             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
 }
 
 void STDMETHODCALLTYPE hkDrawAuto(ID3D11DeviceContext* This)
@@ -359,7 +389,7 @@ void STDMETHODCALLTYPE hkDrawAuto(ID3D11DeviceContext* This)
     if (Watched(This))
         g_core.OnIndirect((uint64_t) (size_t) This, 1);
 
-    o_DrawAuto(This);
+    Geometry(o_DrawAuto, This, {});
 }
 
 void STDMETHODCALLTYPE hkDrawIndexedInstancedIndirect(ID3D11DeviceContext* This, ID3D11Buffer* pBufferForArgs,
@@ -368,7 +398,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstancedIndirect(ID3D11DeviceContext* This,
     if (Watched(This))
         g_core.OnIndirect((uint64_t) (size_t) This, 1);
 
-    o_DrawIndexedInstancedIndirect(This, pBufferForArgs, AlignedByteOffsetForArgs);
+    Geometry(o_DrawIndexedInstancedIndirect, This, {}, pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
 void STDMETHODCALLTYPE hkDrawInstancedIndirect(ID3D11DeviceContext* This, ID3D11Buffer* pBufferForArgs,
@@ -377,7 +407,7 @@ void STDMETHODCALLTYPE hkDrawInstancedIndirect(ID3D11DeviceContext* This, ID3D11
     if (Watched(This))
         g_core.OnIndirect((uint64_t) (size_t) This, 1);
 
-    o_DrawInstancedIndirect(This, pBufferForArgs, AlignedByteOffsetForArgs);
+    Geometry(o_DrawInstancedIndirect, This, {}, pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
 void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* This, UINT X, UINT Y, UINT Z)
@@ -388,21 +418,15 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* This, UINT X, UINT Y, UIN
     o_Dispatch(This, X, Y, Z);
 }
 
-// The game can make its device again (after a device loss, a settings change); the device it presents with says which one it
-// draws with now. Another device's context is followed only once the watched one has set no render targets for 3 presents in a
-// row (a game still drawing through it is not left for a second swap chain's device, or for a wrapping layer's device the swap
-// chain answers with), and only if its calls run the hooks at all. A swap chain of another API (D3D12, frame generation's under
-// Dx11wDx12) says nothing: the context from Install is kept. Present thread only.
-void FollowPresentDevice(IDXGISwapChain* swapChain)
+ID3D11DeviceContext* PresentContext(IDXGISwapChain* swapChain)
 {
     static ID3D11Device* presentDevice = nullptr;         // the device presented with last, a reference held
     static ID3D11DeviceContext* presentContext = nullptr; // its immediate context, unwrapped, a reference held
-    static int streak = 0;
 
     ID3D11Device* device = nullptr;
 
     if (FAILED(swapChain->GetDevice(IID_PPV_ARGS(&device))) || device == nullptr)
-        return;
+        return nullptr;
 
     if (device != presentDevice)
     {
@@ -428,10 +452,24 @@ void FollowPresentDevice(IDXGISwapChain* swapChain)
     }
 
     device->Release();
+    return presentContext;
+}
+
+// The game can make its device again (after a device loss, a settings change); the device it presents with says which
+// one it draws with now. Another device's context is followed only once the watched one has set no render targets for 3
+// presents in a row (a game still drawing through it is not left for a second swap chain's device, or for a wrapping
+// layer's device the swap chain answers with), and only if its calls run the hooks at all. A swap chain of another API
+// (D3D12, frame generation's under Dx11wDx12) says nothing: the context from Install is kept. Present thread only.
+void FollowPresentDevice(IDXGISwapChain* swapChain)
+{
+    static int streak = 0;
+    auto* presentContext = PresentContext(swapChain);
+    if (!presentContext)
+        return;
 
     const bool watchedBusy = g_watchedBound.exchange(false, std::memory_order_relaxed);
 
-    if (presentContext == nullptr || presentContext == g_context || watchedBusy)
+    if (presentContext == g_context || watchedBusy)
     {
         streak = 0;
         return;
@@ -443,7 +481,7 @@ void FollowPresentDevice(IDXGISwapChain* swapChain)
     streak = 0;
 
     // A context whose functions are not the ones hooked is never seen: watching it would see nothing at all.
-    if ((*(PVOID**) presentContext)[kOMSetRenderTargets] != g_hookedOMSetRenderTargets)
+    if ((*(PVOID**) presentContext)[kOMSetRenderTargets] != g_hooked[kOMSetRenderTargets])
     {
         static bool loggedUnhooked = false;
 
@@ -469,9 +507,49 @@ namespace GenericDepthDx11
 bool Installed() { return g_installed; }
 bool InstallFailed() { return g_installFailed; }
 
+bool Watched(ID3D11DeviceContext* context)
+{
+    return (uint64_t) (size_t) context == g_contextId.load(std::memory_order_relaxed);
+}
+
+const char* WatchSpatialContext(IDXGISwapChain* chain, ID3D11DeviceContext*& context)
+{
+    context = PresentContext(chain);
+    if (!context || context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+        return "Main swap chain has no D3D11 immediate context";
+
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11On12Device> bridge;
+    context->GetDevice(&device);
+    if (!device || SUCCEEDED(device.As(&bridge)))
+        return "Main swap chain requires a native D3D11 device";
+    if ((*reinterpret_cast<PVOID**>(Util::RealObjectIdentity(device.Get())))[kCreatePixelShader] != g_hookedCreatePS)
+        return "Main D3D11 device uses a different CreatePixelShader";
+
+    // Detours patches functions, not vtables. A different table is fine only if it calls the same functions.
+    auto** table = *reinterpret_cast<PVOID**>(context);
+    for (const int slot : { kPSSetShader, kDraw, kDrawIndexed, kDrawIndexedInstanced, kDrawInstanced, kDrawAuto,
+                            kDrawIndexedInstancedIndirect, kDrawInstancedIndirect, kOMSetRenderTargets,
+                            kOMSetRenderTargetsAndUAV, kRSSetViewports, kClearDepthStencilView })
+        if (table[slot] != g_hooked[slot])
+            return "Main D3D11 context uses different draw, shader or depth methods";
+
+    LOG_INFO("FSR1 (D3D11): watched context {:X}, main swap chain context {:X}", (size_t) g_context, (size_t) context);
+    if (context != g_context)
+        UseContext(context);
+    return nullptr;
+}
+
 void Install(ID3D11Device* device)
 {
-    if (device == nullptr || g_installed || !Config::Instance()->DlssNrNativeDepthFinder.value_or_default())
+    if (device == nullptr || g_installed || g_spatial)
+        return;
+    const auto* cfg = Config::Instance();
+    const bool finder = cfg->DlssNrNativeDepthFinder.value_or_default();
+    Microsoft::WRL::ComPtr<ID3D11On12Device> bridge;
+    const bool spatial =
+        cfg->ReplaceGameFsr1.value_or_default() && FAILED(device->QueryInterface(IID_PPV_ARGS(&bridge)));
+    if (!finder && !spatial)
         return;
 
     ID3D11DeviceContext* context = nullptr;
@@ -503,7 +581,9 @@ void Install(ID3D11Device* device)
     o_Dispatch = (PFN_Dispatch) table[kDispatch];
     o_RSSetViewports = (PFN_RSSetViewports) table[kRSSetViewports];
     o_ClearDepthStencilView = (PFN_ClearDepthStencilView) table[kClearDepthStencilView];
-    g_hookedOMSetRenderTargets = table[kOMSetRenderTargets];
+    std::copy_n(table, std::size(g_hooked), g_hooked);
+    if (spatial)
+        g_hookedCreatePS = (*reinterpret_cast<PVOID**>(Util::RealObjectIdentity(device)))[kCreatePixelShader];
 
     DetourTransactionBegin();
     DetourUpdateThread(GetCurrentThread());
@@ -521,6 +601,14 @@ void Install(ID3D11Device* device)
     DetourAttach(&(PVOID&) o_RSSetViewports, hkRSSetViewports);
     DetourAttach(&(PVOID&) o_ClearDepthStencilView, hkClearDepthStencilView);
 
+    if (spatial && !SpatialPassDx11::Attach(g_hookedCreatePS, g_hooked[kPSSetShader]))
+    {
+        DetourTransactionAbort();
+        context->Release();
+        g_installFailed = true;
+        LOG_ERROR("FSR1 (D3D11): could not attach the pixel shader hooks");
+        return;
+    }
     const auto result = DetourTransactionCommit();
 
     if (result != NO_ERROR)
@@ -535,6 +623,11 @@ void Install(ID3D11Device* device)
     context->Release();
 
     g_installFailed = false;
+    g_spatial = spatial;
+    if (spatial)
+        SpatialPassDx11::Installed();
+    if (!finder)
+        return;
     g_core.Start([](const std::string& line) { LOG_INFO("{}", line); });
     g_installed = true;
     LOG_INFO("Depth finder (D3D11): observing the game's depth buffers (immediate context only), after {} frames of "
@@ -552,7 +645,9 @@ void OnPresent(IDXGISwapChain* swapChain)
     if (FAILED(swapChain->GetDesc(&desc)))
         return;
 
-    FollowPresentDevice(swapChain);
+    // An auxiliary chain must not retarget the spatial session's draw hooks.
+    if (!g_spatial || !SpatialPassDx11::OwnsContext())
+        FollowPresentDevice(swapChain);
 
     // The copy taken is NOT forgotten here: the mid-frame "unbind" events that call TakeSnapshot happen while the game renders
     // the frame that is only now finishing (well before this Present call), so forgetting it at the top of this same function

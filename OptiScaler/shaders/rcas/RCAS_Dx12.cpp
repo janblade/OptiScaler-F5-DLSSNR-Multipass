@@ -12,6 +12,7 @@
 #include "precompile/opti_sharpen_fp16p_crisp_Shader.h"
 
 #include <Config.h>
+#include <native/ScaledCreation.h>
 
 bool RCAS_Dx12::DispatchRCAS(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* InResource,
                              ID3D12Resource* InMotionVectors, RcasConstants InConstants, ID3D12Resource* OutResource,
@@ -151,7 +152,7 @@ ID3D12PipelineState* RCAS_Dx12::EnsureOptiPipeline(int InVariant)
     int variant = std::clamp(InVariant, 0, 3);
     if (_pipelineStateOpti[variant] != nullptr)
         return _pipelineStateOpti[variant];
-    if (_optiPipelineAttempted[variant] || _device == nullptr)
+    if (_optiPipelineAttempted[variant] || _device == nullptr || (_inList && !native::ScaledCreation::Active()))
         return nullptr;
 
     _optiPipelineAttempted[variant] = true;
@@ -265,8 +266,7 @@ bool RCAS_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* I
 
     ScopedGpuTime_Dx12 scopedGpuTime(GpuTime.get(), InCmdList);
 
-    _counter++;
-    _counter = _counter % RCAS_NUM_OF_HEAPS;
+    _counter = (_counter + 1) % static_cast<int>(_frameHeaps.size());
     FrameDescriptorHeap& currentHeap = _frameHeaps[_counter];
 
     auto sharpnessShader = Config::Instance()->SharpnessShader.value_or_default();
@@ -381,7 +381,7 @@ RCAS_Dx12::RCAS_Dx12(std::string InName, ID3D12Device* InDevice) : Shader_Dx12(I
         _pipelineStateBaba = nullptr;
     }
 
-    _init = InitHeaps(InDevice, _frameHeaps, RCAS_NUM_OF_HEAPS);
+    _init = InitHeaps(InDevice, _frameHeaps.data(), _frameHeaps.size());
 }
 
 RCAS_Dx12::~RCAS_Dx12()
@@ -395,10 +395,8 @@ RCAS_Dx12::~RCAS_Dx12()
     for (int i = 0; i < 4; i++)
         DeferredRelease::Release(_pipelineStateOpti[i]);
 
-    for (int i = 0; i < RCAS_NUM_OF_HEAPS; i++)
-    {
-        _frameHeaps[i].ReleaseHeaps();
-    }
+    for (auto& heap : _frameHeaps)
+        heap.ReleaseHeaps();
 
     DeferredRelease::Release(_buffer);
 }

@@ -40,11 +40,12 @@ class SceneCutDx12
     SceneCutDx12& operator=(const SceneCutDx12&) = delete;
 
     // Makes the pipelines and the textures, which do not depend on any picture's size. False with a reason in Error().
-    bool Init(ID3D12Device* device);
+    bool Init(ID3D12Device* device, bool inList = false);
 
     // Records the detector for `luma` (R32_FLOAT, at least 3x3, NON_PIXEL_SHADER_RESOURCE, which it stays in). After it
     // Flag() and Distrust() hold this frame's answer. The first frame, and the first after Reset(), has nothing to compare
     // with and is never a cut. `threshold`: the divergence past which the frame is a cut (0 alike .. 1 nothing alike).
+    void SelectSlot(UINT slot);
     bool Detect(ID3D12GraphicsCommandList* list, ID3D12Resource* luma, float threshold);
 
     // The same for a colour (any size, readable as colorFormat, NON_PIXEL_SHADER_RESOURCE, which it stays in): its luma
@@ -96,6 +97,7 @@ class SceneCutDx12
     ID3D12PipelineState* _lumaPso[3] = {}; // [Encoding]
     ID3D12DescriptorHeap* _heap = nullptr;
     UINT _descriptorSize = 0;
+    bool _inList = false;
     UINT _heapCursor = 0;
 
     Tex _state;    // R32_UINT, 256 wide: the nine tiles' counts, the last frame's nine smoothed histograms, scratch

@@ -37,8 +37,7 @@ bool Bias_Dx12::Dispatch(ID3D12GraphicsCommandList* InCmdList, ID3D12Resource* I
 
     ScopedGpuTime_Dx12 scopedGpuTime(GpuTime.get(), InCmdList);
 
-    _counter++;
-    _counter = _counter % BIAS_NUM_OF_HEAPS;
+    _counter = (_counter + 1) % static_cast<int>(_frameHeaps.size());
     FrameDescriptorHeap& currentHeap = _frameHeaps[_counter];
 
     CreateShaderResourceView(_device, InResource, currentHeap.GetSrvCPU(0));
@@ -95,7 +94,7 @@ Bias_Dx12::Bias_Dx12(std::string InName, ID3D12Device* InDevice) : Shader_Dx12(I
         return;
     }
 
-    _init = InitHeaps(InDevice, _frameHeaps, BIAS_NUM_OF_HEAPS);
+    _init = InitHeaps(InDevice, _frameHeaps.data(), _frameHeaps.size());
 }
 
 Bias_Dx12::~Bias_Dx12()
@@ -103,10 +102,8 @@ Bias_Dx12::~Bias_Dx12()
     if (State::Instance().isShuttingDown)
         return;
 
-    for (int i = 0; i < BIAS_NUM_OF_HEAPS; i++)
-    {
-        _frameHeaps[i].ReleaseHeaps();
-    }
+    for (auto& heap : _frameHeaps)
+        heap.ReleaseHeaps();
 
     DeferredRelease::Release(_buffer);
 }

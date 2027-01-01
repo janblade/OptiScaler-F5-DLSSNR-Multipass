@@ -2,6 +2,12 @@
 
 #include "low_latency_tech.h"
 
+struct FpsTimer
+{
+    uint64_t next_frame_timestamp = 0;
+    void limit(uint32_t interval_us, bool recordSleep);
+};
+
 // Only limits the FPS in the sleep call (or on the simulation start without sleep calls),
 // doesn't try to lower the latency otherwise
 class FpsLimiter : public LowLatencyTech
@@ -9,13 +15,13 @@ class FpsLimiter : public LowLatencyTech
   private:
     // Set from the present (InputCommon::update), read in the game's Sleep
     std::atomic<uint32_t> minimum_interval_us = 0;
-    uint64_t next_frame_timestamp = 0;
+    FpsTimer timer;
 
     uint64_t last_sleep_framecount = 0;
     uint64_t simulation_framecount = 0;
     const uint64_t sleep_call_timeout = 20;
 
-    void limit();
+    void limit() { timer.limit(is_limiting() ? minimum_interval_us.load() : 0, true); }
 
   public:
     FpsLimiter() : LowLatencyTech() {}

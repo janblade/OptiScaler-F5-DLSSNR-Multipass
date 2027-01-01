@@ -7,6 +7,8 @@
 #include "NvApiTypes.h"
 #include "fakenvapi/nvapi_calls.h"
 #include <low_latency/input/input_common.h>
+#include <low_latency/low_latency_tech/ll_antilag2.h>
+#include <resource_tracking/SpatialPass_Dx11.h>
 
 #define nvapi_interface_table nvapi_interface_table_extern
 #include <nvapi_interface.h>
@@ -171,18 +173,30 @@ void fakenvapi::reportFGPresent(IDXGISwapChain* pSwapChain, bool fg_state, bool 
     if (!fg_state)
         InputCommon::report_fg_present(false, false);
 
-    if (fg_state)
+    // The D3D11 game never owns the auxiliary D3D12 device's latency markers, even during an output change.
+    const bool spatialBridge = SpatialPassDx11::BridgeRoute() && Config::Instance()->ReplaceGameFsr1.value_or_default();
+    if (fg_state && !spatialBridge)
     {
         // Starting with FSR 3.1.1 we can provide an AntiLag 2 context to FSR FG
         // and it will call SetFrameGenFrameType for us
         auto static ffxApiVersion = FfxApiProxy::VersionDx12();
         constexpr feature_version requiredVersion = { 3, 1, 1 };
-        if (ffxApiVersion >= requiredVersion && updateModeAndContext())
+        if (ffxApiVersion >= requiredVersion)
         {
-            antilag2_data.enabled = _lowLatencyTechContext != nullptr && _lowLatencyMode == LowLatencyMode::AntiLag2;
-            antilag2_data.context = antilag2_data.enabled ? _lowLatencyTechContext : nullptr;
-
-            pSwapChain->SetPrivateData(IID_IFfxAntiLag2Data, sizeof(antilag2_data), &antilag2_data);
+            // FSR FG calls the D3D12-only SetFrameGenFrameType. Either output can outlive an API switch.
+            std::shared_ptr<LowLatencyTech> output;
+            if (InputCommon::active_output() != LowLatencyMode::None)
+                output = InputCommon::fg_output();
+            else if (lowLatencyCtx)
+                output = lowLatencyCtx->fg_output();
+            auto* al2 = dynamic_cast<AntiLag2*>(output.get());
+            if (auto* context = al2 ? al2->fg_context() : nullptr)
+            {
+                const AntiLag2Data data { context, true };
+                pSwapChain->SetPrivateData(IID_IFfxAntiLag2Data, sizeof(data), &data);
+            }
+            else
+                pSwapChain->SetPrivateData(IID_IFfxAntiLag2Data, 0, nullptr);
         }
         else
         {
@@ -201,38 +215,6 @@ void fakenvapi::reportFGPresent(IDXGISwapChain* pSwapChain, bool fg_state, bool 
         // Remove it or other FG mods won't work with AL2
         pSwapChain->SetPrivateData(IID_IFfxAntiLag2Data, 0, nullptr);
     }
-}
-
-bool fakenvapi::updateModeAndContext()
-{
-    LOG_FUNC();
-
-    // A D3D game's low latency is InputCommon's (low_latency/input): its output, when it runs one. reportFGPresent
-    // hands FSR FG that output's Anti-Lag 2 context.
-    if (auto mode = InputCommon::active_output(); mode != LowLatencyMode::None)
-    {
-        _lowLatencyTechContext = InputCommon::output_context();
-        _lowLatencyMode = mode;
-        return true;
-    }
-
-    auto lowLatencyCtx = LowLatencyCtx::get();
-
-    if (!lowLatencyCtx)
-    {
-        // Real reflex should fall here and not log
-        if (_usingFakenvapiAsMainNvapi)
-            LOG_ERROR("Couldn't get low latency context");
-
-        return false;
-    }
-
-    auto result = lowLatencyCtx->get_low_latency_tech_context(&_lowLatencyTechContext, &_lowLatencyMode);
-
-    if (!result)
-        LOG_TRACE_FAKENVAPI("Can't get Low Latency context from fakenvapi");
-
-    return result;
 }
 
 bool fakenvapi::isUsingAsMainNvapi() { return _usingFakenvapiAsMainNvapi; }

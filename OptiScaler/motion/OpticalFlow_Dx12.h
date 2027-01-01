@@ -60,7 +60,7 @@ class OpticalFlowDx12
     OpticalFlowDx12& operator=(const OpticalFlowDx12&) = delete;
 
     // Compiles the shaders and makes the pipelines. False with a reason in Error().
-    bool Init(ID3D12Device* device);
+    bool Init(ID3D12Device* device, bool inList = false);
 
     // Records current-to-previous flow between this frame and the previous Dispatch. `color` must be shader-readable
     // (NON_PIXEL_SHADER_RESOURCE) and stays so. After it returns, Flow() is readable and FlowValid() says whether it
@@ -68,9 +68,15 @@ class OpticalFlowDx12
     // readable as depthFormat, NON_PIXEL_SHADER_RESOURCE) shows the match where one surface ends and another begins, so
     // the edge of a nearer thing does not carry its motion onto what lies beside it. encoding says what the colour's
     // values mean (see Settings::perceptualLuma).
+    struct Region
+    {
+        UINT x = 0, y = 0, width = 0, height = 0, slot = 0;
+        float jitterX = 0, jitterY = 0;
+    };
+    bool Prepare(UINT width, UINT height, int finestLevel, int smoothRadius, bool compact = false);
     bool Dispatch(ID3D12GraphicsCommandList* list, ID3D12Resource* color, DXGI_FORMAT colorFormat,
                   ID3D12Resource* depth = nullptr, DXGI_FORMAT depthFormat = DXGI_FORMAT_UNKNOWN,
-                  bool depthReversed = true, Encoding encoding = Encoding::Srgb);
+                  bool depthReversed = true, Encoding encoding = Encoding::Srgb, const Region* region = nullptr);
 
     // Forget the previous frame (a scene cut, a resolution change): the next Dispatch only stores its picture.
     void Reset()
@@ -128,8 +134,8 @@ class OpticalFlowDx12
 
     // The half-resolution luma (R32_FLOAT, NON_PIXEL_SHADER_RESOURCE) of the frame last passed to Dispatch() and of the one
     // before it; the trust mask compares them. The previous one is only meaningful when FlowValid().
-    ID3D12Resource* LumaOfLastFrame() const { return _pyramid[1 - _current][0].resource; }
-    ID3D12Resource* LumaOfFrameBefore() const { return _pyramid[_current][0].resource; }
+    ID3D12Resource* LumaOfLastFrame() const { return _pyramid[1 - _current][_finest].resource; }
+    ID3D12Resource* LumaOfFrameBefore() const { return _pyramid[_current][_finest].resource; }
 
     // The flow, in the NON_PIXEL_SHADER_RESOURCE | PIXEL_SHADER_RESOURCE state between Dispatches.
     ID3D12Resource* Flow() const { return _flow.resource; }
@@ -311,16 +317,19 @@ class OpticalFlowDx12
         float lookRange, lookDistance;
         float photoTolerance; // Match: see the shader's cbuffer
         float evidenceNoise;
-        uint32_t padding[2];
+        float jitterX, jitterY;
         uint32_t backward;                      // Match: the backward match of the validity check
         float validityTolerance, validitySlope; // Validate
         float fillLuma, fillWeight;             // FloodStep, FloodApply
         uint32_t jumpStep, firstStep;           // FloodStep
         uint32_t offscreenModel;                // Smooth: off-screen sources take the camera model's vector
+        uint32_t originX, originY, extentX, extentY;
     };
+    static_assert(sizeof(Constants) == 44 * 4 && offsetof(Constants, jitterX) == 30 * 4 &&
+                  offsetof(Constants, originX) == 40 * 4);
 
     bool CreateTexture(Tex& tex, uint32_t width, uint32_t height, DXGI_FORMAT format, const wchar_t* name);
-    bool EnsureSize(uint32_t width, uint32_t height);
+    bool EnsureSize(uint32_t width, uint32_t height, int firstMatch = 0);
     void ReleaseTextures();
     void Transition(ID3D12GraphicsCommandList* list, Tex& tex, D3D12_RESOURCE_STATES state);
     void StampBegin(ID3D12GraphicsCommandList* list);
@@ -376,6 +385,8 @@ class OpticalFlowDx12
     std::unordered_set<ID3D12Resource*> _ownedResources;
     ID3D12DescriptorHeap* _heap = nullptr;
     UINT _descriptorSize = 0;
+    int _finest = 0;
+    bool _inList = false;
     UINT _heapCursor = 0;
 
     Tex _pyramid[2][kLevels]; // luma, 1/2 .. 1/64 of the colour; one set is the current frame, the other the previous

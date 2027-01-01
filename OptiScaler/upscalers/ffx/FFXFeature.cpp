@@ -21,8 +21,12 @@ double FFXFeature::GetDeltaTime()
 // The custom upscaler's own list when given (custom\<name>\ffx), else the regular one in State
 bool FFXFeature::QueryVersionsDx12(ID3D12Device* device, CustomFfxModule* custom)
 {
-    auto& ids = custom != nullptr ? custom->versions.ids : State::Instance().ffxUpscalerVersionIds;
-    auto& names = custom != nullptr ? custom->versions.names : State::Instance().ffxUpscalerVersionNames;
+    auto& ids = _inList             ? _scaledVersions.ids
+                : custom != nullptr ? custom->versions.ids
+                                    : State::Instance().ffxUpscalerVersionIds;
+    auto& names = _inList             ? _scaledVersions.names
+                  : custom != nullptr ? custom->versions.names
+                                      : State::Instance().ffxUpscalerVersionNames;
 
     // Get number of versions for allocation
     ffxQueryDescGetVersions versionQuery {};

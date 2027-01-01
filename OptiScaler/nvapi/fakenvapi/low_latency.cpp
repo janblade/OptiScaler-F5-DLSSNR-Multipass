@@ -50,6 +50,14 @@ bool LowLatency::deinit_current_tech()
     return false;
 }
 
+bool LowLatency::retiring()
+{
+    if (delay_deinit == 0)
+        return false;
+    delay_deinit = 1;
+    return true;
+}
+
 bool LowLatency::get_low_latency_tech_context(void** low_latency_context, LowLatencyMode* low_latency_tech)
 {
     if (auto current_tech = currently_active_tech.load())
@@ -62,11 +70,8 @@ bool LowLatency::get_low_latency_tech_context(void** low_latency_context, LowLat
     }
 
     // We are during deinit, don't let app use the context
-    if (delay_deinit > 0)
-    {
+    if (retiring())
         *low_latency_context = nullptr;
-        delay_deinit = 1;
-    }
 
     return true;
 }

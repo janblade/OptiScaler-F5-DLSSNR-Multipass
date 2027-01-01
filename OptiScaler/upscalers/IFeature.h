@@ -110,6 +110,7 @@ class IFeature
     uint32_t _noSubrectWarnings = 0;
 
   protected:
+    bool _inList = false;
     // Name of the custom provider it runs, empty for the regular ones
     std::string _customName;
 
@@ -249,5 +250,9 @@ class IFeature
     uint32_t _createdSerial = ++_createdCount;
 
   public:
-    virtual ~IFeature() {}
+    virtual ~IFeature()
+    {
+        if (_inList)
+            delete _handle;
+    }
 };

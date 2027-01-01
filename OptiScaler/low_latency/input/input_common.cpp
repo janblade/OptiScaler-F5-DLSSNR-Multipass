@@ -1911,12 +1911,6 @@ void InputCommon::device_released(IUnknown* pDevice, bool alive)
     g_lowLatency2Failed.erase((VkDevice) pDevice);
 }
 
-void* InputCommon::output_context()
-{
-    auto current_tech = currently_active_tech.load();
-    return current_tech != nullptr ? current_tech->get_tech_context() : nullptr;
-}
-
 NvAPI_Status InputCommon::output_latency(NV_LATENCY_RESULT_PARAMS* params, bool* estimated)
 {
     auto current_tech = currently_active_tech.load();

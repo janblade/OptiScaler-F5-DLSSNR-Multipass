@@ -404,6 +404,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="fsr4\FSR4Models.h" />
     <ClInclude Include="fsr4\FSR4Presets.h" />
     <ClInclude Include="hooks\D3D12_Hooks.h" />
+    <ClInclude Include="hooks\ListHooks.h" />
+    <ClInclude Include="hooks\ListVtables.h" />
     <ClInclude Include="hooks\Sampler_Overrides.h" />
     <ClInclude Include="hooks\DxgiFactory_Hooks.h" />
     <ClInclude Include="hooks\DxvkOutputs.h" />
@@ -711,6 +713,16 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="output\SdrToHdr_Hlsl.h" />
     <ClInclude Include="output\SdrToHdr_Display.h" />
     <ClInclude Include="output\SdrToHdr_Common.h" />
+    <ClInclude Include="native\DescriptorTrackerDx12.h" />
+    <ClInclude Include="native\Fsr1Pass.h" />
+    <ClInclude Include="native\Fsr1Signature.h" />
+    <ClInclude Include="native\ListStateDx12.h" />
+    <ClInclude Include="native\ScaledCreation.h" />
+    <ClInclude Include="native\ScaledUpscaler.h" />
+    <ClInclude Include="native\SpatialPipeline.h" />
+    <ClInclude Include="native\SpatialSession.h" />
+    <ClInclude Include="resource_tracking\SpatialPass_Dx11.h" />
+    <ClInclude Include="resource_tracking\SpatialPass_Dx12.h" />
     <ClInclude Include="native\DepthSnapshotDx12.h" />
     <ClInclude Include="native\MsaaPictureDx11.h" />
     <ClInclude Include="native\Dx11FrameSource.h" />
@@ -1126,6 +1138,12 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|x64'">NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="native\DescriptorTrackerDx12.cpp" />
+    <ClCompile Include="native\ScaledUpscaler.cpp" />
+    <ClCompile Include="native\SpatialPipeline.cpp" />
+    <ClCompile Include="native\SpatialSession.cpp" />
+    <ClCompile Include="resource_tracking\SpatialPass_Dx11.cpp" />
+    <ClCompile Include="resource_tracking\SpatialPass_Dx12.cpp" />
     <ClCompile Include="native\NativeProducer.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">NotUsing</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='ReleaseDebug|x64'">NotUsing</PrecompiledHeader>

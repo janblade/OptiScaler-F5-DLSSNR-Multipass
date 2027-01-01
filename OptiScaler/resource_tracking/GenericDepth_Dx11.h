@@ -22,6 +22,10 @@ namespace GenericDepthDx11
 // Hooks the immediate context once a D3D11 device is known; a no-op when the key is off or it has run already.
 void Install(ID3D11Device* device);
 
+// FSR1 selects the game's immediate context at its first main Present, not at device creation.
+const char* WatchSpatialContext(IDXGISwapChain* chain, ID3D11DeviceContext*& context);
+bool Watched(ID3D11DeviceContext* context);
+
 // Once per presented frame: closes the frame's counts, picks, and logs. The swap chain gives the picture's size, and its
 // device the context watched: a device the game makes again is followed once it presents (a D3D12 swap chain, as under
 // Dx11wDx12, says nothing, and the context Install found is kept).

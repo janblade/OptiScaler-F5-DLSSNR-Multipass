@@ -11,7 +11,8 @@
 
 namespace OpticalFlowHlsl
 {
-inline constexpr const char* kSource = R"HLSL(
+inline constexpr const char* kSource =
+    R"HLSL(
 cbuffer P : register(b0)
 {
     uint2 size;      // the size of what is written
@@ -43,7 +44,7 @@ cbuffer P : register(b0)
     float photoTolerance;   // Match, finest level: how much lower (in matching-cost units) a sub-pixel answer's cost must
                             // be to count as better; the rounding allowance of the acceptance test
     float evidenceNoise;    // Match: the luma noise floor the vector evidence (.w) is measured against
-    uint2 padding;
+    float2 jitter; // positive scene offset in source pixels
     uint backward;           // Match: the backward match, previous frame into this one, seeded with the forward flow turned
                              // round (History, t3), read at the pixel and at the place that lands on
     float validityTolerance; // Validate: the round trip may miss by this many full-resolution pixels ...
@@ -54,6 +55,7 @@ cbuffer P : register(b0)
     uint firstStep;          // FloodStep: the first step, which reads the trusted texels from FbRatio
     uint offscreenModel;     // Smooth: a pixel whose source under the camera model lies outside the last frame takes the
                              // model's vector, and is marked next-frame-only in OutAge (u1)
+    uint2 origin, extent; // active source rectangle for an in-list frame
 };
 
 SamplerState Linear : register(s0);
@@ -78,12 +80,55 @@ RWTexture2D<float4> OutFlow : register(u0);
 RWTexture2D<uint>   OutAge : register(u1);
 
 )HLSL" F5LOW_LUMA_HLSL
-                                       R"HLSL(// Luma of the colour, averaged over 2x2 into the first level.
+    R"HLSL(// Cubic B-spline reconstruction, widened by the 2:1 luma reduction. Unlike a bilinear
+// de-jitter followed by a box, it rejects detail above the luma Nyquist before decimation, and its
+// bandwidth barely changes with sample phase. Positive adjacent taps combine into one bilinear read.
+float CubicBSpline(float x)
+{
+    x = abs(x);
+    if (x < 1.0)
+        return (4.0 + x * x * (3.0 * x - 6.0)) / 6.0;
+    float t = max(2.0 - x, 0.0);
+    return t * t * t / 6.0;
+}
+
+void LumaTaps(float phase, out float4 weights, out float4 positions)
+{
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float at = 2.0 * i - 3.0;
+        float a = CubicBSpline((at - phase) * 0.5);
+        float b = CubicBSpline((at + 1.0 - phase) * 0.5);
+        weights[i] = (a + b) * 0.5;
+        positions[i] = at + b / (a + b);
+    }
+}
+
+// Luma of the colour, averaged over 2x2 into the first level.
 [numthreads(8, 8, 1)]
 void Luma(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= size.x || id.y >= size.y)
         return;
+
+    if (extent.x != 0)
+    {
+        // The pyramid stays at its maximum size. Sample the same image fraction even when the game changes scale.
+        float2 center = (float2(id.xy) + 0.5) * float2(extent) / float2(size) - 0.5 + jitter;
+        float2 base = floor(center);
+        float4 wx, wy, px, py;
+        LumaTaps(center.x - base.x, wx, px);
+        LumaTaps(center.y - base.y, wy, py);
+        float3 color = 0.0;
+        [unroll] for (int y = 0; y < 4; ++y)
+            [unroll] for (int x = 0; x < 4; ++x)
+            {
+                float2 pixel = clamp(base + float2(px[x], py[y]), 0.0, float2(extent) - 1.0);
+                color += wx[x] * wy[y] * Color.SampleLevel(Linear, (origin + pixel + 0.5) / float2(aux), 0).rgb;
+            }
+        OutLuma[id.xy] = LumaOf(color);
+        return;
+    }
 
     precise float sum = 0.0;
     [unroll] for (int j = 0; j < 2; ++j)
@@ -256,7 +301,7 @@ float LargestChange(int2 p, float cur[16])
     return largest;
 }
 )HLSL" // the compiler limits one string literal to 16 KB; the source goes on in a second one
-                                       R"HLSL(
+    R"HLSL(
 // How much a sample with luma l counts beside the centre pixel's lc: about 1 where the look is alike, little across an edge
 // that changes it, and a little less with the distance from the centre (offset, in pixels of this level).
 float LookWeight(float l, float lc, float2 offset)
@@ -265,7 +310,7 @@ float LookWeight(float l, float lc, float2 offset)
     return max(exp(-dl * dl - 0.5 * dot(offset, offset) / (lookDistance * lookDistance)), 0.02);
 }
 )HLSL"
-                                       R"HLSL(
+    R"HLSL(
 
 // Exactly the matching objective, evaluated at a fractional displacement.
 // Integer candidates retain Cost's typed loads; a refinement uses the same
@@ -387,7 +432,7 @@ void Match(uint3 id : SV_DispatchThreadID)
     }
 
 )HLSL" // the match goes on in a literal of its own (the 16 KB limit)
-                                       R"HLSL(
+    R"HLSL(
     // The candidates for where to search: no motion, the coarser level's answer at the cells around this pixel (doubled, it is
     // in this level's pixels) and the last frame's flow here. The one that matches
     // best is where the search starts, so a steady pan carries over from frame to frame and an edge is not stuck with the
@@ -625,7 +670,7 @@ void Match(uint3 id : SV_DispatchThreadID)
 
             const float meanResidual = sr / sw;
 )HLSL"
-                                       R"HLSL(            e -= sx * meanResidual;
+    R"HLSL(            e -= sx * meanResidual;
             f -= sy * meanResidual;
 
             const float2 step = float2(c * e - b * f, a * f - b * e) / det;
@@ -798,7 +843,7 @@ void Match(uint3 id : SV_DispatchThreadID)
 }
 
 )HLSL" // ... and on in a third one
-                                       R"HLSL(
+    R"HLSL(
 // A 3x3 median of each component, which removes the odd wrong block, scaled to full-resolution pixels.
 void Sort(inout float a, inout float b)
 {
@@ -900,7 +945,7 @@ void Global(uint3 id : SV_DispatchThreadID)
     }
 }
 )HLSL" // the validity check and the fill in a literal of their own (the 16 KB limit)
-                                       R"HLSL(
+    R"HLSL(
 // The forward-backward consistency check: the forward flow takes this pixel to a place in the previous frame, the
 // backward match there takes it back, and the two should cancel. The error is a share of what is allowed (a tolerance
 // and a part of the vector's own length), so over 1 means not trusted. A vector that points out of the picture cannot
@@ -921,7 +966,7 @@ void Validate(uint3 id : SV_DispatchThreadID)
     }
 
     const float2 f = FlowIn.Load(int3(id.xy, 0)).xy;
-    const float2 uv = (float2(id.xy) + 0.5 * f + 0.5) / float2(size);
+    const float2 uv = (float2(id.xy) + f * (lambda > 0.0 ? lambda : 0.5) + 0.5) / float2(size);
     float ratio = 2.0;
 
     if (all(uv >= 0.0) && all(uv <= 1.0))
@@ -1015,7 +1060,7 @@ void FloodApply(uint3 id : SV_DispatchThreadID)
     OutFlow[id.xy] = float4(source.xy, source.z * fillWeight, source.w * fillWeight);
 }
 )HLSL"
-                                       R"HLSL(
+    R"HLSL(
 
 [numthreads(8, 8, 1)]
 void Median(uint3 id : SV_DispatchThreadID)

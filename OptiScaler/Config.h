@@ -1322,6 +1322,7 @@ class Config
     CustomOptional<Upscaler, SoftDefault> Dx11Upscaler { Upscaler::FSR22 };
     CustomOptional<Upscaler, SoftDefault> Dx12Upscaler { Upscaler::XeSS };
     CustomOptional<Upscaler, SoftDefault> VulkanUpscaler { Upscaler::FSR22 };
+    CustomOptional<bool> ReplaceGameFsr1 { false };
 
     // Output Scaling
     CustomOptional<bool> OutputScalingEnabled { false };

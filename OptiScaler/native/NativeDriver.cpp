@@ -12,12 +12,15 @@
 #include <framegen/FGOutput.h>
 #include <framegen/OpticalMotionFg_Dx12.h>
 #include <framegen/xefg/XeFG_ShownRate.h>
+#include <low_latency/input/input_common.h>
 #include <native/FpsLog.h>
+#include <native/SpatialSession.h>
 #include <shaders/fakehdr/FakeHdr_Dx12.h>
 
 #include "GpuMarker.h"
 
 #include <imgui/imgui.h>
+#include <magic_enum.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -34,8 +37,8 @@ constexpr float kPreviewMaxSpeed = 24.0f; // pixels per frame that show as full 
 // Only runs at exit (the drivers are statics): the look's pass is leaked, not torn down under the loader lock
 NativeDriver::~NativeDriver() { _fakeHdr.release(); }
 
-NativeDriver::NativeDriver(const char* tag, const char* readyNote, bool opticalForGame)
-    : _tag(tag), _readyNote(readyNote), _opticalForGame(opticalForGame)
+NativeDriver::NativeDriver(const char* tag, const char* readyNote, Motion motion)
+    : _tag(tag), _readyNote(readyNote), _opticalForGame(motion == Motion::OpticalForGame)
 {
 }
 
@@ -700,7 +703,7 @@ const char* OutputName(FGOutput output)
 }
 } // namespace
 
-void LogFpsAfterChange(fpslog::Tracker& tracker, bool xefgShownCounted, bool modelPercentKnown)
+void LogFpsAfterChange(fpslog::Tracker& tracker, bool xefgShownCounted, bool modelPercentKnown, bool replaceGameFsr1)
 {
     auto* config = Config::Instance();
     auto& state = State::Instance();
@@ -720,6 +723,13 @@ void LogFpsAfterChange(fpslog::Tracker& tracker, bool xefgShownCounted, bool mod
     settings.fgCount = xefgApi ? (uint32_t) (std::max) (config->FGXeFGInterpolationCount.value_or_default(), 1) + 1 : 2;
     settings.dynamicMfg = xefgApi && config->FGXeFGDynamicMFG.value_or_default();
     settings.capFps = config->FramerateLimit.value_or_default();
+    if (replaceGameFsr1)
+    {
+        settings.fsr1 = fsr1::SessionActive() ? "active" : "requested";
+        settings.latencySetting = lowlatency::InputIniText(config->FramerateLowLatencyInput.value_or_default());
+        settings.latencyInput = magic_enum::enum_name(InputCommon::active_input());
+        settings.latencyOutput = magic_enum::enum_name(InputCommon::active_output());
+    }
 
     // Read as the present hooks around it read it (wrapped_swapchain.cpp, FG_Hooks.cpp; the Vulkan FG output on a
     // Vulkan game)
@@ -734,8 +744,12 @@ void LogFpsAfterChange(fpslog::Tracker& tracker, bool xefgShownCounted, bool mod
     live.shownMask = xefg::kShownFrameMask;
     live.modelPercent = settings.nr && modelPercentKnown ? DlssNr::CurrentModelResolutionPercent() : 0;
 
-    if (auto line = tracker.OnPresent(Util::MillisecondsNow(), settings, live))
-        LOG_INFO("{}{}", *line, native::lowlatency::LowLatencyLogText());
+    bool resetWait = false;
+    auto line = tracker.OnPresent(Util::MillisecondsNow(), settings, live, &resetWait);
+    if (resetWait)
+        lowlatency::LowLatencyLogText(); // Consume the old route's wait window without labelling it as the new one.
+    if (line)
+        LOG_INFO("{}{}", *line, resetWait ? "" : lowlatency::LowLatencyLogText());
 }
 
 bool NativeDriver::NrOnlyRunning() const

@@ -18,6 +18,9 @@ namespace NativeMotionDx11
 // reached then, and OnFGPresent below is the one actually driving this.
 void OnPresent(IDXGISwapChain* swapChain, ID3D11Device* device);
 
+// Close the finders without running a second producer over a spatially upscaled frame.
+void CloseFrame(IDXGISwapChain* real);
+
 // Once per real game frame, from Dx11wDx12SC::Present (with_dx12/dx11_with_dx12_sc.cpp), before frame generation
 // takes the frame: `real` is the hidden D3D11 swap chain carrying the game's own picture (not what is shown). Runs
 // the depth finder's frame close (MenuOverlayDx::Present skips its own on this path) and the producer. Returns the

@@ -17,6 +17,7 @@ class Shader_Dx12
     std::string _name = "";
     bool _init = false;
     int _counter = 0;
+    bool _inList = false;
 
     std::unique_ptr<GpuTime_Dx12> GpuTime = nullptr;
 
@@ -60,7 +61,10 @@ class Shader_Dx12
   public:
     bool IsInit() const { return _init; }
     std::string Name() const { return _name; }
-    std::optional<double> ReadGpuTime(ID3D12CommandQueue* commandQueue) { return GpuTime->ReadGpuTime(commandQueue); }
+    std::optional<double> ReadGpuTime(ID3D12CommandQueue* commandQueue)
+    {
+        return GpuTime ? GpuTime->ReadGpuTime(commandQueue) : std::nullopt;
+    }
 
     Shader_Dx12(std::string InName, ID3D12Device* InDevice);
 

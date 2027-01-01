@@ -11,6 +11,7 @@
 #include <wrapped/wrapped_factory.h>
 #include <native/NativeDriverDx11.h>
 #include <native/NativeLowLatency.h>
+#include <resource_tracking/SpatialPass_Dx11.h>
 
 #include <Util.h>
 #include <Config.h>
@@ -288,6 +289,7 @@ Dx11wDx12SC::Dx11wDx12SC(IDXGISwapChain* real, IDXGISwapChain4* fgSC, ID3D11Devi
 
 Dx11wDx12SC::~Dx11wDx12SC()
 {
+    SpatialPassDx11::ForgetPresenter(this);
     MenuOverlayDx::CleanupRenderTarget(true, _handle);
     _ReleaseInteropObjects();
 
@@ -485,11 +487,18 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
     }
 
     // The FG library's swapchain isn't the current one, game's frames are counted here
-    if (State::Instance().currentSwapchain == this || State::Instance().currentWrappedSwapchain == this)
+    const bool tracked =
+        State::Instance().currentSwapchain == this || State::Instance().currentWrappedSwapchain == this;
+    if (tracked)
         State::Instance().frameCount++;
 
     // Optical F5Low's low latency (native/NativeLowLatency.h): Reflex markers around the game's present, on the game's
     // own D3D11 device. This is the game's only present here; the bridge's D3D12 presents belong to frame generation.
+    auto* spatialOwner = SpatialPassDx11::FGPresenter();
+    auto* latencyDevice = State::Instance().currentD3D11Device;
+    if (spatialOwner)
+        latencyDevice = spatialOwner == this ? _dx11Device : nullptr;
+
     struct LowLatencyScope
     {
         explicit LowLatencyScope(IUnknown* device) : _device(device)
@@ -501,11 +510,12 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
         ~LowLatencyScope()
         {
             if (_device != nullptr)
-                native::lowlatency::OnPresentEnd(_device);
+                native::lowlatency::OnPresentEnd(_device, native::lowlatency::PresentSource::SwapChain, movesOn);
         }
 
         IUnknown* _device;
-    } lowLatencyScope(State::Instance().currentD3D11Device);
+        bool movesOn = true;
+    } lowLatencyScope(latencyDevice);
 
     // The device is fine when the interop copy fails, keep presenting the FG swapchain
     bool frameCopied = _InitInteropObjects();
@@ -522,12 +532,15 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
                       _CopyDx11SharedToDx12FGBackBuffer(dx11Index);
     }
 
-    // Overwrites the raw copy just made above with native input's processed picture, when that option is on; a no-op
-    // otherwise. Runs here, before FG takes the frame: this is the only present this game gets once Dx11wDx12SC
-    // exists, so it is also where the D3D11 depth finder's own frame close has to happen (NativeMotionDx11::
-    // OnFGPresent does that), same placement rule Story F used on the D3D12 side. Without a fresh copy the frame close
-    // still runs but its picture is dropped (the FG back buffer holds no new frame to overwrite).
-    if (frameCopied)
+    // The hidden D3D11 chain has the game's context. Only this wrapper presents a game frame, even when FG is off.
+    const bool spatial = SpatialPassDx11::OwnsContext();
+    const bool fgHookedPresenter =
+        State::Instance().currentFGSwapchain == _fgSwapChain && !FGHooks::IsDx12InteropPresentSC(_fgSwapChain);
+    SpatialPassDx11::Present(_real, this, tracked && State::Instance().currentFGSwapchain == _fgSwapChain, _handle,
+                             frameCopied && fgHookedPresenter ? _dx12CommandQueue : nullptr);
+    if (spatial || SpatialPassDx11::OwnsContext())
+        NativeMotionDx11::CloseFrame(_real);
+    else if (frameCopied)
         _ApplyNativeInputToFGBackBuffer();
     else
         NativeMotionDx11::OnFGPresent(_real, _dx11Device);
@@ -537,9 +550,6 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
 
     if (!frameCopied)
         LOG_ERROR("Interop copy failed, presenting without the new frame");
-
-    const bool fgHookedPresenter =
-        State::Instance().currentFGSwapchain == _fgSwapChain && !FGHooks::IsDx12InteropPresentSC(_fgSwapChain);
 
     // The game-facing DX11 swapchain is never presented in this wrapper.
     // For a plain external DX12 presenter, draw Opti's overlay here.
@@ -566,6 +576,8 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
     }
 
     auto result = _fgSwapChain->Present(SyncInterval, ValidPresentFlags(_fgSwapChain, SyncInterval, Flags));
+    if (spatialOwner == this)
+        lowLatencyScope.movesOn = native::lowlatency::DxgiPresentMovesOn(result);
 
     if (SUCCEEDED(result))
     {

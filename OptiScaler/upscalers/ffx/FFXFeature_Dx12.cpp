@@ -113,8 +113,8 @@ bool FFXFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, 
             ForwardBarrier(InCommandList, paramColor, (D3D12_RESOURCE_STATES) barrier.value(),
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
-        else if (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
-                 State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine)
+        else if (!_inList && (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
+                              State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine))
         {
             Config::Instance()->ColorResourceBarrier.set_volatile_value(D3D12_RESOURCE_STATE_RENDER_TARGET);
             ForwardBarrier(InCommandList, paramColor, D3D12_RESOURCE_STATE_RENDER_TARGET,
@@ -143,8 +143,8 @@ bool FFXFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, 
             ForwardBarrier(InCommandList, paramVelocity, (D3D12_RESOURCE_STATES) barrier.value(),
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
-        else if (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
-                 State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine)
+        else if (!_inList && (State::Instance().NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL ||
+                              State::Instance().gameQuirks & GameQuirk::ForceUnrealEngine))
         {
             Config::Instance()->MVResourceBarrier.set_volatile_value(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             ForwardBarrier(InCommandList, paramVelocity, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -491,6 +491,8 @@ bool FFXFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, 
         else
         {
             LOG_ERROR("Auto exposure dispatch failed");
+            if (_inList)
+                return false;
         }
     }
 
@@ -501,7 +503,7 @@ bool FFXFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, 
     {
         LOG_ERROR("_dispatch error: {0}", FfxApiProxy::ReturnCodeToString(result));
 
-        if (result == FFX_API_RETURN_ERROR_RUNTIME_ERROR)
+        if (!_inList && result == FFX_API_RETURN_ERROR_RUNTIME_ERROR)
         {
             LOG_WARN("Trying to recover by recreating the feature");
             State::Instance().changeBackend[Handle()->Id] = true;
@@ -535,10 +537,12 @@ bool FFXFeatureDx12::InitFFX(const NVSDK_NGX_Parameter* InParameters)
         ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
 
         // A custom upscaler (custom\<name>\ffx) has its own version list
-        auto& versionIds =
-            _customUpscaler != nullptr ? _customUpscaler->versions.ids : State::Instance().ffxUpscalerVersionIds;
-        auto& versionNames =
-            _customUpscaler != nullptr ? _customUpscaler->versions.names : State::Instance().ffxUpscalerVersionNames;
+        auto& versionIds = _inList                      ? _scaledVersions.ids
+                           : _customUpscaler != nullptr ? _customUpscaler->versions.ids
+                                                        : State::Instance().ffxUpscalerVersionIds;
+        auto& versionNames = _inList                      ? _scaledVersions.names
+                             : _customUpscaler != nullptr ? _customUpscaler->versions.names
+                                                          : State::Instance().ffxUpscalerVersionNames;
 
         if (!QueryVersionsDx12(Device, _customUpscaler) || versionIds.empty() || versionNames.empty())
         {
@@ -559,7 +563,11 @@ bool FFXFeatureDx12::InitFFX(const NVSDK_NGX_Parameter* InParameters)
             Config::Instance()->FfxUpscalerIndexFor(_customUpscaler != nullptr ? _customUpscaler->name : "");
 
         if (upscalerIndex.value_or_default() < 0 || upscalerIndex.value_or_default() >= versionIds.size())
+        {
+            if (_inList)
+                return false;
             upscalerIndex.set_volatile_value(0);
+        }
 
         parse_version(versionNames[upscalerIndex.value_or_default()]);
 
@@ -581,6 +589,8 @@ bool FFXFeatureDx12::InitFFX(const NVSDK_NGX_Parameter* InParameters)
             if (_autoExposure == nullptr)
                 _autoExposure = std::make_unique<AE_Dx12>("AutoExposure", Device);
 
+            if (_inList && !_autoExposure->Prepare(RenderWidth(), RenderHeight()))
+                return false;
             if (_autoExposure->IsInit())
             {
                 _customAutoExposure = true;

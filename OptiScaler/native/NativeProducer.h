@@ -126,6 +126,20 @@ class NativeProducer
 
     // Makes the flow, the mask and the command objects on `device`. False with a reason in Error().
     bool Init(ID3D12Device* device);
+
+    // A generation owns its producer, and hands it a bank guaranteed safe for this recording.
+    static constexpr UINT kBanks = 32;
+    enum class InListMode
+    {
+        Full,
+        Compact // Only the matched levels and guides; the consumer does not read historyDistrust.
+    };
+    bool PrepareInList(ID3D12Device* device, UINT width, UINT height, int finestLevel, int smoothRadius,
+                       InListMode mode = InListMode::Full);
+    Result RecordInList(ID3D12GraphicsCommandList* list, const FrameInput& input, const OpticalFlowDx12::Region& region,
+                        const ApplyFn& apply);
+    // Only after the last submission of this bank completes. A still-pending read never blocks recording.
+    void FinishCut(UINT bank, bool executed);
     bool Ready() const { return _flow != nullptr && _trust != nullptr; }
     ID3D12Device* Device() const { return _device; }
     const std::string& Error() const { return _error; }
@@ -148,6 +162,11 @@ class NativeProducer
     gputiming::Stats& GpuStats() { return _gpuStats; }
 
   private:
+    bool InitSteps(ID3D12Device* device, bool inList, bool compact = false);
+    bool RecordSteps(ID3D12GraphicsCommandList* list, const FrameInput& sourceInput, const Options& options,
+                     const ApplyFn& apply, UINT slot, Result& result, const OpticalFlowDx12::Region* region);
+    ID3D12Resource* _listCuts = nullptr;
+    bool _pending[kBanks] {};
     static constexpr uint32_t kRing = 3;
     static_assert(DepthAlignDx12::kSlots >= kRing, "a depth alignment descriptor pair per ring slot");
 

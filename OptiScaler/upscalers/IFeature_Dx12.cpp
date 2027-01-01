@@ -12,6 +12,7 @@
 #include <shaders/resource_copy/RC_Common.h>
 #include <hooks/D3D12_Hooks.h>
 #include <dlssnr/DlssNrFeature_Dx12.h>
+#include <native/ScaledCreation.h>
 
 void IFeature_Dx12::ResourceBarrier(ID3D12GraphicsCommandList* InCommandList, ID3D12Resource* InResource,
                                     D3D12_RESOURCE_STATES InBeforeState, D3D12_RESOURCE_STATES InAfterState) const
@@ -32,7 +33,7 @@ void IFeature_Dx12::ForwardBarrier(ID3D12GraphicsCommandList* InCommandList, ID3
                                    D3D12_RESOURCE_STATES InBeforeState, D3D12_RESOURCE_STATES InAfterState)
 {
     // Backends get our padded copies in place of the game's inputs, they track their own state
-    if (IsPadBuffer(InResource))
+    if (_inList || IsPadBuffer(InResource))
         return;
 
     ResourceBarrier(InCommandList, InResource, InBeforeState, InAfterState);
@@ -333,7 +334,7 @@ bool IFeature_Dx12::Init(ID3D12Device* InDevice, ID3D12GraphicsCommandList* InCo
 
     if (result)
     {
-        if (!Config::Instance()->OverlayMenu.value_or_default())
+        if (!_inList && !Config::Instance()->OverlayMenu.value_or_default())
         {
             std::lock_guard lock(ImguiMutex);
 
@@ -346,6 +347,8 @@ bool IFeature_Dx12::Init(ID3D12Device* InDevice, ID3D12GraphicsCommandList* InCo
         // DLSS/DLSSD take the bias mask as is
         if (GetUpscalerType() != Upscaler::DLSS && GetUpscalerType() != Upscaler::DLSSD)
             Bias = std::make_unique<Bias_Dx12>("Bias", InDevice);
+        if (_inList)
+            return RCAS->IsInit() && OutputScaler->IsInit() && (!Bias || Bias->IsInit());
         Magnifier = std::make_unique<Magnifier_Dx12>("Magnifier", InDevice);
         F5Lut = std::make_unique<F5Lut_Dx12>("F5LUT", InDevice);
         FakeHdr = std::make_unique<FakeHdr_Dx12>("FakeHDR", InDevice);
@@ -414,10 +417,12 @@ void IFeature_Dx12::RunDeferredSharpen(ID3D12GraphicsCommandList* InCommandList,
 bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)
 {
     // The depth finder only runs while the game is not calling an upscaler.
-    GenericDepthDx12::NoteUpscalerCall();
+    if (!_inList)
+        GenericDepthDx12::NoteUpscalerCall();
 
     // Frees deferred objects even when presents aren't hooked
-    DeferredRelease::Collect();
+    if (!_inList)
+        DeferredRelease::Collect();
 
     _subrectCopied = {};
 
@@ -430,7 +435,9 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
         return false;
     }
 
-    if (Config::Instance()->OverrideSharpness.value_or_default())
+    if (gameSharpens)
+        _sharpness = 0.0f;
+    else if (Config::Instance()->OverrideSharpness.value_or_default())
         _sharpness = Config::Instance()->Sharpness.value_or_default();
     else
         _sharpness = GetSharpness(InParameters);
@@ -450,8 +457,9 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
         useRcas = false;
 
     // Need RCAS for MAS
-    if (!useRcas && (Config::Instance()->MotionSharpnessEnabled.value_or_default() &&
-                     Config::Instance()->MotionSharpness.value_or_default() > 0.0f))
+    if (!gameSharpens && !useRcas &&
+        (Config::Instance()->MotionSharpnessEnabled.value_or_default() &&
+         Config::Instance()->MotionSharpness.value_or_default() > 0.0f))
     {
         useRcas = true;
     }
@@ -459,8 +467,8 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
     if (!RCAS->IsInit())
         useRcas = false;
 
-    bool useOutputScaling =
-        Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth());
+    bool useOutputScaling = !_inList && Config::Instance()->OutputScalingEnabled.value_or_default() &&
+                            (LowResMV() || RenderWidth() == DisplayWidth());
 
     if (!OutputScaler->IsInit())
         useOutputScaling = false;
@@ -506,8 +514,8 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
     // Sharpening after Neural Rendering: left for PostNrSharpen::Run when the caller runs NR's pass next
     // (not with padded inputs or views that start away from (0, 0): those passes crop and place, the deferred run
     // works on the whole output)
-    bool deferSharpen = useRcas && PostNrSharpen::allowed && paramMotion != nullptr && paramOutput != nullptr &&
-                        !padded && !GetSubrect(SubrectSlot::MV).HasOffset() &&
+    bool deferSharpen = !_inList && useRcas && PostNrSharpen::allowed && paramMotion != nullptr &&
+                        paramOutput != nullptr && !padded && !GetSubrect(SubrectSlot::MV).HasOffset() &&
                         !GetSubrect(SubrectSlot::Depth).HasOffset() && !outputRect.HasOffset() &&
                         Config::Instance()->SharpenAfterNr.value_or_default() &&
                         DlssNr::RunsAfterUpscaleInList(upscaler == Upscaler::DLSSD);
@@ -611,13 +619,22 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
     _actualSharpness.reset();
     if (useRcas && !deferSharpen)
     {
+        // Never allocate or replace a target in a game recording. Its size is fixed for this generation.
+        if (_inList)
+        {
+            if (!RCAS->Buffer() && native::ScaledCreation::Active())
+                RCAS->CreateBufferResource(Device, paramOutput, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (!RCAS->Buffer() || !RCAS->CanRender())
+                return false;
+        }
         pipeline.push_back(
             { // Setup
               [&](ID3D12Resource* nextOutput) -> ID3D12Resource*
               {
                   // Same checks as Dispatch, a skipped pass must not take over the output
                   if (paramMotion && paramOutput &&
-                      RCAS->CreateBufferResource(Device, nextOutput, D3D12_RESOURCE_STATE_UNORDERED_ACCESS) &&
+                      (_inList ||
+                       RCAS->CreateBufferResource(Device, nextOutput, D3D12_RESOURCE_STATE_UNORDERED_ACCESS)) &&
                       RCAS->CanRender())
                   {
                       // Disable any built-in sharpness shaders
@@ -651,7 +668,8 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
                   if (!RCAS->Dispatch(InCommandList, input, viewInput(SubrectSlot::MV, paramMotion), rcasConstants,
                                       output, viewInput(SubrectSlot::Depth, paramDepth)))
                   {
-                      Config::Instance()->RcasEnabled.set_volatile_value(false);
+                      if (!_inList)
+                          Config::Instance()->RcasEnabled.set_volatile_value(false);
                       return false;
                   }
                   return true;
@@ -734,7 +752,7 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
               } });
     }
 
-    if (Magnifier->ShouldRun())
+    if (Magnifier && Magnifier->ShouldRun())
     {
         pipeline.push_back(
             { // Setup
@@ -863,10 +881,13 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
         _sharpness = 0.0f;
     }
 
-    UpscalerTime->Start(InCommandList);
+    if (UpscalerTime)
+        UpscalerTime->Start(InCommandList);
 
     // Game's real output, our pass buffers track their own state
     std::optional<int32_t> outputBarrier = Config::Instance()->OutputResourceBarrier;
+    if (_inList)
+        outputBarrier.reset();
     if (paramOutput && outputBarrier.has_value() && upscaler != Upscaler::DLSS && upscaler != Upscaler::DLSSD)
     {
         ForwardBarrier(InCommandList, paramOutput, (D3D12_RESOURCE_STATES) outputBarrier.value(),
@@ -875,7 +896,8 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
 
     auto evalResult = EvaluateInternal(InCommandList, InParameters);
 
-    UpscalerTime->End(InCommandList);
+    if (UpscalerTime)
+        UpscalerTime->End(InCommandList);
 
     if (padded)
         RestorePadding(InParameters, padRestore);
@@ -915,13 +937,13 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
             if (!pass.Dispatch(pass.inputBuffer, pass.outputBuffer))
             {
                 RestoreBarriers(InCommandList);
-                return true;
+                return !_inList;
             }
         }
     }
 
     // imgui
-    if (!Config::Instance()->OverlayMenu.value_or_default() && _frameCount > 30)
+    if (!_inList && !Config::Instance()->OverlayMenu.value_or_default() && _frameCount > 30)
     {
         std::lock_guard lock(ImguiMutex);
 
@@ -976,6 +998,8 @@ void IFeature_Dx12::ReadDetailedGpuTimes(void* commandQueueVoid, std::vector<Det
     ID3D12CommandQueue* commandQueue = (ID3D12CommandQueue*) commandQueueVoid;
 
     detailedGpuTimes.clear();
+    if (_inList)
+        return;
 
     // Do not call ReadGpuTime twice for shaders
     if (lastUpscalerTime)

@@ -1,6 +1,7 @@
 #include <pch.h>
 #include <Config.h>
 #include "IFeature.h"
+#include <native/ScaledCreation.h>
 
 #include <atomic>
 #include <magic_enum.hpp>
@@ -13,6 +14,7 @@ void IFeature::SetHandle(unsigned int InHandleId)
 
 bool IFeature::SetInitParameters(NVSDK_NGX_Parameter* InParameters)
 {
+    _inList = native::ScaledCreation::Active();
     unsigned int width = 0;
     unsigned int outWidth = 0;
     unsigned int height = 0;
@@ -101,6 +103,15 @@ bool IFeature::SetInitParameters(NVSDK_NGX_Parameter* InParameters)
             _initFlags.DynamicResolution = State::Instance().dynamicResolution;
         }
 
+        if (_inList)
+        {
+            // These describe the guides we actually supply, not the game's NGX inputs.
+            _initFlags.AutoExposure = _initFlags.DepthInverted = _initFlags.LowResMV = true;
+            _initFlags.JitteredMV = false;
+            _initFlags.DynamicResolution = true;
+            _initFlags.IsHdr = (_featureFlags & NVSDK_NGX_DLSS_Feature_Flags_IsHDR) != 0;
+        }
+
         LOG_INFO("Init Flag AutoExposure: {}", _initFlags.AutoExposure);
         LOG_INFO("Init Flag DepthInverted: {}", _initFlags.DepthInverted);
         LOG_INFO("Init Flag IsHdr: {}", _initFlags.IsHdr);
@@ -109,7 +120,7 @@ bool IFeature::SetInitParameters(NVSDK_NGX_Parameter* InParameters)
         LOG_INFO("Init Flag SharpenEnabled: {}", _initFlags.SharpenEnabled);
         LOG_INFO("Init Flag DynamicResolution: {}", _initFlags.DynamicResolution);
 
-        if (State::Instance().activeFgInput == FGInput::Upscaler)
+        if (!_inList && State::Instance().activeFgInput == FGInput::Upscaler)
         {
             Config::Instance()->FGXeFGDepthInverted = _initFlags.DepthInverted;
             Config::Instance()->FGXeFGJitteredMV = _initFlags.JitteredMV;

@@ -31,6 +31,13 @@ int main()
     CHECK(DecideVuNrRoute(true, VuPassSetting::Off) == VuNrRoute::InPlace);
     CHECK(DecideVuNrRoute(true, VuPassSetting::On) == VuNrRoute::BackendPass);
 
+    // HDR10 with the pass: NR on the picture after it. Never without the pass, without NR, or on another picture.
+    CHECK(VuNrAfterPass(VuNrRoute::BackendPass, true, true));
+    CHECK(!VuNrAfterPass(VuNrRoute::BackendPass, false, true));
+    CHECK(!VuNrAfterPass(VuNrRoute::BackendPass, true, false));
+    CHECK(!VuNrAfterPass(VuNrRoute::InPlace, true, true));
+    CHECK(!VuNrAfterPass(VuNrRoute::None, false, true));
+
     // The ini value: unset is auto, false is off, true is on
     CHECK(VuPassSettingFromIni(false, false) == VuPassSetting::Auto);
     CHECK(VuPassSettingFromIni(false, true) == VuPassSetting::Auto); // an unset key holds no value to read

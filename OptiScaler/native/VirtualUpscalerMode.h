@@ -28,6 +28,18 @@ enum class VuNrRoute
     BackendPass, // the backend evaluates, NR (when on) runs on its output, and that is copied back over the picture
 };
 
+// Set (1) in the parameters of a backend pass over an HDR10 picture. F5LUT's step on the backend's output leaves such a
+// picture alone: it would read PQ as SDR and darken it. No DLSS flag says PQ (IsHDR means linear light).
+constexpr const char* kVuPictureIsPq = "OptiScaler.VirtualUpscaler.PictureIsPq";
+
+// NR after the backend's pass, on the picture the result was copied back to, instead of on the backend's output: an
+// HDR10 picture, which only the picture's own entry converts to linear light and back (with highlights above paper
+// white kept).
+inline bool VuNrAfterPass(VuNrRoute route, bool nrEnabled, bool pq)
+{
+    return route == VuNrRoute::BackendPass && nrEnabled && pq;
+}
+
 inline VuPassSetting VuPassSettingFromIni(bool hasValue, bool value)
 {
     return !hasValue ? VuPassSetting::Auto : value ? VuPassSetting::On : VuPassSetting::Off;

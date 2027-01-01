@@ -12,6 +12,7 @@
 #include <shaders/resource_copy/RC_Common.h>
 #include <hooks/D3D12_Hooks.h>
 #include <dlssnr/DlssNrFeature_Dx12.h>
+#include <native/VirtualUpscalerMode.h>
 
 void IFeature_Dx12::ResourceBarrier(ID3D12GraphicsCommandList* InCommandList, ID3D12Resource* InResource,
                                     D3D12_RESOURCE_STATES InBeforeState, D3D12_RESOURCE_STATES InAfterState) const
@@ -700,8 +701,10 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
     }
 
     // F5LUT: the LUT stack on the upscaler's output, after sharpening (after NR's pass when the sharpening is deferred
-    // to it, see PostNrSharpen), while NR is not grading it (F5Lut_Common.h)
-    if (F5Lut != nullptr && F5Lut->ShouldRun(IsHdr()))
+    // to it, see PostNrSharpen), while NR is not grading it (F5Lut_Common.h). Not on Optical F5Low's HDR10 picture.
+    unsigned int pictureIsPq = 0;
+    InParameters->Get(native::kVuPictureIsPq, &pictureIsPq);
+    if (F5Lut != nullptr && pictureIsPq == 0 && F5Lut->ShouldRun(IsHdr()))
     {
         pipeline.push_back(
             { // Setup

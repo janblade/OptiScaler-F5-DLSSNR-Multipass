@@ -496,6 +496,8 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
     const auto route = DecideVuNrRoute(
         cfg.DlssNrEnabled.value_or_default(),
         VuPassSettingFromIni(cfg.DlssNrNativeUpscalerPass.has_value(), cfg.DlssNrNativeUpscalerPass.value_or_default()));
+    const bool pq = colorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+    const bool nrAfterPass = VuNrAfterPass(route, cfg.DlssNrEnabled.value_or_default(), pq);
 
     // NR on the picture itself comes first, before anything copies the picture: frame generation's HUD-less picture (the
     // copy into Output below, captured at UpscaleEnd) must be the one that is presented, NR included. Built from a picture
@@ -510,7 +512,7 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
         nrRan = DlssNr::ApplyVirtualUpscalerInput(queue, cmd, frame.color, frame.depth, frame.motion,
                                                   frame.historyDistrust, frame.depthReversed, frame.reset, colorSpace,
                                                   frame.pictureState, epoch);
-    else
+    else if (!nrAfterPass)
         DlssNr::NativeInputSkipped(); // NR off or on the backend's output: in place, its history starts over next time
 
     // Only when NR really ran: the status line says so, and otherwise shows why it did not (FinishedPictureStatus).
@@ -546,6 +548,7 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
     _params->Set(NVSDK_NGX_Parameter_Reset, frame.reset ? 1u : 0u);
     _params->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
     _params->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
+    _params->Set(kVuPictureIsPq, pq ? 1u : 0u);
 
     // From here the resources are where a game's would be at its call: in the states the backend takes them in.
     Transition(cmd, frame.motion, kRead, inMotion);
@@ -569,7 +572,7 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
         nrInList.emplace();
 
     GpuMarkers::Mark(cmd, L"VU: NR before upscale");
-    if (route != VuNrRoute::InPlace)
+    if (route != VuNrRoute::InPlace && !nrAfterPass)
         DlssNr::EvaluateBeforeUpscale(cmd, _params);
     _params->Set(NVSDK_NGX_Parameter_Depth, depth);
 
@@ -649,7 +652,7 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
     _params->Set(NVSDK_NGX_Parameter_Depth, frame.depth);
 
     GpuMarkers::Mark(cmd, L"VU: NR after upscale");
-    if (evaluated)
+    if (evaluated && !nrAfterPass)
         DlssNr::EvaluateAfterUpscale(cmd, _params);
     GpuMarkers::Mark(cmd, L"VU: NR after upscale done");
     // The output is in inOutput here: the DLSS backend takes it in the unordered access state whatever
@@ -660,10 +663,11 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
     {
         _routeLogged = (int) route;
         LOG_INFO("Virtual upscaler: {}",
-                 route == VuNrRoute::None    ? "Neural Rendering is off: the picture goes to frame generation as it is, "
-                                               "no upscaler pass"
+                 route == VuNrRoute::None ? "Neural Rendering is off: the picture goes to frame generation as it is, "
+                                            "no upscaler pass"
                  : route == VuNrRoute::InPlace ? "Neural Rendering runs on the game's picture; the backend only feeds "
                                                  "frame generation, no upscaler pass"
+                 : nrAfterPass                 ? "upscaler pass on, then Neural Rendering on the HDR10 picture"
                  : cfg.DlssNrEnabled.value_or_default() ? "upscaler pass on, Neural Rendering on its output"
                                                         : "upscaler pass on (Neural Rendering is off)");
     }
@@ -701,7 +705,26 @@ bool VirtualUpscalerDriver::Run(ID3D12GraphicsCommandList* cmd, const NativeFram
         Transition(cmd, _output, inOutput, kWrite);
     }
 
-    return evaluated || passThrough;
+    if (nrAfterPass)
+    {
+        // The picture and the guides are back in the states they arrived in, as for NR in place
+        GpuMarkers::Mark(cmd, L"VU: NR on the HDR10 picture");
+        nrRan =
+            DlssNr::ApplyVirtualUpscalerInput(queue, cmd, frame.color, frame.depth, frame.motion, frame.historyDistrust,
+                                              frame.depthReversed, frame.reset, colorSpace, frame.pictureState, epoch);
+
+        // The HUD fix reads Output: with NR's changes, as when NR runs on it
+        if (nrRan && cfg.FGHUDFix.value_or_default())
+        {
+            Transition(cmd, frame.color, frame.pictureState, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            Transition(cmd, _output, kWrite, D3D12_RESOURCE_STATE_COPY_DEST);
+            cmd->CopyResource(_output, frame.color);
+            Transition(cmd, _output, D3D12_RESOURCE_STATE_COPY_DEST, kWrite);
+            Transition(cmd, frame.color, D3D12_RESOURCE_STATE_COPY_SOURCE, frame.pictureState);
+        }
+    }
+
+    return evaluated || passThrough || nrRan;
 }
 
 } // namespace native
